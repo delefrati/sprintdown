@@ -515,3 +515,12 @@ func TestServesSprintdownDocs(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardHasTheAvatarURL(t *testing.T) {
+	r := testrepo.New(t).Sprints(sprintsYAML).Board("avatar_url: https://github.com/{owner}.png\n")
+	r.Ticket(ticket("SPD-1", "todo", "1"))
+	_, ts := start(t, r.Dir, "2026-11-10")
+	if got := board(t, ts).AvatarURL; got != "https://github.com/{owner}.png" {
+		t.Errorf("avatar_url %q", got)
+	}
+}

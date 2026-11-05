@@ -105,6 +105,9 @@ export interface Board {
   // What the user's clone has that isn't pushed yet. Missing while moves
   // are off, since the board then reads the clone itself.
   local?: Local;
+  // The avatar_url setting: a URL template for owners' pictures, with
+  // {owner} in it. Missing for initials only.
+  avatar_url?: string;
 }
 
 // A move changes a ticket's status or sprint (POST /api/tickets/{id}/move).

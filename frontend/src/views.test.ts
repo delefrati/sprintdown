@@ -362,7 +362,7 @@ describe("ticket page", () => {
     expect(wrapper.find(".crumbs").text()).toBe("Sprint 1 / SPD-1");
     expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "File"]);
     expect(wrapper.findAll(".fields dd").map((d) => (d.find(".value").exists() ? d.find(".value") : d).text()))
-      .toEqual(["todo", "Sprint 1", "@ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
+      .toEqual(["todo", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
     const [deps, blocks] = wrapper.findAll(".deps");
     expect(deps!.text()).toBe("SPD-2 Ticket SPD-2 doneSPD-99doesn't exist");
     expect(blocks!.text()).toBe("SPD-4 Ticket SPD-4 todo");
@@ -833,5 +833,33 @@ describe("parseInput", () => {
     expect(() => parseInput("points", "1e")).toThrow("Points must be a number");
     expect(parseInput("depends_on", "SPD-1,SPD-2  SPD-3,")).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
     expect(parseInput("depends_on", " , ")).toBeNull();
+  });
+});
+
+describe("owners' avatars", () => {
+  it("shows initials on cards, with the handle as the tooltip, and a dashed circle for no owner", async () => {
+    const { wrapper } = await show("/board");
+    const avatar = card(wrapper, "SPD-1").find(".avatar");
+    expect(avatar.text()).toBe("A");
+    expect(avatar.attributes("title")).toBe("@ana");
+    expect(avatar.classes().some((c) => /^c\d+$/.test(c))).toBe(true);
+    expect(card(wrapper, "SPD-2").find(".avatar.none").exists()).toBe(true);
+  });
+
+  it("shows the avatar and the handle in the backlog, and nothing for no owner", async () => {
+    const { wrapper } = await show("/backlog?sprint=all");
+    expect(wrapper.findAll("tbody .who").map((w) => w.text())).toEqual(["A @ana", "B @bo"]);
+    expect(wrapper.findAll("tbody .avatar")).toHaveLength(2);
+  });
+
+  it("shows the picture from avatar_url, and the initials when it doesn't load", async () => {
+    board.value = { ...testBoard(), avatar_url: "https://github.com/{owner}.png?size=64" };
+    const { wrapper } = await show("/board");
+    const img = card(wrapper, "SPD-1").find("img.avatar");
+    expect(img.attributes("src")).toBe("https://github.com/ana.png?size=64");
+    expect(img.attributes("title")).toBe("@ana");
+    await img.trigger("error");
+    expect(card(wrapper, "SPD-1").find("img.avatar").exists()).toBe(false);
+    expect(card(wrapper, "SPD-1").find(".avatar").text()).toBe("A");
   });
 });

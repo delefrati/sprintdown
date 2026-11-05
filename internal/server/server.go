@@ -295,6 +295,9 @@ type boardJSON struct {
 	// Local is what the user's clone has that isn't pushed yet. It's nil
 	// while moves are off, since the board then reads the clone itself.
 	Local *localJSON `json:"local,omitempty"`
+	// AvatarURL is the avatar_url setting: a URL template for owners'
+	// pictures, with {owner} in it. Empty for initials only.
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 // localJSON sums up the user's clone against the board's branch.
@@ -379,6 +382,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		Name:          s.name,
 		Statuses:      st.cfg.Statuses,
 		DoneStatuses:  st.cfg.DoneStatuses,
+		AvatarURL:     st.cfg.AvatarURL,
 		CurrentSprint: tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:       []sprintJSON{},
 		Tickets:       []ticketJSON{},

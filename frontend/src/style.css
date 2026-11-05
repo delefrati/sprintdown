@@ -101,7 +101,7 @@ button { cursor: pointer; }
 .card:hover { border-color: var(--accent); text-decoration: none; }
 .card-id { font-size: 12px; color: var(--muted); }
 .card-title { margin: 2px 0 6px; }
-.card-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .pill { padding: 0 6px; border-radius: 10px; background: var(--pill); }
 .card .pill { background: var(--bg); }
 .pill.wait { background: var(--warn-bg); color: var(--text); }
@@ -123,6 +123,17 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .fields dt { color: var(--muted); }
 .fields dd { margin: 0; }
 .deps, .history { margin: 0; padding-left: 20px; }
+/* Owners' avatars: initials on a colour from the handle, or a picture. */
+.avatar { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 50%; font-size: 10px; font-weight: 600; color: #fff; background: #777; vertical-align: middle;
+  flex: none; object-fit: cover; }
+.avatar.none { background: none; border: 1px dashed var(--muted); box-sizing: border-box; }
+.avatar.c0 { background: #b5432f; } .avatar.c1 { background: #a35a00; } .avatar.c2 { background: #7a6a00; }
+.avatar.c3 { background: #4d7a1f; } .avatar.c4 { background: #1f7a4a; } .avatar.c5 { background: #0f7470; }
+.avatar.c6 { background: #1d6a99; } .avatar.c7 { background: #3b5bb5; } .avatar.c8 { background: #6249b0; }
+.avatar.c9 { background: #8a3fa0; } .avatar.c10 { background: #a83a77; } .avatar.c11 { background: #5f6b78; }
+.who { display: inline-flex; align-items: center; gap: 6px; }
+
 /* A field and its Edit button, or its edit box, on the ticket page. */
 .field-editor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .field-editor .value h1 { margin: 0; }

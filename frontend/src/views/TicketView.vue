@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch, watchEffect } from "vue";
 import { RouterLink, useRoute } from "vue-router";
+import Avatar from "../components/Avatar.vue";
 import DepList from "../components/DepList.vue";
 import FieldEditor from "../components/FieldEditor.vue";
 import StatusTag from "../components/StatusTag.vue";
@@ -109,7 +110,8 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + heldTex
         <dt>{{ f.label }}</dt>
         <dd>
           <FieldEditor v-if="f.field" :ticket="t" :field="f.field" :locked="locked">
-            {{ f.text }}
+            <span v-if="f.field === 'owner' && t.owner" class="who"><Avatar :owner="t.owner" /> {{ f.text }}</span>
+            <template v-else>{{ f.text }}</template>
           </FieldEditor>
           <template v-else>{{ f.text }}</template>
         </dd>

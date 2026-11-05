@@ -14,10 +14,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -42,6 +44,10 @@ type Config struct {
 	DoneStatuses []string
 	Branch       string // per-person override allowed
 	Remote       string
+	// AvatarURL is a URL template with {owner} in it, such as
+	// https://github.com/{owner}.png, for owners' pictures. Empty means
+	// initials only, so no owner's handle leaves the machine.
+	AvatarURL string
 
 	Port   int  // per-person
 	NoPush bool // per-person
@@ -181,6 +187,7 @@ type file struct {
 	DoneStatuses *[]string `yaml:"done_statuses"`
 	Branch       *string   `yaml:"branch"`
 	Remote       *string   `yaml:"remote"`
+	AvatarURL    *string   `yaml:"avatar_url"`
 }
 
 // applyFile applies .board.yml if it exists. A missing file means all defaults.
@@ -211,6 +218,7 @@ func (c *Config) applyFile(path string) error {
 	set(&c.IDPattern, fc.IDPattern)
 	set(&c.Branch, fc.Branch)
 	set(&c.Remote, fc.Remote)
+	set(&c.AvatarURL, fc.AvatarURL)
 	if fc.Statuses != nil {
 		c.Statuses = *fc.Statuses
 	}
@@ -227,6 +235,13 @@ func (c *Config) validate() error {
 	} {
 		if v == "" {
 			return fmt.Errorf("%s can't be empty", name)
+		}
+	}
+
+	if c.AvatarURL != "" {
+		u, err := url.Parse(strings.ReplaceAll(c.AvatarURL, "{owner}", "x"))
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || !strings.Contains(c.AvatarURL, "{owner}") {
+			return fmt.Errorf("avatar_url %q: want an http or https URL with {owner} in it, such as https://github.com/{owner}.png", c.AvatarURL)
 		}
 	}
 

@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter, type LocationQueryRaw } from "vue-rout
 import StatusTag from "../components/StatusTag.vue";
 import { loadedBoard as b, sortedTickets } from "../store";
 import type { Ticket } from "../types";
+import Avatar from "../components/Avatar.vue";
 import { ownerText, points, searchText, sprintLabel, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
@@ -110,7 +111,7 @@ const results = computed(() => {
           <td>{{ t.title }}</td>
           <td><StatusTag :status="t.status" /></td>
           <td>{{ sprintLabel(t.sprint) }}</td>
-          <td>{{ ownerText(t.owner) }}</td>
+          <td><span v-if="t.owner" class="who"><Avatar :owner="t.owner" /> {{ ownerText(t.owner) }}</span></td>
           <td class="num">{{ t.points ?? "" }}</td>
           <td>{{ t.epic }}</td>
           <td>

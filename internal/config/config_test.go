@@ -214,6 +214,9 @@ func TestErrors(t *testing.T) {
 		{"bad no-push", "", map[string]string{"SPRINTDOWN_NO_PUSH": "maybe"}, "SPRINTDOWN_NO_PUSH"},
 		{"bad pull interval", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10"}, "SPRINTDOWN_PULL_EVERY"},
 		{"pull interval too short", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10ms"}, "at least 1s"},
+		{"avatar_url without {owner}", "avatar_url: https://github.com/me.png\n", nil, "avatar_url"},
+		{"avatar_url that isn't a web URL", "avatar_url: 'javascript:{owner}'\n", nil, "avatar_url"},
+		{"avatar_url without a host", "avatar_url: 'https:///{owner}.png'\n", nil, "avatar_url"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -279,5 +282,16 @@ func TestWithRepoKeepsTheOtherFlags(t *testing.T) {
 	}
 	if c := mustLoad(t, (*Flags)(nil).WithRepo(b.Dir), nil); c.Repo != b.Dir {
 		t.Errorf("nil flags: repo %s, want %s", c.Repo, b.Dir)
+	}
+}
+
+func TestAvatarURL(t *testing.T) {
+	r := repoWith(t, "")
+	if c := mustLoad(t, flags(t, "--repo", r.Dir), nil); c.AvatarURL != "" {
+		t.Errorf("default avatar_url %q, want none, so no handle leaves the machine", c.AvatarURL)
+	}
+	r = repoWith(t, "avatar_url: https://github.com/{owner}.png?size=64\n")
+	if c := mustLoad(t, flags(t, "--repo", r.Dir), nil); c.AvatarURL != "https://github.com/{owner}.png?size=64" {
+		t.Errorf("avatar_url %q", c.AvatarURL)
 	}
 }

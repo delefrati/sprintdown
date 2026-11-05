@@ -4,7 +4,8 @@ import { RouterLink } from "vue-router";
 import { dragging, startDrag } from "../moves";
 import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
-import { isDone, localText, ownerText, ticketPath, waitingOn } from "../tickets";
+import { isDone, localText, ticketPath, waitingOn } from "../tickets";
+import Avatar from "./Avatar.vue";
 
 const { ticket } = defineProps<{ ticket: Ticket }>();
 
@@ -41,7 +42,7 @@ function start(e: DragEvent) {
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>
     <div class="card-meta">
-      <span v-if="ticket.owner">{{ ownerText(ticket.owner) }}</span>
+      <Avatar :owner="ticket.owner" />
       <span v-if="ticket.points != null" class="pill">{{ ticket.points }} pts</span>
       <span v-if="ticket.epic" class="pill epic">{{ ticket.epic }}</span>
       <span v-if="waiting.length" class="pill wait">waits on {{ waiting.join(", ") }}</span>
