@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"sprintdown/internal/testrepo"
 )
@@ -211,6 +212,8 @@ func TestErrors(t *testing.T) {
 		{"port not a number", "", map[string]string{"SPRINTDOWN_PORT": "eighty"}, "SPRINTDOWN_PORT"},
 		{"port out of range", "", map[string]string{"SPRINTDOWN_PORT": "70000"}, "port 70000"},
 		{"bad no-push", "", map[string]string{"SPRINTDOWN_NO_PUSH": "maybe"}, "SPRINTDOWN_NO_PUSH"},
+		{"bad pull interval", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10"}, "SPRINTDOWN_PULL_EVERY"},
+		{"pull interval too short", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10ms"}, "at least 1s"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,8 +226,30 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+func TestPullEvery(t *testing.T) {
+	r := repoWith(t, "")
+	tests := []struct {
+		name string
+		env  map[string]string
+		args []string
+		want time.Duration
+	}{
+		{"default", nil, nil, 10 * time.Second},
+		{"env", map[string]string{"SPRINTDOWN_PULL_EVERY": "1m"}, nil, time.Minute},
+		{"flag over env", map[string]string{"SPRINTDOWN_PULL_EVERY": "1m"}, []string{"--pull-every", "5s"}, 5 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mustLoad(t, flags(t, append([]string{"--repo", r.Dir}, tc.args...)...), tc.env)
+			if c.PullEvery != tc.want {
+				t.Errorf("PullEvery = %s, want %s", c.PullEvery, tc.want)
+			}
+		})
+	}
+}
+
 func TestBadFlagValues(t *testing.T) {
-	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}} {
+	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}, {"--pull-every", "often"}} {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		AddFlags(fs)

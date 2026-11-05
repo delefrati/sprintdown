@@ -77,6 +77,8 @@ type Server struct {
 
 	// moveMu makes moves one at a time.
 	moveMu sync.Mutex
+	// pullMu makes pulls one at a time (see Pull).
+	pullMu sync.Mutex
 	// beforePush, when set, runs before each push. Tests use it to push from
 	// another clone in between.
 	beforePush func()
@@ -233,6 +235,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
 	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
+	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }
 

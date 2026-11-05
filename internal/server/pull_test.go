@@ -103,3 +103,75 @@ func TestPullDoesNothingWhileMovesAreOff(t *testing.T) {
 		t.Errorf("Pull = %q, %v; want nothing", aside, err)
 	}
 }
+
+func TestPullWithNothingNewDoesntReload(t *testing.T) {
+	e := setupMove(t, nil)
+	e.s.mu.Lock()
+	before := e.s.state
+	e.s.mu.Unlock()
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	after := e.s.state
+	e.s.mu.Unlock()
+	if after != before {
+		t.Error("a pull with nothing new read the tickets again")
+	}
+}
+
+func TestPullFetchesWithoutTheMoveLock(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
+	want := testrepo.Git(t, e.bare, "rev-parse", "main")
+	tracking := func() string { return testrepo.Git(t, e.user.Dir, "rev-parse", "refs/remotes/origin/main") }
+
+	// While a move holds the lock, the pull still fetches; only its rebase waits.
+	e.s.moveMu.Lock()
+	done := make(chan error, 1)
+	go func() { _, err := e.s.Pull(); done <- err }()
+	deadline := time.Now().Add(5 * time.Second)
+	for tracking() != want {
+		if time.Now().After(deadline) {
+			e.s.moveMu.Unlock()
+			t.Fatal("the pull didn't fetch while a move held the lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "todo" {
+		t.Errorf("the board shows SPD-1 %s before the rebase, want todo", b.Tickets[0].Status)
+	}
+	e.s.moveMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "review" {
+		t.Errorf("after the pull the board shows SPD-1 %s, want review", b.Tickets[0].Status)
+	}
+}
+
+func TestPullWhileOneRunsDoesNothing(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
+	e.s.pullMu.Lock() // a pull is running
+	aside, err := e.s.Pull()
+	e.s.pullMu.Unlock()
+	if aside != "" || err != nil {
+		t.Fatalf("Pull = %q, %v; want nothing", aside, err)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "todo" {
+		t.Errorf("the board shows SPD-1 %s, want todo: the second pull shouldn't fetch", b.Tickets[0].Status)
+	}
+}
+
+func TestPullEndpointPullsNow(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
+	res, data := doBody(t, "POST", e.ts.URL+"/api/pull", strings.NewReader("{}"))
+	if res.StatusCode != 204 {
+		t.Fatalf("status %d: %s", res.StatusCode, data)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "review" {
+		t.Errorf("after POST /api/pull the board shows SPD-1 %s, want review", b.Tickets[0].Status)
+	}
+}

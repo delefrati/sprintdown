@@ -151,7 +151,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if wt := srv.Worktree(); wt != nil {
-		go srv.PullWhileWatched(ctx, server.PullEvery, pullReporter(stderr, wt.Remote+"/"+wt.Branch))
+		go srv.PullWhileWatched(ctx, c.PullEvery, pullReporter(stderr, wt.Remote+"/"+wt.Branch))
 	}
 	hs := &http.Server{Handler: srv.Handler(addr), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

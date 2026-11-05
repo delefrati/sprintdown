@@ -1,5 +1,5 @@
 import { computed, reactive, ref, shallowRef } from "vue";
-import { api } from "./api";
+import { api, post } from "./api";
 import { byID, ticketsByID } from "./tickets";
 import type { Board, Move, Ticket } from "./types";
 
@@ -113,8 +113,22 @@ export function boardFetcher(get: typeof api = api): () => Promise<void> {
 // refreshBoard asks for the board now. The poll and moves share it.
 export const refreshBoard = boardFetcher();
 
+// pullNow asks the server to pull from the remote now, then asks for the
+// board. The usual case is a push from a terminal or an agent, then a switch
+// to the board's tab, so the page does this when it comes back into view.
+// A failed pull shows on the board, so its answer isn't looked at here.
+export async function pullNow(): Promise<void> {
+  try {
+    await post("/api/pull", {});
+  } catch {
+    // the board's own request says why
+  }
+  await refreshBoard();
+}
+
 // startPolling asks for the board now and every POLL_MS after each answer. A
-// hidden tab stops polling, and catches up as soon as it's shown again.
+// hidden tab stops polling. When it's shown again, it asks for a pull, and
+// catches up.
 export function startPolling(): void {
   let paused = false;
   const loop = async () => {
@@ -123,7 +137,9 @@ export function startPolling(): void {
     else setTimeout(loop, POLL_MS);
   };
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && paused) {
+    if (document.hidden) return;
+    pullNow();
+    if (paused) {
       paused = false;
       loop();
     }

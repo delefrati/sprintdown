@@ -7,7 +7,7 @@ import App from "./App.vue";
 import { api, post } from "./api";
 import { moveTicket, notices } from "./moves";
 import { createAppRouter } from "./router";
-import { board, NO_TOKEN, offline, pending } from "./store";
+import { board, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
 import type { History } from "./types";
 
@@ -361,6 +361,23 @@ describe("ticket page", () => {
     const { wrapper } = await show("/ticket/SPD-77");
     expect(wrapper.find("main").text()).toBe("Couldn't load SPD-77: no ticket SPD-77Back to the backlog");
     expect(document.title).toBe("SPD-77 · sprintdown");
+  });
+});
+
+describe("pulling", () => {
+  it("asks the server to pull, then for the board", async () => {
+    const order: string[] = [];
+    vi.mocked(post).mockImplementation(async (path) => { order.push("POST " + path); return answer(204); });
+    vi.mocked(api).mockImplementation(async (path) => { order.push("GET " + path); return answer(304); });
+    await pullNow();
+    expect(order).toEqual(["POST /api/pull", "GET /api/board"]);
+  });
+
+  it("still asks for the board when the pull can't be asked for", async () => {
+    vi.mocked(post).mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    await pullNow();
+    expect(vi.mocked(api)).toHaveBeenCalledWith("/api/board", expect.anything());
   });
 });
 

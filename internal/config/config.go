@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -44,7 +45,13 @@ type Config struct {
 
 	Port   int  // per-person
 	NoPush bool // per-person
+	// PullEvery is how often serve pulls while the page is open. Per-person.
+	PullEvery time.Duration
 }
+
+// MinPullEvery is the shortest pull interval allowed, so a typo such as 10ms
+// doesn't fetch from the git host all the time.
+const MinPullEvery = time.Second
 
 // Defaults returns the built-in settings, before any file, env var or flag.
 func Defaults() Config {
@@ -58,6 +65,7 @@ func Defaults() Config {
 		Branch:       "main",
 		Remote:       "origin",
 		Port:         8787,
+		PullEvery:    10 * time.Second,
 	}
 }
 
@@ -66,15 +74,17 @@ type Flags struct {
 	repo, branch optString
 	port         optInt
 	noPush       optBool
+	pullEvery    optDuration
 }
 
-// AddFlags registers --repo, --branch, --port and --no-push on fs.
+// AddFlags registers --repo, --branch, --port, --no-push and --pull-every on fs.
 func AddFlags(fs *flag.FlagSet) *Flags {
 	f := &Flags{}
 	fs.Var(&f.repo, "repo", "path to the local clone of the tickets repo (default: current dir)")
 	fs.Var(&f.branch, "branch", "branch that moves are committed to (default: from "+FileName+")")
 	fs.Var(&f.port, "port", "local port (default 8787)")
 	fs.Var(&f.noPush, "no-push", "commit locally, don't push")
+	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 10s or 1m (default 10s)")
 	return f
 }
 
@@ -131,6 +141,13 @@ func Load(f *Flags, getenv func(string) string) (*Config, error) {
 		}
 		c.NoPush = b
 	}
+	if v := getenv("SPRINTDOWN_PULL_EVERY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return nil, fmt.Errorf("SPRINTDOWN_PULL_EVERY=%q: want a duration such as 10s", v)
+		}
+		c.PullEvery = d
+	}
 
 	if f.branch.set {
 		c.Branch = f.branch.v
@@ -140,6 +157,12 @@ func Load(f *Flags, getenv func(string) string) (*Config, error) {
 	}
 	if f.noPush.set {
 		c.NoPush = f.noPush.v
+	}
+	if f.pullEvery.set {
+		c.PullEvery = f.pullEvery.v
+	}
+	if c.PullEvery < MinPullEvery {
+		return nil, fmt.Errorf("pull interval %s: must be at least %s", c.PullEvery, MinPullEvery)
 	}
 
 	if err := c.validate(); err != nil {
@@ -267,6 +290,21 @@ func (o *optInt) Set(s string) error {
 		return fmt.Errorf("not a number")
 	}
 	o.v, o.set = n, true
+	return nil
+}
+
+type optDuration struct {
+	v   time.Duration
+	set bool
+}
+
+func (o *optDuration) String() string { return o.v.String() }
+func (o *optDuration) Set(s string) error {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("want a duration such as 10s")
+	}
+	o.v, o.set = d, true
 	return nil
 }
 

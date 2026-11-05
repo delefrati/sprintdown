@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,6 +46,15 @@ type Worktree struct {
 	// the remote as the user set it up, even as a relative path. The worktree
 	// shares its objects and refs, so it sees what they fetch.
 	clone string
+
+	// fetching is the fetch in flight, if any (see Fetch).
+	fetchMu  sync.Mutex
+	fetching *fetchCall
+}
+
+type fetchCall struct {
+	done chan struct{}
+	err  error
 }
 
 // CacheDir is where worktrees go by default: sprintdown in the user's cache
@@ -107,13 +117,43 @@ func Open(repo, remote, branch, cacheDir string) (*Worktree, error) {
 var ErrConflict = errors.New("the commits not pushed yet conflict with the remote")
 
 // Pull brings the worktree up to date, like git pull --rebase: it fetches the
-// branch and rebases the worktree onto it. Commits made here that aren't on
-// the remote yet are replayed on top. If they don't apply, the rebase is
-// aborted, the worktree is left as it was and Pull returns ErrConflict.
+// branch and rebases the worktree onto it (see Fetch and Rebase).
 func (w *Worktree) Pull() error {
-	if err := w.fetch(); err != nil {
+	if err := w.Fetch(); err != nil {
 		return err
 	}
+	return w.Rebase()
+}
+
+// Fetch updates the remote-tracking ref of the branch, from the user's clone.
+// It changes nothing in the worktree, so it needs no lock against moves. When
+// a fetch is already running, such as a background pull's when a move starts,
+// it waits for that one and returns its result instead of starting another:
+// a second fetch of the same ref could fail on the first one's ref lock.
+func (w *Worktree) Fetch() error {
+	w.fetchMu.Lock()
+	if c := w.fetching; c != nil {
+		w.fetchMu.Unlock()
+		<-c.done
+		return c.err
+	}
+	c := &fetchCall{done: make(chan struct{})}
+	w.fetching = c
+	w.fetchMu.Unlock()
+
+	c.err = w.fetch()
+	w.fetchMu.Lock()
+	w.fetching = nil
+	w.fetchMu.Unlock()
+	close(c.done)
+	return c.err
+}
+
+// Rebase rebases the worktree onto the remote's branch as last fetched.
+// Commits made here that aren't on the remote yet are replayed on top. If
+// they don't apply, the rebase is aborted, the worktree is left as it was and
+// Rebase returns ErrConflict.
+func (w *Worktree) Rebase() error {
 	if _, err := Git(w.Dir, "rebase", "-q", w.tracking()); err != nil {
 		if w.rebasing() {
 			_, _ = Git(w.Dir, "rebase", "--abort")
