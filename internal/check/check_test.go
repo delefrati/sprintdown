@@ -184,6 +184,57 @@ func TestDependsOnMustExist(t *testing.T) {
 	want(t, run(t, r.Dir), "tickets/SPD-2.md: depends_on: SPD-99 doesn't exist")
 }
 
+// dependsOn is ok(id) with these dependencies.
+func dependsOn(id string, deps ...string) testrepo.Ticket {
+	tk := ok(id)
+	tk.DependsOn = deps
+	return tk
+}
+
+func TestDependsOnItself(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(dependsOn("SPD-1", "SPD-1"))
+	want(t, run(t, r.Dir), "tickets/SPD-1.md: depends_on: loop SPD-1 → SPD-1")
+}
+
+func TestDependsOnLoop(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(dependsOn("SPD-1", "SPD-2"))
+	r.Ticket(dependsOn("SPD-2", "SPD-3"))
+	r.Ticket(dependsOn("SPD-3", "SPD-1"))
+	// SPD-4 waits on the loop but isn't in it, so it's fine.
+	r.Ticket(dependsOn("SPD-4", "SPD-1"))
+	want(t, run(t, r.Dir),
+		"tickets/SPD-1.md: depends_on: loop SPD-1 → SPD-2 → SPD-3 → SPD-1",
+		"tickets/SPD-2.md: depends_on: loop SPD-2 → SPD-3 → SPD-1 → SPD-2",
+		"tickets/SPD-3.md: depends_on: loop SPD-3 → SPD-1 → SPD-2 → SPD-3",
+	)
+}
+
+// A ticket in two loops is reported once, with the shortest one.
+func TestTicketInTwoLoopsIsReportedOnce(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(dependsOn("SPD-1", "SPD-2", "SPD-3"))
+	r.Ticket(dependsOn("SPD-2", "SPD-4"))
+	r.Ticket(dependsOn("SPD-4", "SPD-1"))
+	r.Ticket(dependsOn("SPD-3", "SPD-1"))
+	want(t, run(t, r.Dir),
+		"tickets/SPD-1.md: depends_on: loop SPD-1 → SPD-3 → SPD-1",
+		"tickets/SPD-2.md: depends_on: loop SPD-2 → SPD-4 → SPD-1 → SPD-2",
+		"tickets/SPD-3.md: depends_on: loop SPD-3 → SPD-1 → SPD-3",
+		"tickets/SPD-4.md: depends_on: loop SPD-4 → SPD-1 → SPD-2 → SPD-4",
+	)
+}
+
+// A chain that ends on a ticket that doesn't exist isn't a loop.
+func TestChainIsNotALoop(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(dependsOn("SPD-1", "SPD-2"))
+	r.Ticket(dependsOn("SPD-2", "SPD-3", "SPD-99"))
+	r.Ticket(ok("SPD-3"))
+	want(t, run(t, r.Dir), "tickets/SPD-2.md: depends_on: SPD-99 doesn't exist")
+}
+
 func TestIDUsedTwice(t *testing.T) {
 	r := newRepo(t)
 	r.Ticket(ok("SPD-1"))

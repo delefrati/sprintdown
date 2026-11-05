@@ -4,6 +4,7 @@
 //   - required fields (id, title, status, sprint) are present;
 //   - status is one of the configured statuses and sprint exists;
 //   - every depends_on target exists;
+//   - no ticket depends on itself, directly or in a loop;
 //   - no ID is used twice.
 package check
 
@@ -39,6 +40,7 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 			byID[t.ID] = append(byID[t.ID], t.Path)
 		}
 	}
+	loops := dependencyLoops(b.Tickets)
 
 	for _, t := range b.Tickets {
 		bad := func(line int, format string, args ...any) {
@@ -104,8 +106,120 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		}
 	}
 
+	for _, t := range b.Tickets {
+		if l, ok := loops[t.ID]; ok {
+			problems = append(problems, tickets.Problem{Path: t.Path, Msg: "depends_on: loop " + strings.Join(l, " → ")})
+		}
+	}
+
 	slices.SortStableFunc(problems, func(a, b tickets.Problem) int {
 		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
 	})
 	return problems
+}
+
+// dependencyLoops finds the tickets that can never be ready because they
+// depend on themselves, directly or through others. It maps each such ID to
+// the shortest loop from it back to itself, such as [SPD-1 SPD-2 SPD-1], so
+// each ticket is reported once even when it's in several loops. Targets that
+// don't exist are left out; another rule reports them.
+func dependencyLoops(ts []tickets.Ticket) map[string][]string {
+	// The graph, from each ID to the IDs it depends on, in the order written.
+	deps := map[string][]string{}
+	var ids []string
+	for _, t := range ts {
+		if t.ID == "" {
+			continue
+		}
+		if _, seen := deps[t.ID]; !seen {
+			ids = append(ids, t.ID)
+			deps[t.ID] = nil
+		}
+	}
+	for _, t := range ts {
+		for _, d := range t.DependsOn {
+			if _, exists := deps[d]; exists && t.ID != "" && !slices.Contains(deps[t.ID], d) {
+				deps[t.ID] = append(deps[t.ID], d)
+			}
+		}
+	}
+
+	// Tarjan's algorithm: group the IDs into strongly connected components.
+	// Every ID in a component of two or more, or one that depends on itself,
+	// is in a loop.
+	index := map[string]int{}
+	low := map[string]int{}
+	onStack := map[string]bool{}
+	var stack []string
+	component := map[string]int{} // ID -> its component, for IDs in a loop
+	var visit func(id string)
+	visit = func(id string) {
+		index[id] = len(index)
+		low[id] = index[id]
+		stack = append(stack, id)
+		onStack[id] = true
+		for _, d := range deps[id] {
+			if _, seen := index[d]; !seen {
+				visit(d)
+				low[id] = min(low[id], low[d])
+			} else if onStack[d] {
+				low[id] = min(low[id], index[d])
+			}
+		}
+		if low[id] != index[id] {
+			return
+		}
+		i := slices.Index(stack, id)
+		members := stack[i:]
+		stack = stack[:i]
+		for _, m := range members {
+			onStack[m] = false
+		}
+		if len(members) > 1 || slices.Contains(deps[id], id) {
+			for _, m := range members {
+				component[m] = index[id]
+			}
+		}
+	}
+	for _, id := range ids {
+		if _, seen := index[id]; !seen {
+			visit(id)
+		}
+	}
+
+	loops := map[string][]string{}
+	for id, c := range component {
+		loops[id] = shortestLoop(id, deps, func(d string) bool { c2, ok := component[d]; return ok && c2 == c })
+	}
+	return loops
+}
+
+// shortestLoop is the shortest path from id back to itself, following deps
+// through IDs inside, breadth first, so ties go to the order deps are written.
+func shortestLoop(id string, deps map[string][]string, inside func(string) bool) []string {
+	from := map[string]string{} // ID -> the ID before it on the way from id
+	queue := []string{id}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, d := range deps[cur] {
+			if !inside(d) {
+				continue
+			}
+			if d == id {
+				path := []string{id}
+				for at := cur; at != id; at = from[at] {
+					path = append(path, at)
+				}
+				path = append(path, id)
+				slices.Reverse(path)
+				return path
+			}
+			if _, seen := from[d]; !seen {
+				from[d] = cur
+				queue = append(queue, d)
+			}
+		}
+	}
+	return nil // not reached: every ID in a component has a way back
 }
