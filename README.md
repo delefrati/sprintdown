@@ -24,6 +24,16 @@ You need Docker. You don't need Go.
 
 If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` works too.
 
+## Check tickets
+
+```sh
+./bin/sprintdown check --repo ../sprintdown-docs
+```
+
+Prints one line per problem (file, line when known, and the reason) and exits 1 if there are
+any. It exits 2 if it can't run, for example with a bad `.board.yml`. CI in a tickets repo can
+run it on every push.
+
 ## Claude Code commands
 
 [.claude/commands/](.claude/commands/) has commands for working on any project whose

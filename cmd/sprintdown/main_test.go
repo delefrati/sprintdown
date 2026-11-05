@@ -1,0 +1,72 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"sprintdown/internal/testrepo"
+)
+
+func runArgs(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(args, &out, &errOut, func(string) string { return "" })
+	return code, out.String(), errOut.String()
+}
+
+func TestCheckPasses(t *testing.T) {
+	r := testrepo.New(t).Sprints("- number: 1\n  start: 2026-11-04\n  end: 2026-11-17\n")
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "A", Status: "todo", Sprint: "1"})
+	code, out, errOut := runArgs("check", "--repo", r.Dir)
+	if code != 0 || out != "ok: 1 tickets, 1 sprints\n" || errOut != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCheckPrintsOneLinePerProblemAndFails(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "A", Status: "doing", Sprint: "backlog", DependsOn: []string{"SPD-9"}})
+	code, out, errOut := runArgs("check", "--repo", r.Dir)
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	want := "tickets/SPD-1.md: depends_on: SPD-9 doesn't exist\n" +
+		`tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done` + "\n"
+	if out != want {
+		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
+	}
+	if !strings.Contains(errOut, "2 problem(s)") {
+		t.Errorf("stderr %q, want a count", errOut)
+	}
+}
+
+func TestCheckCantRun(t *testing.T) {
+	r := testrepo.New(t).Board("ticket_dir: x\n")
+	if code, _, errOut := runArgs("check", "--repo", r.Dir); code != 2 || !strings.Contains(errOut, "ticket_dir") {
+		t.Errorf("bad .board.yml: exit %d, stderr %q", code, errOut)
+	}
+	if code, _, errOut := runArgs("check", "--repo", t.TempDir()); code != 2 || !strings.Contains(errOut, "tickets dir") {
+		t.Errorf("no tickets dir: exit %d, stderr %q", code, errOut)
+	}
+	if code, _, _ := runArgs("check", "extra"); code != 2 {
+		t.Errorf("extra argument: exit %d, want 2", code)
+	}
+}
+
+func TestCheckSprintdownDocs(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "sprintdown-docs")
+	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
+		t.Skip("sprintdown-docs is not checked out next to sprintdown")
+	}
+	if code, out, errOut := runArgs("check", "--repo", root); code != 0 {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	if code, _, _ := runArgs("nope"); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}

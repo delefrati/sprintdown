@@ -1,0 +1,241 @@
+package check
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"sprintdown/internal/config"
+	"sprintdown/internal/testrepo"
+	"sprintdown/internal/tickets"
+)
+
+const sprintsYAML = `- number: 1
+  start: 2026-11-04
+  end: 2026-11-17
+`
+
+// ok is a ticket that passes every rule. Tests copy it and break one thing.
+func ok(id string) testrepo.Ticket {
+	return testrepo.Ticket{ID: id, Title: "A ticket", Status: "todo", Sprint: "1"}
+}
+
+func newRepo(t *testing.T) *testrepo.Repo {
+	return testrepo.New(t).Sprints(sprintsYAML)
+}
+
+func run(t *testing.T, r *testrepo.Repo) []tickets.Problem {
+	t.Helper()
+	c, err := config.Load(nil, func(k string) string {
+		if k == "SPRINTDOWN_REPO" {
+			return r.Dir
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Run(c, b)
+}
+
+// want fails unless the problems are exactly these, as "path:line: text" strings
+// where text only has to be contained in the message.
+func want(t *testing.T, got []tickets.Problem, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d problems, want %d:\n%s", len(got), len(want), lines(got))
+	}
+	for i, w := range want {
+		loc, text, _ := strings.Cut(w, ": ")
+		p := got[i]
+		gotLoc, _, _ := strings.Cut(p.String(), ": ")
+		if gotLoc != loc || !strings.Contains(p.Msg, text) {
+			t.Errorf("problem %d = %q, want %s containing %q", i, p, loc, text)
+		}
+	}
+}
+
+func lines(ps []tickets.Problem) string {
+	var b strings.Builder
+	for _, p := range ps {
+		b.WriteString("  " + p.String() + "\n")
+	}
+	return b.String()
+}
+
+func TestValidRepoHasNoProblems(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("SPD-1"))
+	dep := ok("SPD-2")
+	dep.DependsOn = []string{"SPD-1"}
+	dep.Sprint = "backlog"
+	r.Ticket(dep)
+	want(t, run(t, r))
+}
+
+func TestIDMustMatchFileName(t *testing.T) {
+	r := newRepo(t)
+	r.WriteFile("tickets/SPD-1.md", ok("SPD-7").Render())
+	want(t, run(t, r), "tickets/SPD-1.md: id is SPD-7 but the file is named SPD-1.md")
+}
+
+func TestIDMustMatchPattern(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("ABC-1"))
+	want(t, run(t, r), `tickets/ABC-1.md: id "ABC-1" doesn't match the ID pattern ^SPD-\d+$`)
+}
+
+func TestIDPatternFromBoardFile(t *testing.T) {
+	r := newRepo(t).Board("id_prefix: ABC\n")
+	r.Ticket(ok("ABC-1"))
+	r.Ticket(ok("SPD-1"))
+	want(t, run(t, r), `tickets/SPD-1.md: id "SPD-1" doesn't match the ID pattern ^ABC-\d+$`)
+}
+
+func TestRequiredFields(t *testing.T) {
+	for _, field := range []string{"title", "status", "sprint"} {
+		t.Run(field, func(t *testing.T) {
+			r := newRepo(t)
+			tk := ok("SPD-1")
+			switch field {
+			case "title":
+				tk.Title = ""
+			case "status":
+				tk.Status = ""
+			case "sprint":
+				tk.Sprint = ""
+			}
+			r.Ticket(tk)
+			want(t, run(t, r), "tickets/SPD-1.md: "+field+" is missing")
+		})
+	}
+}
+
+func TestIDIsRequired(t *testing.T) {
+	r := newRepo(t)
+	r.WriteFile("tickets/SPD-1.md", "---\ntitle: x\nstatus: todo\nsprint: 1\n---\n")
+	want(t, run(t, r), "tickets/SPD-1.md: id is missing")
+}
+
+func TestEmptyValueIsMissing(t *testing.T) {
+	r := newRepo(t)
+	r.WriteFile("tickets/SPD-1.md", "---\nid: SPD-1\ntitle: x\nstatus:\nsprint: 1\n---\n")
+	want(t, run(t, r), "tickets/SPD-1.md:4: status is missing")
+}
+
+func TestWrongTypeIsNotAlsoMissing(t *testing.T) {
+	r := newRepo(t)
+	r.WriteFile("tickets/SPD-1.md", "---\nid: SPD-1\ntitle: x\nstatus: [todo]\nsprint: 1\n---\n")
+	want(t, run(t, r), "tickets/SPD-1.md:4: status must be a single value")
+}
+
+func TestStatusMustBeKnown(t *testing.T) {
+	r := newRepo(t)
+	tk := ok("SPD-1")
+	tk.Status = "doing"
+	r.Ticket(tk)
+	want(t, run(t, r), `tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done`)
+}
+
+func TestStatusesFromBoardFile(t *testing.T) {
+	r := newRepo(t).Board("statuses: [open, closed]\ndone_statuses: [closed]\n")
+	r.Ticket(ok("SPD-1"))
+	want(t, run(t, r), `tickets/SPD-1.md:4: status "todo" is not one of the configured statuses: open, closed`)
+}
+
+func TestSprintMustExist(t *testing.T) {
+	r := newRepo(t)
+	tk := ok("SPD-1")
+	tk.Sprint = "9"
+	r.Ticket(tk)
+	want(t, run(t, r), "tickets/SPD-1.md:5: sprint 9 is not in tickets/sprints.yml")
+}
+
+func TestSprintMustBeNumberOrBacklog(t *testing.T) {
+	r := newRepo(t)
+	tk := ok("SPD-1")
+	tk.Sprint = "next"
+	r.Ticket(tk)
+	want(t, run(t, r), `tickets/SPD-1.md:5: sprint "next" must be a sprint number or backlog`)
+}
+
+func TestNoSprintsFileMeansOnlyBacklog(t *testing.T) {
+	r := testrepo.New(t)
+	b := ok("SPD-1")
+	b.Sprint = "backlog"
+	r.Ticket(b)
+	r.Ticket(ok("SPD-2"))
+	want(t, run(t, r), "tickets/SPD-2.md:5: sprint 1 is not in tickets/sprints.yml")
+}
+
+func TestDependsOnMustExist(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("SPD-1"))
+	tk := ok("SPD-2")
+	tk.DependsOn = []string{"SPD-1", "SPD-99"}
+	r.Ticket(tk)
+	want(t, run(t, r), "tickets/SPD-2.md: depends_on: SPD-99 doesn't exist")
+}
+
+func TestIDUsedTwice(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("SPD-1"))
+	r.WriteFile("tickets/SPD-2.md", ok("SPD-1").Render())
+	want(t, run(t, r),
+		"tickets/SPD-1.md: id SPD-1 is also used by tickets/SPD-2.md",
+		"tickets/SPD-2.md: id is SPD-1 but the file is named SPD-2.md",
+		"tickets/SPD-2.md: id SPD-1 is also used by tickets/SPD-1.md",
+	)
+}
+
+func TestLoadProblemsAreIncluded(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("SPD-1"))
+	r.WriteFile("tickets/SPD-2.md", "no frontmatter\n")
+	r.WriteFile("tickets/sprints.yml", "- number: 1\n  start: soon\n  end: 2026-11-17\n")
+	want(t, run(t, r),
+		"tickets/SPD-1.md:5: sprint 1 is not in tickets/sprints.yml",
+		"tickets/SPD-2.md:1: no frontmatter",
+		"tickets/sprints.yml:1: sprint 1 start",
+	)
+}
+
+func TestProblemsAreSortedByFileAndLine(t *testing.T) {
+	r := newRepo(t)
+	bad := ok("SPD-1")
+	bad.Status, bad.Sprint, bad.DependsOn = "doing", "9", []string{"SPD-99"}
+	r.Ticket(bad)
+	want(t, run(t, r),
+		"tickets/SPD-1.md: depends_on: SPD-99",
+		"tickets/SPD-1.md:4: status",
+		"tickets/SPD-1.md:5: sprint 9",
+	)
+}
+
+func TestSprintdownDocsPasses(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "sprintdown-docs")
+	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
+		t.Skip("sprintdown-docs is not checked out next to sprintdown")
+	}
+	c, err := config.Load(nil, func(k string) string {
+		if k == "SPRINTDOWN_REPO" {
+			return root
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := Run(c, b); len(ps) > 0 {
+		t.Errorf("sprintdown-docs has problems:\n%s", lines(ps))
+	}
+}
