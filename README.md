@@ -24,6 +24,21 @@ You need Docker. You don't need Go.
 
 If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` works too.
 
+## Claude Code commands
+
+[.claude/commands/](.claude/commands/) has commands for working on any project whose
+tickets are in sprintdown's format:
+
+- `/next`: pick the next ready ticket of the current sprint, start it, and set it to done
+  when it's finished. `/next SPD-5` takes a specific ticket.
+
+They work in sessions opened in this repo. To have them in every project, link them into
+your user commands folder:
+
+```sh
+ln -s "$PWD/.claude/commands/next.md" ~/.claude/commands/next.md
+```
+
 ## License
 
 Not chosen yet. See [LICENSE](LICENSE).

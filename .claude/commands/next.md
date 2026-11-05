@@ -1,0 +1,76 @@
+---
+description: Pick the next sprintdown ticket from the current sprint and start working on it
+argument-hint: "[ticket ID, e.g. SPD-5]"
+---
+
+Pick the next ticket and start it. Arguments: $ARGUMENTS
+
+This works with any project whose tickets are in sprintdown's format.
+
+## 1. Find the repos
+
+- **Tickets repo:** the folder with a `.board.yml`.
+  1. Try the current folder first.
+  2. Then look in its direct subfolders and in its sibling folders.
+  3. If more than one has a `.board.yml`, list them and ask which one.
+  4. If none does, say so and stop.
+- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
+  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
+  folder. Otherwise ask. Tickets and code may also share one repo.
+- **Rules:** read the `CLAUDE.md` of both repos and follow them for the rest of this command.
+
+## 2. Load the board
+
+Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+files. Never trust a ticket list from memory or from earlier in the conversation.
+
+**Current sprint:** the sprint whose `start` ≤ today ≤ `end`. If there is none, use the
+next sprint that starts after today, and say so.
+
+## 3. Choose the ticket
+
+If the arguments name a ticket ID, take that ticket. If its `depends_on` tickets aren't all
+done, say which ones aren't before starting.
+
+Otherwise, pick in this order:
+1. **In progress:** a ticket in the current sprint with status `in-progress` is resumed
+   first. If there are several, list them and ask which one.
+2. **Ready:** a `todo` ticket in the current sprint whose `depends_on` tickets all have a
+   done status (`done_statuses` in `.board.yml`).
+   - Skip tickets owned by someone other than the user. Owners are git host handles. Get
+     the user's handle from `gh api user -q .login` if that works, or ask.
+   - Prefer a ticket that other open tickets depend on. Break ties by the lowest number.
+3. **Nothing ready:** say so, list the blocked tickets and what each one waits on, and stop.
+   Never pull a ticket from `backlog` without asking.
+
+## 4. Present it
+
+In a few lines, give:
+- the ID and title;
+- why this one was picked;
+- its "Done when";
+- which tickets it unblocks.
+
+Then move it to `in-progress` by editing only its `status:` line. Don't change anything
+else in the frontmatter, and don't commit yet.
+
+## 5. Do the work
+
+- **Read** the ticket body and the docs it links to.
+- **Scope:** build only what the ticket asks for. Write anything else down as a proposed
+  new ticket instead of building it.
+- **Unclear tickets:** if the ticket is unclear or conflicts with the docs, stop and ask
+  before writing code.
+- **Where things go:** code goes in the code repo, with tests. Ticket files stay in the
+  tickets repo.
+- **Before calling it done:** run the checks the code repo's `CLAUDE.md` lists. If it lists
+  none, ask which checks to run.
+
+## 6. Finish
+
+When the ticket's "Done when" is met:
+1. Set its `status:` to `done`, again as a one-line edit.
+2. Show what changed in both repos and propose commit messages: `<ID>: <what>` for the
+   code, `<ID>: done` for the ticket.
+3. **Wait for the user's go-ahead before every commit and push.** A go-ahead covers only
+   the diff that was shown.
