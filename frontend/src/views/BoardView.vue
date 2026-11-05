@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
 import { dragging, moveTicket, notices } from "../moves";
 import { loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
-import { boardPath, isDone, points, reportPath, sprintLabel, ticketCount } from "../tickets";
+import { boardPath, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -18,8 +19,30 @@ const sprint = computed({
     if (typeof arg === "string" && arg) return arg;
     return b.value.current_sprint != null ? String(b.value.current_sprint) : "backlog";
   },
-  set: (v: string) => router.push(boardPath(v)),
+  // Another sprint keeps the owners picked.
+  set: (v: string) => router.push({ path: boardPath(v), query: route.query }),
 });
+
+// UNASSIGNED stands for tickets with no owner in the owner filter.
+const UNASSIGNED = "-";
+
+// picked are the owners whose tickets show, from ?owner=ana,-: none picked
+// shows everyone's. It's in the URL, so it stays after a reload or in a link.
+const picked = computed(() => {
+  const q = route.query.owner;
+  return new Set((typeof q === "string" ? q : "").split(",").filter(Boolean));
+});
+
+function setPicked(owners: Set<string>) {
+  const query = { ...route.query, owner: [...owners].join(",") || undefined };
+  router.replace({ query });
+}
+
+function toggle(owner: string) {
+  const next = new Set(picked.value);
+  if (!next.delete(owner)) next.add(owner);
+  setPicked(next);
+}
 
 // options are the sprints to work in: the active and planned ones, and
 // Backlog. A closed sprint is only there while it's the one shown, as when
@@ -39,7 +62,18 @@ const options = computed(() => {
   return opts;
 });
 
-const tickets = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value));
+const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value));
+
+// tickets are the sprint's tickets the owner filter shows. The columns and the
+// counts are of these.
+const tickets = computed(() => picked.value.size
+  ? inSprint.value.filter((t) => picked.value.has(t.owner || UNASSIGNED))
+  : inSprint.value);
+
+// owners are the filter's choices: everyone with tickets in the sprint, and
+// anyone picked, so they can be unpicked, then Unassigned.
+const owners = computed(() =>
+  [...uniq([...inSprint.value.map((t) => t.owner), ...[...picked.value].filter((o) => o !== UNASSIGNED)]), UNASSIGNED]);
 const sp = computed(() => b.value.sprints.find((s) => String(s.number) === sprint.value));
 const done = computed(() => tickets.value.filter((t) => isDone(b.value, t.status)));
 
@@ -113,6 +147,13 @@ function drop(e: DragEvent, target: Target | null) {
       <span v-if="sp?.goal" class="goal">{{ sp.goal }}</span>
       <span class="muted">{{ ticketCount(tickets.length) }} · {{ points(done) }} of {{ points(tickets) }} points done</span>
       <RouterLink v-if="sp && sp.state !== 'planned'" class="report-link" :to="reportPath(sprint)">Sprint report</RouterLink>
+    </div>
+    <div class="owner-filter" role="group" aria-label="Show the tickets of">
+      <button v-for="o in owners" :key="o" type="button" class="owner-pick" :class="{ on: picked.has(o) }"
+        :aria-pressed="picked.has(o)" :aria-label="o === UNASSIGNED ? 'Unassigned' : ownerText(o)" @click="toggle(o)">
+        <Avatar :owner="o === UNASSIGNED ? '' : o" />
+      </button>
+      <button v-if="picked.size" type="button" class="clear" @click="setPicked(new Set())">Clear</button>
     </div>
   </div>
   <div v-if="sprintTargets.length" class="sprint-targets" :class="{ dragging }">

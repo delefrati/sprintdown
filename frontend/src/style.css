@@ -133,6 +133,11 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .avatar.c6 { background: #1d6a99; } .avatar.c7 { background: #3b5bb5; } .avatar.c8 { background: #6249b0; }
 .avatar.c9 { background: #8a3fa0; } .avatar.c10 { background: #a83a77; } .avatar.c11 { background: #5f6b78; }
 .who { display: inline-flex; align-items: center; gap: 6px; }
+/* The board's owner filter: an avatar per owner, ringed when picked. */
+.owner-filter { display: flex; align-items: center; gap: 4px; }
+.owner-pick { padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; line-height: 0; }
+.owner-pick.on { border-color: var(--accent, #3b5bb5); }
+.owner-filter .clear { padding: 0 8px; font-size: 12px; }
 
 /* A field and its Edit button, or its edit box, on the ticket page. */
 .field-editor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }

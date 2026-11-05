@@ -882,3 +882,40 @@ describe("owners' avatars", () => {
     expect(card(wrapper, "SPD-1").find(".avatar").text()).toBe("A");
   });
 });
+
+describe("the board's owner filter", () => {
+  const picks = (wrapper: VueWrapper) => wrapper.findAll(".owner-pick").map((b) => b.attributes("aria-label") + (b.classes("on") ? "*" : ""));
+  const pick = async (wrapper: VueWrapper, label: string) => {
+    await wrapper.find(`.owner-pick[aria-label="${label}"]`).trigger("click");
+    await flushPromises();
+  };
+
+  it("shows only the picked owners' tickets, counts only those, and keeps the pick in the URL", async () => {
+    const { wrapper, router } = await show("/board/1");
+    expect(picks(wrapper)).toEqual(["@ana", "Unassigned"]);
+    await pick(wrapper, "@ana");
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?owner=ana");
+    expect(wrapper.findAll(".card-id").map((c) => c.text())).toEqual(["SPD-1"]);
+    expect(columnTitles(wrapper)[0]).toBe("todo1 · 2 pts: SPD-1");
+    expect(wrapper.find(".sprint-info .muted").text()).toBe("1 ticket · 0 of 2 points done");
+
+    await pick(wrapper, "Unassigned");
+    expect(router.currentRoute.value.query.owner).toBe("ana,-");
+    expect(wrapper.findAll(".card").length).toBe(4);
+    await wrapper.find(".owner-filter .clear").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query.owner).toBeUndefined();
+    expect(wrapper.find(".owner-filter .clear").exists()).toBe(false);
+  });
+
+  it("shows only unassigned tickets from a link, and keeps the pick when the sprint changes", async () => {
+    const { wrapper, router } = await show("/board/1?owner=-");
+    expect(picks(wrapper)).toEqual(["@ana", "Unassigned*"]);
+    expect(wrapper.findAll(".card-id").map((c) => c.text()).sort()).toEqual(["SPD-10", "SPD-2", "SPD-3 · blocked"]);
+    await wrapper.find('select[aria-label="Sprint"]').setValue("backlog");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/board/backlog?owner=-");
+    expect(wrapper.findAll(".card").length).toBe(0);
+    expect(picks(wrapper)).toEqual(["@bo", "Unassigned*"]);
+  });
+});

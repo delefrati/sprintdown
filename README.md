@@ -63,6 +63,10 @@ own. Over SSH, its fetches and pushes share one connection, which makes each one
 second faster, unless you set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand` yourself.
 Edits you haven't pushed yet don't show. `--port` changes the port.
 
+The owners' avatars above the columns filter the board: pick one or more to show only their
+tickets, or Unassigned for those with no owner. The counts follow, and the pick stays in the
+URL, so a reload or a shared link keeps it.
+
 Drag a card to another column to change its status, or onto a sprint above the columns,
 including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.
 If the ticket changed meanwhile, or the push fails, the board says so and shows the ticket as
