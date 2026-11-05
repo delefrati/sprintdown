@@ -2,14 +2,21 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
+	"sprintdown/internal/server"
 	"sprintdown/internal/tickets"
 )
 
@@ -22,6 +29,7 @@ Usage:
   sprintdown <command> [flags]
 
 Commands:
+  serve     show the board in the browser, read-only for now
   check     validate every ticket and the sprints file
   version   print the version
   help      show this help
@@ -43,6 +51,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	switch args[0] {
 	case "check":
 		return runCheck(args[1:], stdout, stderr, getenv)
+	case "serve":
+		return runServe(args[1:], stdout, stderr, getenv)
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "help", "-h", "--help":
@@ -54,25 +64,71 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	return 0
 }
 
+// parseFlags parses the shared settings flags for a command. ok is false when
+// the command should exit with code.
+func parseFlags(name, about string, args []string, stderr io.Writer) (flags *config.Flags, code int, ok bool) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: sprintdown %s [flags]\n\n%s\n\nFlags:\n", name, about)
+		fs.PrintDefaults()
+	}
+	flags = config.AddFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil, 0, false
+		}
+		return nil, 2, false
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, fs.Arg(0))
+		return nil, 2, false
+	}
+	return flags, 0, true
+}
+
+// runServe serves the board until interrupted.
+func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	flags, code, ok := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
+	if !ok {
+		return code
+	}
+	srv, err := server.New(flags, getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return 2
+	}
+	c := srv.Config()
+	ln, err := net.Listen("tcp", server.Addr(c.Port))
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return 2
+	}
+	fmt.Fprintf(stdout, "sprintdown: serving %s at http://%s/ (Ctrl+C to stop)\n", c.Repo, ln.Addr())
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- hs.Serve(ln) }()
+	select {
+	case err := <-errc:
+		fmt.Fprintf(stderr, "serve: %v\n", err)
+		return 1
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(shutdown)
+		return 0
+	}
+}
+
 // runCheck prints one line per problem and returns 1 if there are any.
 // Exit code 2 means check couldn't run at all, e.g. a bad .board.yml.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	fs := flag.NewFlagSet("check", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: sprintdown check [flags]\n\nValidate every ticket and the sprints file.\n\nFlags:\n")
-		fs.PrintDefaults()
-	}
-	flags := config.AddFlags(fs)
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "check: unexpected argument %q\n", fs.Arg(0))
-		return 2
+	flags, code, ok := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr)
+	if !ok {
+		return code
 	}
 
 	c, err := config.Load(flags, getenv)

@@ -10,7 +10,8 @@ through your own git. Burndown and velocity come from git history.
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also move cards.
 
-**Status:** early design, nothing usable yet.
+**Status:** read side works: `check`, and a read-only board with `serve`. Moving cards
+comes next.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
 
@@ -23,6 +24,15 @@ You need Docker. You don't need Go.
 ```
 
 If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` works too.
+
+## Show the board
+
+```sh
+./bin/sprintdown serve --repo ../sprintdown-docs     # then open http://127.0.0.1:8787/
+```
+
+It shows the sprint board, a backlog with filters and search, and ticket pages. It picks up
+edits to the files without a restart. It listens on 127.0.0.1 only. `--port` changes the port.
 
 ## Check tickets
 
