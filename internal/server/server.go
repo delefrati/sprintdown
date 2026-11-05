@@ -255,6 +255,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
+	mux.HandleFunc("POST /api/push", s.handlePush)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }
@@ -328,6 +329,11 @@ type localJSON struct {
 	// Error says why the clone's changes can't be read. The board then
 	// shows only what's pushed.
 	Error string `json:"error,omitempty"`
+	// Push is the clone's HEAD when the page can push its commits not
+	// pushed yet (POST /api/push), and PushBlocked why it can't, when it
+	// has some.
+	PushCommit  string `json:"push_commit,omitempty"`
+	PushBlocked string `json:"push_blocked,omitempty"`
 }
 
 type sprintJSON struct {

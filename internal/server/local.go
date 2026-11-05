@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +38,10 @@ type localView struct {
 	// remoteName is the remote alone, such as origin, for the commands that
 	// push a change.
 	remoteName string
+	// push is the clone's HEAD when the board can push its commits not
+	// pushed yet, and pushBlocked why it can't, when it has some (see
+	// pushable).
+	push, pushBlocked string
 	// changed maps the path of each ticket file the clone changed to how
 	// the clone has it.
 	changed map[string]localFile
@@ -82,6 +88,13 @@ func (s *Server) local(cfg *config.Config) *localView {
 	}
 	if v.onBranch() {
 		v.changed, v.err = readChanged(wt, v.clone, cfg)
+		if v.err == nil {
+			// Only the Push button depends on this, so an error only stops it.
+			var err error
+			if v.push, v.pushBlocked, err = pushable(wt, v, cfg); err != nil {
+				v.pushBlocked = "can't tell what the commits not pushed yet change: " + err.Error()
+			}
+		}
 		if v.err != nil {
 			// Not kept, so the next call tries again: the error may not last,
 			// and nothing in print would change when it's gone.
@@ -273,7 +286,8 @@ func (v *localView) json() *localJSON {
 	if v == nil {
 		return nil
 	}
-	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch()}
+	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch(),
+		PushCommit: v.push, PushBlocked: v.pushBlocked}
 	if v.err != nil {
 		out.Error = strings.TrimSuffix(v.err.Error(), ".")
 	}
@@ -318,4 +332,93 @@ func (v *localView) problems(st *state, shown []shownTicket) []problemJSON {
 	return mark(check.Run(st.cfg, &b), func(p tickets.Problem) bool {
 		return !slices.ContainsFunc(st.problem, func(q tickets.Problem) bool { return q.Path == p.Path && q.Msg == p.Msg })
 	})
+}
+
+// pushable says whether the board can push the clone's commits not pushed
+// yet: it returns the clone's HEAD when it can, or why it can't, or neither
+// when there are none. It can only when every commit not pushed yet changes
+// only files in the tickets dir, none of the tickets they change has edits
+// that aren't committed, and the push is a fast-forward of the remote's
+// branch as last fetched. Then the push carries nothing but ticket changes,
+// and the clone's working tree isn't touched.
+func pushable(wt *worktree.Worktree, v *localView, cfg *config.Config) (push, blocked string, err error) {
+	committed := false
+	for _, f := range v.changed {
+		committed = committed || f.how.Committed
+	}
+	if !committed {
+		return "", "", nil
+	}
+	files, ff, err := wt.UnpushedFiles(v.clone)
+	if err != nil {
+		return "", "", err
+	}
+	if !ff {
+		return "", fmt.Sprintf("your clone is behind %s, so a push wouldn't go in: pull first", v.remote), nil
+	}
+	dir := path.Clean(cfg.TicketsDir)
+	for _, p := range files {
+		if strings.HasPrefix(p, "../") || (dir != "." && !strings.HasPrefix(p, dir+"/")) {
+			return "", fmt.Sprintf("a commit not pushed yet also changes %s, outside %s", p, dir), nil
+		}
+		if f, ok := v.changed[p]; ok && (f.how.Edited || f.how.New) {
+			return "", fmt.Sprintf("%s has edits that aren't committed", p), nil
+		}
+	}
+	// Files that aren't tickets, such as the sprints file, too.
+	if edited, err := wt.CloneEdited(files); err != nil || edited {
+		return "", "the files the commits not pushed yet change have edits that aren't committed", err
+	}
+	return v.clone.Head, "", nil
+}
+
+// handlePush is POST /api/push with {"commit": ...}: push the user's
+// clone's commits not pushed yet, up to that commit, the page's Push button.
+// It reads the clone again, and pushes only when the board still could, and
+// the clone's HEAD is still the commit the page showed. A rejected push is
+// reported, and nothing is retried.
+func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
+	wt := s.openWorktree(w, "pushing from your clone is off")
+	if wt == nil {
+		return
+	}
+	var req struct {
+		Commit string `json:"commit"`
+	}
+	if err := decode(w, r, 4<<10, &req); err != nil || req.Commit == "" {
+		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad push: send the commit the page showed"})
+		return
+	}
+	if code, res := s.pushClone(wt, req.Commit); code != http.StatusOK {
+		writeJSON(w, code, res)
+		return
+	}
+	_, _ = s.Follow() // the push moved the remote-tracking ref: show it now
+	writeJSON(w, http.StatusOK, moveResponse{Pushed: true, Commit: req.Commit})
+}
+
+// pushClone checks again that the board can push the clone's commits, up to
+// commit, and pushes them. It takes turns with moves. Follow, after it, takes
+// that turn itself, so it's called once this has let go.
+func (s *Server) pushClone(wt *worktree.Worktree, commit string) (int, moveResponse) {
+	s.moveMu.Lock()
+	defer s.moveMu.Unlock()
+	st, _, _ := s.current()
+	v := s.local(st.cfg)
+	switch {
+	case v == nil || v.err != nil:
+		return fail(http.StatusConflict, "can't read your clone, so nothing was pushed")
+	case !v.onBranch():
+		return fail(http.StatusConflict, "your clone isn't on %s, so nothing was pushed", v.branch)
+	case v.pushBlocked != "":
+		return fail(http.StatusConflict, "can't push from here: %s", v.pushBlocked)
+	case v.push != commit:
+		return fail(http.StatusConflict, "your clone changed since the page read it, so nothing was pushed: look again")
+	}
+	if err := wt.PushClone(commit); err != nil {
+		// Most likely the remote moved on: fetch, so the board says to pull.
+		_ = wt.Fetch()
+		return fail(http.StatusBadGateway, "can't push: %v", err)
+	}
+	return http.StatusOK, moveResponse{}
 }

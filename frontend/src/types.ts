@@ -55,6 +55,11 @@ export interface Local {
   // changes show.
   other_branch: boolean;
   error?: string; // why the clone can't be read
+  // push_commit is the clone's HEAD when the page can push its commits not
+  // pushed yet (POST /api/push), and push_blocked why it can't, when it has
+  // some.
+  push_commit?: string;
+  push_blocked?: string;
 }
 
 // HistoryEvent is one commit that created, changed or deleted a ticket file

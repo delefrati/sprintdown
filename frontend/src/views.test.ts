@@ -1138,3 +1138,37 @@ describe("problems from changes not pushed yet", () => {
     expect(page.wrapper.find(".ticket .banner.warn li").text()).toBe('status "doing" is not one of the configured statusesnot pushed');
   });
 });
+
+describe("the Push button", () => {
+  function heldBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
+    const remote = { ...testBoard().tickets.find((t) => t.id === "SPD-1")!, body: "" };
+    const b = boardWith("SPD-1", { status: "done", local: { remote, kinds: ["committed"], push: "git push origin main" } });
+    b.local = { remote: "origin/main", branch: "main", other_branch: false, ...local };
+    return b;
+  }
+
+  it("pushes the commit the board showed", async () => {
+    board.value = heldBoard({ push_commit: "abc123" });
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, commit: "abc123" }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    const { wrapper } = await show("/board/1");
+    await wrapper.find("#banners .push button").trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/push", { commit: "abc123" });
+    expect(wrapper.find("#banners .banner.error").exists()).toBe(false);
+  });
+
+  it("says why there's no button, and what the server answered", async () => {
+    board.value = heldBoard({ push_blocked: "a commit not pushed yet also changes README.md, outside tickets" });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .push").exists()).toBe(false);
+    expect(wrapper.find("#banners").text()).toContain("Can't push from here: a commit not pushed yet also changes README.md, outside tickets.");
+    board.value = heldBoard({ push_commit: "abc123" });
+    await flushPromises();
+    vi.mocked(post).mockResolvedValue(answer(409, { error: "your clone changed since the page read it, so nothing was pushed: look again" }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    await wrapper.find("#banners .push button").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("#banners .banner.error").text()).toContain("Couldn't push: your clone changed since the page read it");
+  });
+});

@@ -43,6 +43,9 @@ type Worktree struct {
 	// that keeps them (see SetAside).
 	Aside string
 
+	// prefix is where the tickets repo is in its git repo, such as board/,
+	// or "" at its top.
+	prefix string
 	// clone is the user's clone. Fetches and pushes run there, so git reads
 	// the remote as the user set it up, even as a relative path. The worktree
 	// shares its objects and refs, so it sees what they fetch.
@@ -244,8 +247,7 @@ func (w *Worktree) Push() error {
 	if err != nil {
 		return err
 	}
-	_, err = w.remoteGit("push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
-	return err
+	return w.PushClone(head)
 }
 
 // Tracking returns the commit the remote-tracking ref of the branch is at.
@@ -338,6 +340,53 @@ func (w *Worktree) CloneChanges(c Clone, dir string) ([]CloneChange, error) {
 	return out, nil
 }
 
+// UnpushedFiles returns the files that the clone's commits not pushed yet
+// change, in any of them, relative to the tickets repo, with forward slashes.
+// A file outside the tickets repo starts with ../. ff says whether pushing
+// the clone's HEAD is a fast-forward of the remote's branch as last fetched.
+// When it isn't, files is nil.
+func (w *Worktree) UnpushedFiles(c Clone) (files []string, ff bool, err error) {
+	if _, err := Git(w.clone, "merge-base", "--is-ancestor", c.Tracking, c.Head); err != nil {
+		if strings.Contains(err.Error(), "exit status 1") {
+			return nil, false, nil // not an ancestor: the clone is behind
+		}
+		return nil, false, err
+	}
+	out, err := Git(w.clone, "--no-optional-locks", "log", "--format=", "--name-only", "--no-renames", "-z", c.Tracking+".."+c.Head)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, p := range names(strings.ReplaceAll(out, "\n", "\x00")) {
+		// git log names files from the top of the git repo.
+		rel, ok := strings.CutPrefix(p, w.prefix)
+		if !ok {
+			rel = "../" + p // outside the tickets repo
+		}
+		files = append(files, rel)
+	}
+	slices.Sort(files)
+	return slices.Compact(files), true, nil
+}
+
+// CloneEdited says whether the user's clone has edits that aren't committed
+// on any of files, relative to the tickets repo.
+func (w *Worktree) CloneEdited(files []string) (bool, error) {
+	if len(files) == 0 {
+		return false, nil
+	}
+	out, err := Git(w.clone, append([]string{"--no-optional-locks", "status", "--porcelain", "--"}, files...)...)
+	return out != "", err
+}
+
+// PushClone pushes commit, from the user's clone, to the branch on the
+// remote, with the user's own git: the worktree's HEAD for a move, or the
+// clone's own commits for the Push button. It moves no branch in the clone,
+// and its working tree stays as it is.
+func (w *Worktree) PushClone(commit string) error {
+	_, err := w.remoteGit("push", "-q", w.Remote, commit+":refs/heads/"+w.Branch)
+	return err
+}
+
 // CloneChange is a file the user's clone changed (see CloneChanges).
 type CloneChange struct {
 	Path      string
@@ -398,6 +447,7 @@ func locate(repo, remote, branch, cacheDir string) (w *Worktree, common string, 
 		Remote: remote,
 		Branch: branch,
 		clone:  repo,
+		prefix: prefix,
 		ssh:    sharedSSH(repo, cacheDir),
 	}, common, nil
 }

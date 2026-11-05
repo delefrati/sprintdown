@@ -3,8 +3,9 @@
 // can't be reached or the token is old, the files couldn't be reloaded, a pull
 // failed, what the user's clone has that isn't pushed, and the checker's
 // problems.
-import { computed } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { RouterLink } from "vue-router";
+import { postChange, type Notice } from "../moves";
 import { board, offline, NO_TOKEN } from "../store";
 import { heldText, ticketCount, ticketPath } from "../tickets";
 
@@ -12,6 +13,21 @@ import { heldText, ticketCount, ticketPath } from "../tickets";
 // how many.
 const held = computed(() => board.value?.tickets.filter((t) => t.local) ?? []);
 const changed = computed(() => held.value.length);
+
+// The Push button pushes the clone's commits not pushed yet, up to the commit
+// the board showed, when that's safe (see design.md).
+const pushing = ref(false);
+const pushed = shallowRef<Notice | null>(null);
+// A message about a push is about the commit it was for.
+watch(() => board.value?.local?.push_commit, () => { pushed.value = null; });
+async function push(commit: string) {
+  pushing.value = true;
+  try {
+    pushed.value = await postChange("/api/push", { commit }, { failed: "Couldn't push", done: "Pushed" });
+  } finally {
+    pushing.value = false;
+  }
+}
 </script>
 
 <template>
@@ -43,6 +59,14 @@ const changed = computed(() => held.value.length);
             <template v-if="t.local?.discard">, or to discard it: <code>{{ t.local.discard }}</code></template>
           </li>
         </ul>
+        <p v-if="board.local.push_commit" class="push">
+          <button type="button" :disabled="pushing" @click="push(board.local.push_commit)">
+            {{ pushing ? "Pushing…" : "Push the commits to " + board.local.remote }}
+          </button>
+          <span class="muted">Only ticket changes, as your clone has them committed.</span>
+        </p>
+        <p v-else-if="board.local.push_blocked" class="muted">Can't push from here: {{ board.local.push_blocked }}.</p>
+        <p v-if="pushed" :class="['banner', pushed.kind]">{{ pushed.text }}</p>
       </div>
       <details v-if="board.problems.length" class="banner warn">
         <summary>
