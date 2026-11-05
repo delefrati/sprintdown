@@ -68,7 +68,8 @@ type Server struct {
 	getenv func(string) string
 	// Now returns the current time; the current sprint depends on it.
 	Now func() time.Time
-	// Token is the startup token every API call must carry, new on each start.
+	// Token is the startup token every API call must carry. It's new on each
+	// start, unless KeepToken reuses a saved one.
 	Token string
 	// name is the user's clone's folder name, shown as the board's name.
 	name string

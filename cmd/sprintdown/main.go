@@ -64,9 +64,10 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	return 0
 }
 
-// parseFlags parses the shared settings flags for a command. When flags is nil
-// the command should exit with code.
-func parseFlags(name, about string, args []string, stderr io.Writer) (flags *config.Flags, code int) {
+// parseFlags parses the shared settings flags for a command, and any of its
+// own that extra adds. extra may be nil. When flags is nil the command should
+// exit with code.
+func parseFlags(name, about string, args []string, stderr io.Writer, extra func(*flag.FlagSet)) (flags *config.Flags, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -74,6 +75,9 @@ func parseFlags(name, about string, args []string, stderr io.Writer) (flags *con
 		fs.PrintDefaults()
 	}
 	flags = config.AddFlags(fs)
+	if extra != nil {
+		extra(fs)
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, 0
@@ -91,6 +95,19 @@ func parseFlags(name, about string, args []string, stderr io.Writer) (flags *con
 func warnIfNoPage(stderr io.Writer, built bool) {
 	if !built {
 		fmt.Fprintln(stderr, "serve: this binary was built without its page, so the browser shows only a message; build it with ./build.sh")
+	}
+}
+
+// keepToken reuses the token saved by an earlier start, so open pages keep
+// working, or saves a new one with renew. If it can't, the token is new for
+// this start only, and it says why.
+func keepToken(srv *server.Server, renew bool, stderr io.Writer) {
+	path, err := server.TokenFile()
+	if err == nil {
+		err = srv.KeepToken(path, renew)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "serve: the token is new for this start only, so open pages need the URL below: %v\n", err)
 	}
 }
 
@@ -119,7 +136,10 @@ func pullReporter(stderr io.Writer, branch string) func(aside string, err error)
 
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
+	var newToken bool
+	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr, func(fs *flag.FlagSet) {
+		fs.BoolVar(&newToken, "new-token", false, "make a new startup token, so pages with the old one stop working")
+	})
 	if flags == nil {
 		return code
 	}
@@ -128,6 +148,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 2
 	}
+	keepToken(srv, newToken, stderr)
 	c := srv.Config()
 	warnIfNoPage(stderr, srv.PageBuilt())
 	if err := srv.OpenWorktree(""); err != nil {
@@ -174,7 +195,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 // runCheck prints one line per problem and returns 1 if there are any.
 // Exit code 2 means check couldn't run at all, e.g. a bad .board.yml.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr)
+	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr, nil)
 	if flags == nil {
 		return code
 	}

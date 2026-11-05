@@ -39,8 +39,8 @@ A change, and the ticket it's for, is done only when all of these hold:
 After step 3 changes any code, run the checks in step 2 again.
 
 When a change touches the server or the page, run `./serve.sh` once it's done, so the board
-the user has open runs what was just built. Give them the new URL it prints: the token is
-new on each start.
+the user has open runs what was just built. The token is kept across restarts, so the page
+they have open keeps working; give them the URL it prints only if it says the token is new.
 
 ## Commands
 

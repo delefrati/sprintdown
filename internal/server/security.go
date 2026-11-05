@@ -16,8 +16,11 @@ import (
 // which this server never approves.
 const TokenHeader = "X-Sprintdown-Token"
 
+// tokenBytes is how many random bytes a token has.
+const tokenBytes = 32
+
 func newToken() (string, error) {
-	b := make([]byte, 32)
+	b := make([]byte, tokenBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("startup token: %w", err)
 	}

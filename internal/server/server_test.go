@@ -62,6 +62,12 @@ func startPage(t *testing.T, getenv func(string) string, day string, page fs.FS)
 	s.page = page
 	now, _ := time.Parse(time.DateOnly, day)
 	s.Now = func() time.Time { return now }
+	return s, serve(t, s)
+}
+
+// serve serves s for the test, on a new port.
+func serve(t *testing.T, s *Server) *httptest.Server {
+	t.Helper()
 	ts := httptest.NewUnstartedServer(nil) // listens now, so its address is known
 	ts.Config.Handler = s.Handler(ts.Listener.Addr().String())
 	ts.Start()
@@ -70,7 +76,7 @@ func startPage(t *testing.T, getenv func(string) string, day string, page fs.FS)
 		ts.Close()
 		delete(tokens, ts.URL)
 	})
-	return s, ts
+	return ts
 }
 
 // tokens maps each test server's URL to its startup token. Requests made with

@@ -94,3 +94,12 @@ func TestPullReporterSaysOnlyWhatChanged(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+func TestNewTokenIsAServeFlagOnly(t *testing.T) {
+	if code, _, errOut := runArgs("serve", "-h"); code != 0 || !strings.Contains(errOut, "-new-token") {
+		t.Errorf("serve -h: exit %d, stderr %q; want --new-token listed", code, errOut)
+	}
+	if code, _, errOut := runArgs("check", "--new-token"); code != 2 || !strings.Contains(errOut, "new-token") {
+		t.Errorf("check --new-token: exit %d, stderr %q; want it rejected", code, errOut)
+	}
+}

@@ -66,7 +66,8 @@ If the ticket changed meanwhile, or the push fails, the board says so and shows 
 it is now. `--no-push` keeps the commits local.
 
 It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints
-carries a token that's new on each start, and the API answers only requests that carry it.
+carries a token, and the API answers only requests that carry it. The token is kept across
+restarts, readable only by you, so an open page keeps working; `--new-token` makes a new one.
 
 ## Check tickets
 

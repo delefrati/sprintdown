@@ -66,7 +66,9 @@ stop
 # its own PID, then becomes the server, so the PID file names the server itself.
 starter=(nohup)
 command -v setsid >/dev/null && starter=(setsid nohup)
-: >"$log"
+# The log has the URL with the token, which is kept across restarts: only the user may read it.
+(umask 077 && : >"$log")
+chmod 600 "$log"
 "${starter[@]}" sh -c 'echo $$ >"$0"; exec ./bin/sprintdown serve "$@"' "$pidfile" \
   ${args[@]+"${args[@]}"} >"$log" 2>&1 </dev/null &
 
