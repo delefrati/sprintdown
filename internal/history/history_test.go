@@ -120,10 +120,10 @@ func commitAt(t *testing.T, r *testrepo.Repo, date, msg string) {
 	r.Git("commit", "-q", "--allow-empty", "-m", msg)
 }
 
-// Each event has the whole frontmatter after it, so At can say what a
+// Each event has the whole frontmatter after it, so the page can say what a
 // ticket looked like at any time. Times are when commits landed, so a commit
 // written earlier and rebased later counts from when it landed.
-func TestAtGivesTheFieldsAsOfATime(t *testing.T) {
+func TestEventsHaveTheFieldsAndWhenTheyLanded(t *testing.T) {
 	testrepo.IsolateGit(t)
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "1"))
@@ -138,20 +138,17 @@ func TestAtGivesTheFieldsAsOfATime(t *testing.T) {
 	commitAt(t, r, "2026-11-06T10:00:00Z", "SPD-1: drop")
 
 	tk := load(t, r).Of("tickets/SPD-1.md")
-	day := func(d string) time.Time { tm, _ := time.Parse(time.DateOnly, d); return tm.Add(12 * time.Hour) }
-	for d, want := range map[string]string{
-		"2026-10-15": "<nil>", "2026-11-03": "todo", "2026-11-05": "done", "2026-11-07": "<nil>",
-	} {
-		got := "<nil>"
-		if f := tk.At(day(d)); f != nil {
-			got = fmt.Sprint(f["status"])
-		}
-		if got != want {
-			t.Errorf("status at %s = %s, want %s", d, got, want)
-		}
+	var got []string
+	for _, e := range tk.Events {
+		got = append(got, fmt.Sprintf("%s %s %v %v %v", e.Kind, e.Time.UTC().Format(time.DateOnly), e.Fields["status"], e.Fields["sprint"], e.Fields["title"]))
 	}
-	if f := tk.At(day("2026-11-05")); f["sprint"] != "1" || f["title"] != "Ticket SPD-1" {
-		t.Errorf("fields at 2026-11-05: %v", f)
+	want := []string{
+		"created 2026-11-02 todo 1 Ticket SPD-1",
+		"changed 2026-11-04 done 1 Ticket SPD-1", // when it landed, not when it was written
+		"deleted 2026-11-06 <nil> <nil> <nil>",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -209,8 +206,8 @@ func TestFileThatStopsBeingATicket(t *testing.T) {
 	if got := summary(tk); !strings.HasSuffix(got, "\ndeleted: ") {
 		t.Errorf("notes.md:\n%s\nwant it to end deleted", got)
 	}
-	if tk.At(time.Now()) != nil {
-		t.Error("At(now) still has the old fields")
+	if last := tk.Events[len(tk.Events)-1]; last.Fields != nil {
+		t.Errorf("the deleted event still has fields %v", last.Fields)
 	}
 }
 

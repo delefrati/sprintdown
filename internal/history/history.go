@@ -66,19 +66,6 @@ type Ticket struct {
 	Events []Event `json:"events"`
 }
 
-// At is the ticket's frontmatter as of when: the fields of the last event, in
-// branch order, that had landed by then. It's nil before the ticket was
-// created and after it was deleted.
-func (t *Ticket) At(when time.Time) map[string]any {
-	var fields map[string]any
-	for _, e := range t.Events {
-		if !e.Time.After(when) {
-			fields = e.Fields
-		}
-	}
-	return fields
-}
-
 // History is every ticket file's history as of the commit Head.
 type History struct {
 	Head    string   `json:"head"`
