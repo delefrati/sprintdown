@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,11 +58,83 @@ func (s *Server) Worktree() *worktree.Worktree {
 	return s.wt
 }
 
-// moveRequest is the body of POST /api/tickets/{id}/move.
-type moveRequest struct {
-	Field string `json:"field"` // "status" or "sprint"
-	From  string `json:"from"`  // the value the page showed
-	To    string `json:"to"`
+// editRequest is the body of POST /api/tickets/{id}/move, for status and
+// sprint, and of POST /api/tickets/{id}/edit, for any field the page edits:
+// the field, the value the page showed, and the new one. A value is a JSON
+// string, a number for points, a list of IDs for depends_on, or null for a
+// field that isn't set.
+type editRequest struct {
+	Field string          `json:"field"`
+	From  json.RawMessage `json:"from"`
+	To    json.RawMessage `json:"to"`
+}
+
+// change is a checked editRequest, with its values as Ticket.Fields has
+// them: nil for a field that isn't set. noun is what it's called in its
+// answers: "move" for one sent to /move, "edit" for one sent to /edit.
+type change struct {
+	field    string
+	from, to any
+	noun     string
+}
+
+// moves are the fields a move changes. The other editable fields are changed
+// by an edit.
+var moves = map[string]bool{"status": true, "sprint": true}
+
+// editable maps each field the page can change to how its JSON value reads.
+var editable = map[string]func(json.RawMessage) (any, error){
+	"status": text, "sprint": text, "title": text, "owner": text, "epic": text,
+	"points": number, "depends_on": ids,
+}
+
+// isNull says whether raw is JSON null.
+func isNull(raw json.RawMessage) bool {
+	return string(raw) == "null"
+}
+
+// text reads a one-line string.
+func text(raw json.RawMessage) (any, error) {
+	if isNull(raw) {
+		return nil, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("want a string, not %s", raw)
+	}
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, fmt.Errorf("must be a single line, not %q", s)
+	}
+	return s, nil
+}
+
+// number reads points.
+func number(raw json.RawMessage) (any, error) {
+	if isNull(raw) {
+		return nil, nil
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, fmt.Errorf("want a number, not %s", raw)
+	}
+	return f, nil
+}
+
+// ids reads depends_on.
+func ids(raw json.RawMessage) (any, error) {
+	if isNull(raw) {
+		return nil, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("want a list of ticket IDs, not %s", raw)
+	}
+	for _, id := range list {
+		if id == "" || strings.ContainsAny(id, "\r\n") {
+			return nil, fmt.Errorf("ticket IDs must be single lines, not %q", id)
+		}
+	}
+	return list, nil
 }
 
 // moveResponse answers a move. Ticket is the ticket as it is now, after the
@@ -83,7 +156,20 @@ func fail(code int, format string, args ...any) (int, moveResponse) {
 	return code, moveResponse{Error: fmt.Sprintf(format, args...)}
 }
 
+// handleMove is POST /api/tickets/{id}/move: a change of status or sprint.
 func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
+	s.handleChange(w, r, "move")
+}
+
+// handleEdit is POST /api/tickets/{id}/edit: a change of any field the page
+// edits.
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	s.handleChange(w, r, "edit")
+}
+
+// handleChange decodes and checks a change, a move or an edit as noun says,
+// then makes it.
+func (s *Server) handleChange(w http.ResponseWriter, r *http.Request, noun string) {
 	s.mu.Lock()
 	wt, why := s.wt, s.movesErr
 	s.mu.Unlock()
@@ -96,53 +182,67 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req moveRequest
+	var req editRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&req)
+	var c change
 	if err == nil {
-		err = req.normalize()
+		c, err = req.check(noun)
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad move: " + err.Error()})
+		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad " + noun + ": " + err.Error()})
 		return
 	}
 
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
-	code, res := s.move(wt, r.PathValue("id"), req)
+	code, res := s.move(wt, r.PathValue("id"), c)
 	writeJSON(w, code, res)
 }
 
-// normalize checks the request and writes sprint numbers in one way, so
-// "07" and "7" compare equal.
-func (req *moveRequest) normalize() error {
-	if req.To == "" || strings.ContainsAny(req.To, "\r\n") {
-		return fmt.Errorf("to must be a single line, not %q", req.To)
+// check reads the request's values for its field, in the form
+// Ticket.Fields has them (see tickets.Normalize). A move, unlike an edit,
+// can only change status or sprint.
+func (req editRequest) check(noun string) (change, error) {
+	read, ok := editable[req.Field]
+	if noun == "move" && !moves[req.Field] {
+		return change{}, fmt.Errorf("field must be status or sprint, not %q", req.Field)
 	}
-	switch req.Field {
-	case "status":
-	case "sprint":
-		req.From = tickets.NormalizeSprint(req.From)
-		req.To = tickets.NormalizeSprint(req.To)
-		// The sprint is written as is, so it must be one YAML would read
-		// back the same: a number or backlog.
-		if _, err := strconv.Atoi(req.To); err != nil && req.To != tickets.Backlog {
-			return fmt.Errorf("to must be a sprint number or %s, not %q", tickets.Backlog, req.To)
+	if !ok {
+		return change{}, fmt.Errorf("field %q can't be edited", req.Field)
+	}
+	c := change{field: req.Field, noun: noun}
+	for _, v := range []struct {
+		name string
+		raw  json.RawMessage
+		to   *any
+	}{{"from", req.From, &c.from}, {"to", req.To, &c.to}} {
+		if len(v.raw) == 0 {
+			return change{}, fmt.Errorf("%s is missing: send null for a field that isn't set", v.name)
 		}
-	default:
-		return fmt.Errorf("field must be status or sprint, not %q", req.Field)
+		val, err := read(v.raw)
+		if err == nil && val != nil {
+			val, err = tickets.Normalize(c.field, val)
+		}
+		if err != nil {
+			return change{}, fmt.Errorf("%s: %w", v.name, err)
+		}
+		*v.to = val
 	}
-	if req.From == req.To {
-		return fmt.Errorf("from and to are both %q", req.To)
+	if moves[c.field] && c.to == nil {
+		return change{}, fmt.Errorf("to must be set: every ticket has a %s", c.field)
 	}
-	return nil
+	if reflect.DeepEqual(c.from, c.to) {
+		return change{}, fmt.Errorf("from and to are both %s", show(c.to))
+	}
+	return c, nil
 }
 
 // move runs the steps in the design's "How the server works": pull, check the
 // value is still what the page showed, edit one line, run the checker, commit,
 // push. Callers hold moveMu.
-func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, moveResponse) {
+func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResponse) {
 	// 1. Pull. Earlier commits that couldn't be pushed and now conflict are
 	// set aside, and the page has to look again.
 	err := wt.Pull()
@@ -175,23 +275,19 @@ func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, m
 	}
 
 	// 2. The value must still be what the page showed.
-	now, line := value(t, req.Field), t.StatusLine
-	if req.Field == "sprint" {
-		line = t.SprintLine
-	}
-	if now != req.From {
-		code, res := fail(http.StatusConflict, "%s changed: its %s is %q now, not %q", id, req.Field, now, req.From)
+	if now := t.Fields()[c.field]; !reflect.DeepEqual(now, c.from) {
+		code, res := fail(http.StatusConflict, "%s changed: its %s is %s now, not %s", id, c.field, show(now), show(c.from))
 		res.Ticket = ticketPtr(t)
 		return code, res
 	}
 
-	// 3. Change exactly one line.
+	// 3. Change exactly one line: the field's, or a new one.
 	path := filepath.Join(st.cfg.Repo, filepath.FromSlash(t.Path))
 	before, err := os.ReadFile(path)
 	if err != nil {
 		return fail(http.StatusInternalServerError, "%v", err)
 	}
-	after, err := tickets.SetField(before, line, req.Field, req.To)
+	after, err := tickets.EditField(before, c.field, c.to)
 	if err != nil {
 		return fail(http.StatusUnprocessableEntity, "%s: %v", t.Path, err)
 	}
@@ -209,13 +305,13 @@ func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, m
 	}
 	if added := newProblems(st.problem, moved.problem, t.Path); len(added) > 0 {
 		undo()
-		code, res := fail(http.StatusUnprocessableEntity, "%s: the move would break the ticket", id)
+		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", id, c.noun)
 		res.Problems = added
 		return code, res
 	}
 
 	// 5. Commit as the user.
-	if err := wt.Commit(path, fmt.Sprintf("%s: %s %s → %s", id, req.Field, req.From, req.To)); err != nil {
+	if err := wt.Commit(path, fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))); err != nil {
 		undo()
 		return fail(http.StatusBadGateway, "can't commit: %v", err)
 	}
@@ -225,16 +321,16 @@ func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, m
 		head, _ := wt.Head()
 		return s.answer(id, http.StatusOK, moveResponse{Commit: head})
 	}
-	return s.publish(wt, st, t.Path, id, req)
+	return s.publish(wt, st, t.Path, id, c)
 }
 
 // publish pushes a committed move. If the push is rejected, it pulls, checks
 // the move again on top of what came in, and tries once more. A move that no
 // longer holds is set aside; a push that still fails keeps the commit, to go
 // out with the next move.
-func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, req moveRequest) (int, moveResponse) {
+func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, c change) (int, moveResponse) {
 	if err := s.tryPush(wt); err != nil {
-		changed := fmt.Sprintf("%s changed on the remote during the move", id)
+		changed := fmt.Sprintf("%s changed on the remote during the %s", id, c.noun)
 		switch perr := wt.Pull(); {
 		case errors.Is(perr, worktree.ErrConflict):
 			return s.setAside(wt, id, http.StatusConflict, changed, nil)
@@ -245,12 +341,12 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, 
 		if err != nil {
 			return s.unpushed(wt, id, err)
 		}
-		if t, ok := st.byID[id]; !ok || value(t, req.Field) != req.To {
+		if t, ok := st.byID[id]; !ok || !reflect.DeepEqual(t.Fields()[c.field], c.to) {
 			return s.setAside(wt, id, http.StatusConflict, changed, nil)
 		}
 		if added := newProblems(before.problem, st.problem, path); len(added) > 0 {
 			return s.setAside(wt, id, http.StatusUnprocessableEntity,
-				fmt.Sprintf("%s: with the remote's changes, the move would break the ticket", id), added)
+				fmt.Sprintf("%s: with the remote's changes, the %s would break the ticket", id, c.noun), added)
 		}
 		if n, err := wt.Unpushed(); err == nil && n == 0 {
 			// The rebase dropped the commit: the remote already had the change.
@@ -304,12 +400,35 @@ func (s *Server) answer(id string, code int, res moveResponse) (int, moveRespons
 	return code, res
 }
 
-// value is the ticket's status or sprint.
-func value(t *tickets.Ticket, field string) string {
-	if field == "sprint" {
-		return t.Sprint
+// show writes a field's value for an answer: quoted, or "not set".
+func show(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "not set"
+	case string:
+		return strconv.Quote(v)
 	}
-	return t.Status
+	return plain(v)
+}
+
+// plain writes a field's value for a commit message, such as "todo",
+// "[SPD-1, SPD-2]" or "none". A string with spaces is quoted, so the arrow
+// between two values stays clear.
+func plain(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "none"
+	case string:
+		if strings.ContainsAny(v, " \t") {
+			return strconv.Quote(v)
+		}
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case []string:
+		return "[" + strings.Join(v, ", ") + "]"
+	}
+	return fmt.Sprint(v)
 }
 
 // replaceFile writes data to path through a temporary file and a rename, so
@@ -355,10 +474,13 @@ func (s *Server) refresh() (*state, error) {
 }
 
 // newProblems returns the problems in path that are in after but not before.
+// A problem's line isn't compared: removing a field's line moves the lines
+// after it, but not their problems.
 func newProblems(before, after []tickets.Problem, path string) []tickets.Problem {
 	var added []tickets.Problem
 	for _, p := range after {
-		if p.Path == path && !slices.Contains(before, p) {
+		had := slices.ContainsFunc(before, func(b tickets.Problem) bool { return b.Path == p.Path && b.Msg == p.Msg })
+		if p.Path == path && !had {
 			added = append(added, p)
 		}
 	}

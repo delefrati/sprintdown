@@ -75,8 +75,8 @@ func TestLoadsSprintdownDocs(t *testing.T) {
 		if want := strings.TrimSuffix(path.Base(tk.Path), ".md"); tk.ID != want {
 			t.Errorf("%s: id %q", tk.Path, tk.ID)
 		}
-		if tk.StatusLine == 0 || tk.SprintLine == 0 {
-			t.Errorf("%s: status line %d, sprint line %d", tk.ID, tk.StatusLine, tk.SprintLine)
+		if tk.Lines["status"] == 0 || tk.Lines["sprint"] == 0 {
+			t.Errorf("%s: lines %v", tk.ID, tk.Lines)
 		}
 	}
 }
@@ -97,8 +97,9 @@ func TestLoadsEveryField(t *testing.T) {
 		Sprint: "1", Owner: "sam", Points: &half, Epic: "read",
 		DependsOn: []string{"SPD-2", "SPD-3"},
 		// Render writes: --- / id / title / status / sprint / ...
-		StatusLine: 4, SprintLine: 5,
-		Body: "Some *markdown*.\n",
+		Lines:     map[string]int{"id": 2, "title": 3, "status": 4, "sprint": 5, "owner": 6, "points": 7, "epic": 8, "depends_on": 9},
+		CloseLine: 10,
+		Body:      "Some *markdown*.\n",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -113,8 +114,8 @@ func TestMissingFieldsStillLoad(t *testing.T) {
 	if got.Title != "" || got.Status != "" || got.Sprint != "" || got.Points != nil || got.DependsOn != nil {
 		t.Errorf("missing fields should be empty: %+v", got)
 	}
-	if got.StatusLine != 0 || got.SprintLine != 0 {
-		t.Errorf("missing keys should have line 0, got %d and %d", got.StatusLine, got.SprintLine)
+	if got.Lines["status"] != 0 || got.Lines["sprint"] != 0 || got.CloseLine != 3 {
+		t.Errorf("missing keys should have line 0: %v, close line %d", got.Lines, got.CloseLine)
 	}
 }
 
@@ -136,8 +137,8 @@ func TestEmptyValuesCountAsNotSet(t *testing.T) {
 	if got.Status != "" || got.Owner != "" || got.Points != nil || got.DependsOn != nil {
 		t.Errorf("empty values should be unset: %+v", got)
 	}
-	if got.StatusLine != 3 || got.SprintLine != 4 {
-		t.Errorf("lines = %d, %d; want 3, 4 so a move can fill them in", got.StatusLine, got.SprintLine)
+	if got.Lines["status"] != 3 || got.Lines["sprint"] != 4 {
+		t.Errorf("lines = %v; want status 3, sprint 4 so a move can fill them in", got.Lines)
 	}
 }
 
@@ -253,7 +254,7 @@ func TestWindowsLineEndings(t *testing.T) {
 	b := load(t, r)
 	noProblems(t, b)
 	got := only(t, b)
-	if got.Status != "todo" || got.StatusLine != 3 || got.SprintLine != 4 || got.Body != "Body\n" {
+	if got.Status != "todo" || got.Lines["status"] != 3 || got.Lines["sprint"] != 4 || got.CloseLine != 5 || got.Body != "Body\n" {
 		t.Errorf("got %+v", got)
 	}
 }

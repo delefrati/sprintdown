@@ -1,0 +1,238 @@
+package server
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"sprintdown/internal/testrepo"
+)
+
+// rich is a ticket with a comment on a line, a comment line and an unknown
+// field, which every edit must leave as they are.
+const rich = "---\n" +
+	"id: SPD-3\n" +
+	"title: \"A ticket\"   # keep this comment\n" +
+	"status: todo\n" +
+	"sprint: 1\n" +
+	"points: 2\n" +
+	"depends_on: [SPD-1]\n" +
+	"labels: [ux, api]\n" +
+	"# a comment line\n" +
+	"---\n" +
+	"\n" +
+	"Body.\n"
+
+// setupEdit is setupMove with rich pushed as SPD-3 and pulled in.
+func setupEdit(t *testing.T) *moveEnv {
+	t.Helper()
+	e := setupMove(t, nil)
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", rich, "elsewhere: SPD-3")
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// edit posts an edit and decodes the answer.
+func (e *moveEnv) edit(t *testing.T, id, field string, from, to any) (int, moveResponse) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"field": field, "from": from, "to": to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, data := doBody(t, "POST", e.ts.URL+"/api/tickets/"+id+"/edit", strings.NewReader(string(body)))
+	var out moveResponse
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("%v: %s", err, data)
+	}
+	return res.StatusCode, out
+}
+
+func TestEditEachField(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		field    string
+		from, to any
+		// old is the line that changes, "" when one is added; new is what
+		// it becomes, "" when it's removed.
+		old, new string
+		commit   string
+	}{
+		{"title, quoted as it was, keeping its comment", "title", "A ticket", "Fix: the crash",
+			"title: \"A ticket\"   # keep this comment\n", "title: \"Fix: the crash\"   # keep this comment\n",
+			`SPD-3: title "A ticket" → "Fix: the crash"`},
+		{"add owner", "owner", nil, "alice", "", "owner: alice\n", "SPD-3: owner none → alice"},
+		{"points", "points", 2, 3.5, "points: 2\n", "points: 3.5\n", "SPD-3: points 2 → 3.5"},
+		{"remove points", "points", 2, nil, "points: 2\n", "", "SPD-3: points 2 → none"},
+		{"add epic", "epic", nil, "filters", "", "epic: filters\n", "SPD-3: epic none → filters"},
+		{"depends_on", "depends_on", []string{"SPD-1"}, []string{"SPD-1", "SPD-2"},
+			"depends_on: [SPD-1]\n", "depends_on: [SPD-1, SPD-2]\n", "SPD-3: depends_on [SPD-1] → [SPD-1, SPD-2]"},
+		{"clear depends_on", "depends_on", []string{"SPD-1"}, []string{}, "depends_on: [SPD-1]\n", "", "SPD-3: depends_on [SPD-1] → none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupEdit(t)
+			code, res := e.edit(t, "SPD-3", tc.field, tc.from, tc.to)
+			if code != 200 || !res.Pushed || res.Error != "" {
+				t.Fatalf("status %d: %+v", code, res)
+			}
+			want := strings.Replace(rich, tc.old, tc.new, 1)
+			if tc.old == "" {
+				want = strings.Replace(rich, "---\n\n", tc.new+"---\n\n", 1) // a new field ends the frontmatter
+			}
+			if got := e.remote(t, "tickets/SPD-3.md"); got+"\n" != want {
+				t.Errorf("the remote has:\n%s\nwant:\n%s", got, want)
+			}
+			if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != tc.commit {
+				t.Errorf("commit %q, want %q", got, tc.commit)
+			}
+			if res.Ticket == nil {
+				t.Fatal("the answer has no ticket")
+			}
+		})
+	}
+}
+
+func TestEditsAddUpAndKeepTheRest(t *testing.T) {
+	e := setupEdit(t)
+	for _, step := range []struct {
+		field    string
+		from, to any
+	}{
+		{"owner", nil, "alice"},
+		{"title", "A ticket", "yes"},
+		{"owner", "alice", "bob"},
+		{"epic", nil, "a: b"},
+		{"points", 2, nil},
+		{"owner", "bob", nil},
+	} {
+		if code, res := e.edit(t, "SPD-3", step.field, step.from, step.to); code != 200 {
+			t.Fatalf("%s %v → %v: status %d: %+v", step.field, step.from, step.to, code, res)
+		}
+	}
+	got := e.remote(t, "tickets/SPD-3.md") + "\n"
+	want := strings.NewReplacer(
+		`title: "A ticket"`, `title: "yes"`,
+		"points: 2\n", "",
+		"---\n\n", "epic: 'a: b'\n---\n\n",
+	).Replace(rich)
+	if got != want {
+		t.Errorf("the remote has:\n%s\nwant:\n%s", got, want)
+	}
+	tk := board(t, e.ts).Tickets[2]
+	if tk.ID != "SPD-3" || tk.Title != "yes" || tk.Epic != "a: b" || tk.Owner != "" || tk.Points != nil {
+		t.Errorf("the board shows %+v", tk)
+	}
+}
+
+func TestEditOfAChangedValueIsAConflict(t *testing.T) {
+	e := setupEdit(t)
+	code, res := e.edit(t, "SPD-3", "title", "An old title", "New")
+	if code != 409 || !strings.Contains(res.Error, `its title is "A ticket" now, not "An old title"`) {
+		t.Errorf("status %d: %+v", code, res)
+	}
+	if res.Ticket == nil || res.Ticket.Title != "A ticket" {
+		t.Errorf("the answer's ticket is %+v, want it as it is now", res.Ticket)
+	}
+	code, res = e.edit(t, "SPD-3", "owner", "alice", "bob")
+	if code != 409 || !strings.Contains(res.Error, "its owner is not set now") {
+		t.Errorf("owner: status %d: %+v", code, res)
+	}
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != rich {
+		t.Errorf("the remote changed:\n%s", got)
+	}
+}
+
+func TestCheckerStopsABadDependsOn(t *testing.T) {
+	for _, deps := range [][]string{{"SPD-99"}, {"SPD-3"}} {
+		e := setupEdit(t)
+		code, res := e.edit(t, "SPD-3", "depends_on", []string{"SPD-1"}, deps)
+		if code != 422 || len(res.Problems) == 0 || !strings.Contains(res.Error, "the edit would break the ticket") {
+			t.Errorf("%v: status %d: %+v", deps, code, res)
+		}
+		if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != rich {
+			t.Errorf("%v: the remote changed:\n%s", deps, got)
+		}
+		if got := board(t, e.ts).Tickets[2].DependsOn; len(got) != 1 || got[0] != "SPD-1" {
+			t.Errorf("%v: the board shows depends_on %v, want the file put back", deps, got)
+		}
+	}
+}
+
+func TestBadEdits(t *testing.T) {
+	e := setupEdit(t)
+	for _, tc := range []struct{ path, body, want string }{
+		{"edit", `{"field":"id","from":"SPD-3","to":"SPD-4"}`, `id\" can't be edited`},
+		{"edit", `{"field":"points","from":2,"to":"three"}`, "want a number"},
+		{"edit", `{"field":"title","from":"A ticket","to":"two\nlines"}`, "single line"},
+		{"edit", `{"field":"depends_on","from":["SPD-1"],"to":"SPD-2"}`, "want a list of ticket IDs"},
+		{"edit", `{"field":"status","from":"todo","to":null}`, "every ticket has a status"},
+		{"edit", `{"field":"owner","from":null,"to":""}`, "from and to are both not set"},
+		{"move", `{"field":"title","from":"A ticket","to":"B"}`, "field must be status or sprint"},
+	} {
+		res, data := doBody(t, "POST", e.ts.URL+"/api/tickets/SPD-3/"+tc.path, strings.NewReader(tc.body))
+		if res.StatusCode != 400 || !strings.Contains(string(data), tc.want) {
+			t.Errorf("%s %s: status %d: %s; want 400 with %q", tc.path, tc.body, res.StatusCode, data, tc.want)
+		}
+	}
+}
+
+func TestEditCanMoveToo(t *testing.T) {
+	e := setupEdit(t)
+	if code, res := e.edit(t, "SPD-3", "sprint", "01", "backlog"); code != 200 || res.Ticket.Sprint != "backlog" {
+		t.Errorf("status %d: %+v", code, res)
+	}
+	if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != "SPD-3: sprint 1 → backlog" {
+		t.Errorf("commit %q", got)
+	}
+}
+
+func TestClearingARequiredFieldIsStopped(t *testing.T) {
+	e := setupEdit(t)
+	code, res := e.edit(t, "SPD-3", "title", "A ticket", nil)
+	if code != 422 || len(res.Problems) == 0 {
+		t.Errorf("status %d: %+v", code, res)
+	}
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != rich {
+		t.Errorf("the remote changed:\n%s", got)
+	}
+}
+
+func TestEditNeedsFromAndTo(t *testing.T) {
+	e := setupEdit(t)
+	for _, body := range []string{`{"field":"points","from":2}`, `{"field":"points","to":3}`} {
+		res, data := doBody(t, "POST", e.ts.URL+"/api/tickets/SPD-3/edit", strings.NewReader(body))
+		if res.StatusCode != 400 || !strings.Contains(string(data), "is missing") {
+			t.Errorf("%s: status %d: %s", body, res.StatusCode, data)
+		}
+	}
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != rich {
+		t.Errorf("the remote changed:\n%s", got)
+	}
+}
+
+// Removing a line moves the lines after it, and their problems: a problem the
+// ticket had doesn't count as new.
+func TestRemovingALineKeepsTheProblemsBelowIt(t *testing.T) {
+	e := setupEdit(t)
+	bad := strings.Replace(rich, "labels: [ux, api]\n", "owner: ana\npoints: three\nlabels: [ux, api]\n", 1)
+	bad = strings.Replace(bad, "points: 2\n", "", 1)
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", bad, "elsewhere: SPD-3 bad points")
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	if code, res := e.edit(t, "SPD-3", "owner", "ana", nil); code != 200 {
+		t.Errorf("status %d: %+v", code, res)
+	}
+}
+
+func TestEditsAValueWithSpacesAround(t *testing.T) {
+	e := setupEdit(t)
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", strings.Replace(rich, `"A ticket"`, `" padded "`, 1), "elsewhere: SPD-3 padded")
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	if code, res := e.edit(t, "SPD-3", "title", " padded ", "Tidy"); code != 200 {
+		t.Errorf("status %d: %+v", code, res)
+	}
+}

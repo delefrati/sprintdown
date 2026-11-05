@@ -49,10 +49,13 @@ type Ticket struct {
 	// the field is left empty.
 	Invalid map[string]bool
 
-	// StatusLine and SprintLine are the 1-based file lines of the status: and
-	// sprint: keys, for one-line edits. 0 when the key is missing.
-	StatusLine int
-	SprintLine int
+	// Lines maps each frontmatter key to its 1-based line in the file, for
+	// one-line edits and the checker's problems. A key that's missing has no
+	// line, so it reads as 0.
+	Lines map[string]int
+	// CloseLine is the line of the --- that closes the frontmatter, where a new
+	// field goes.
+	CloseLine int
 
 	// Body is the markdown after the frontmatter.
 	Body string
@@ -321,7 +324,13 @@ func Parse(rel string, data []byte) (*Ticket, []Problem) {
 	if err := yaml.Unmarshal(fm, &doc); err != nil {
 		return nil, []Problem{{Path: rel, Msg: "bad YAML in frontmatter: " + err.Error()}}
 	}
-	t := &Ticket{Path: rel, Body: string(bytes.TrimLeft(body, "\n"))}
+	t := &Ticket{Path: rel, Body: string(bytes.TrimLeft(body, "\n")), Lines: map[string]int{}}
+	// The frontmatter starts on line 2, after the opening ---, and the closing
+	// --- follows its last line.
+	t.CloseLine = 2 + bytes.Count(fm, []byte("\n"))
+	if len(fm) > 0 && !bytes.HasSuffix(fm, []byte("\n")) {
+		t.CloseLine++
+	}
 	if len(doc.Content) == 0 {
 		return t, nil // empty frontmatter: every field missing
 	}
@@ -351,15 +360,9 @@ func Parse(rel string, data []byte) (*Ticket, []Problem) {
 
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		key, val := m.Content[i], m.Content[i+1]
+		t.Lines[key.Value] = key.Line + 1
 		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
-			// "owner:" with no value counts as not set.
-			switch key.Value {
-			case "status":
-				t.StatusLine = key.Line + 1
-			case "sprint":
-				t.SprintLine = key.Line + 1
-			}
-			continue
+			continue // "owner:" with no value counts as not set
 		}
 		switch key.Value {
 		case "id":
@@ -367,10 +370,8 @@ func Parse(rel string, data []byte) (*Ticket, []Problem) {
 		case "title":
 			t.Title, _ = scalar(key, val)
 		case "status":
-			t.StatusLine = key.Line + 1
 			t.Status, _ = scalar(key, val)
 		case "sprint":
-			t.SprintLine = key.Line + 1
 			if s, ok := scalar(key, val); ok {
 				t.Sprint = NormalizeSprint(s)
 			}

@@ -82,21 +82,21 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 
 		switch {
 		case t.Status == "":
-			missing("status", t.StatusLine)
+			missing("status", t.Lines["status"])
 		case !statuses[t.Status]:
-			bad(t.StatusLine, "status %q is not one of the configured statuses: %s", t.Status, strings.Join(c.Statuses, ", "))
+			bad(t.Lines["status"], "status %q is not one of the configured statuses: %s", t.Status, strings.Join(c.Statuses, ", "))
 		}
 
 		switch {
 		case t.Sprint == "":
-			missing("sprint", t.SprintLine)
+			missing("sprint", t.Lines["sprint"])
 		case t.Sprint == tickets.Backlog:
 		default:
 			n, err := strconv.Atoi(t.Sprint)
 			if err != nil {
-				bad(t.SprintLine, "sprint %q must be a sprint number or %s", t.Sprint, tickets.Backlog)
+				bad(t.Lines["sprint"], "sprint %q must be a sprint number or %s", t.Sprint, tickets.Backlog)
 			} else if !sprints[n] {
-				bad(t.SprintLine, "sprint %d is not in %s", n, c.SprintsFile)
+				bad(t.Lines["sprint"], "sprint %d is not in %s", n, c.SprintsFile)
 			}
 		}
 

@@ -13,13 +13,57 @@ export interface Notice {
   text: string;
 }
 
-// The server's answer to a move. ticket is the ticket as it is now: after
-// the move, or as someone else left it.
-interface MoveAnswer {
+// The server's answer to a move or an edit. ticket is the ticket as it is
+// now: after the change, or as someone else left it.
+interface ChangeAnswer {
   error?: string;
   ticket?: Ticket;
   commit?: string;
   problems?: Problem[];
+}
+
+// Words say what a change is in its notices: failed, such as "Couldn't move
+// SPD-1", and done, such as "Moved SPD-1".
+export interface Words {
+  failed: string;
+  done: string;
+}
+
+// postChange posts a move or an edit to path. The answer brings the ticket as
+// it is now, which shows at once; then the board is asked for again, for the
+// rest of what the server reloaded. It waits for that, so a move shown while
+// in flight goes away only once the board has it. It answers null once the
+// change is made and pushed, or a notice saying why it isn't.
+export async function postChange(path: string, body: unknown, words: Words): Promise<Notice | null> {
+  let res: Response;
+  try {
+    res = await post(path, body);
+  } catch {
+    return { kind: "error", text: `${words.failed}: can't reach the sprintdown server. The board shows the ticket as it was last loaded.` };
+  }
+  if (res.status === 401) {
+    offline.value = NO_TOKEN;
+    return { kind: "error", text: `${words.failed}: the page doesn't have the server's current token.` };
+  }
+  const ans: ChangeAnswer | null = await res.json().catch(() => null);
+  try {
+    if (ans?.ticket) setTicket(ans.ticket);
+    await refreshBoard();
+  } catch (err) {
+    return { kind: "error", text: `${words.failed}: the page couldn't show the answer: ${(err as Error).message}.` };
+  }
+  if (res.ok) return null;
+  const why = ans?.error || `the server answered ${res.status} ${res.statusText}`;
+  if (ans?.commit) return { kind: "warn", text: `${words.done}, but it isn't pushed yet: ${why}. It goes out with the next change.` };
+  const problems = (ans?.problems ?? []).map((p) => p.msg);
+  return { kind: "error", text: `${words.failed}: ${why}${problems.length ? ": " + problems.join("; ") : ""}.` };
+}
+
+// heldText says why t can't be moved or edited, verb: the user's clone
+// changed it and hasn't pushed that, so a change here would race with theirs.
+export function heldText(t: Ticket, verb: string): string {
+  return `it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}). ` +
+    `Commit and push the change, or discard it, then ${verb} it.`;
 }
 
 // notices maps a ticket ID to how its last move went wrong, until it's
@@ -37,8 +81,7 @@ export function startDrag(t: Ticket): boolean {
   if (t.local) {
     notices.set(t.id, {
       kind: "warn",
-      text: `Can't move ${t.id}: it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}). ` +
-        "Commit and push the change, or discard it, then move it.",
+      text: `Can't move ${t.id}: ` + heldText(t, "move"),
     });
     return false;
   }
@@ -48,40 +91,19 @@ export function startDrag(t: Ticket): boolean {
 
 // moveTicket moves t's status or sprint to to. A ticket with no ID, a move to
 // where it already is, or a ticket whose last move hasn't been answered yet
-// doesn't move. While it's in flight, every view shows the move. The answer
-// brings the ticket as it is now, which shows at once. Then the board is
-// fetched again, for the rest of what the server reloaded after the move.
+// doesn't move. While it's in flight, every view shows the move (see
+// postChange for its answer).
 export async function moveTicket(t: Ticket, field: Field, to: string): Promise<void> {
   const id = t.id;
   const from = t[field];
   if (!id || from === to || pending.has(id)) return;
   notices.delete(id);
   pending.set(id, { field, from, to });
-  let answered = false;
   try {
-    const res = await post("/api/tickets/" + encodeURIComponent(id) + "/move", { field, from, to });
-    if (res.status === 401) {
-      offline.value = NO_TOKEN;
-      notices.set(id, { kind: "error", text: `Couldn't move ${id}: the page doesn't have the server's current token.` });
-      return;
-    }
-    answered = true;
-    const ans: MoveAnswer | null = await res.json().catch(() => null);
-    if (ans?.ticket) setTicket(ans.ticket);
-    if (!res.ok) {
-      const why = ans?.error || `the server answered ${res.status} ${res.statusText}`;
-      const problems = (ans?.problems ?? []).map((p) => p.msg);
-      notices.set(id, ans?.commit
-        ? { kind: "warn", text: `Moved ${id}, but it isn't pushed yet: ${why}. It goes out with the next move.` }
-        : { kind: "error", text: `Couldn't move ${id}: ${why}${problems.length ? ": " + problems.join("; ") : ""}.` });
-    }
-  } catch {
-    notices.set(id, {
-      kind: "error",
-      text: `Couldn't move ${id}: can't reach the sprintdown server. The board shows the ticket as it was last loaded.`,
-    });
+    const notice = await postChange("/api/tickets/" + encodeURIComponent(id) + "/move", { field, from, to },
+      { failed: `Couldn't move ${id}`, done: `Moved ${id}` });
+    if (notice) notices.set(id, notice);
   } finally {
     pending.delete(id);
   }
-  if (answered) await refreshBoard();
 }

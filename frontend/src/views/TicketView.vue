@@ -2,8 +2,11 @@
 import { computed, shallowRef, watch, watchEffect } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import DepList from "../components/DepList.vue";
+import FieldEditor from "../components/FieldEditor.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
+import type { EditField } from "../edits";
+import { heldText } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { fieldValue, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
@@ -64,18 +67,22 @@ const history = computed(() =>
     when: new Date(e.time).toLocaleString(),
   })));
 
-// fields are the rows below the title, after Status, which is a tag.
-const fields = computed((): [string, string][] => {
+// fields are the rows below the title, after Status, which is a tag. The
+// ones with a field can be edited here.
+const fields = computed((): { label: string; text: string; field?: EditField }[] => {
   const tk = t.value;
   if (!tk) return [];
   return [
-    ["Sprint", sprintLabel(tk.sprint)],
-    ["Owner", fieldValue(ownerText(tk.owner))],
-    ["Points", fieldValue(tk.points)],
-    ["Epic", fieldValue(tk.epic)],
-    ...Object.entries(tk.extra).map(([k, v]): [string, string] => [k, fieldValue(v)]),
+    { label: "Sprint", text: sprintLabel(tk.sprint) },
+    { label: "Owner", text: fieldValue(ownerText(tk.owner)), field: "owner" },
+    { label: "Points", text: fieldValue(tk.points), field: "points" },
+    { label: "Epic", text: fieldValue(tk.epic), field: "epic" },
+    ...Object.entries(tk.extra).map(([k, v]) => ({ label: k, text: fieldValue(v) })),
   ];
 });
+
+// locked says why the ticket can't be edited here, when it can't.
+const locked = computed(() => (t.value?.local ? "Can't edit it here: " + heldText(t.value, "edit") : undefined));
 </script>
 
 <template>
@@ -86,7 +93,9 @@ const fields = computed((): [string, string][] => {
   <p v-else-if="!t" class="muted">Loading {{ id }}…</p>
   <article v-else class="ticket">
     <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
-    <h1>{{ t.title || "(no title)" }}</h1>
+    <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
+      <h1>{{ t.title || "(no title)" }}</h1>
+    </FieldEditor>
     <div v-if="local" class="banner warn local">
       Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
     </div>
@@ -96,15 +105,22 @@ const fields = computed((): [string, string][] => {
     <dl class="fields">
       <dt>Status</dt>
       <dd><StatusTag :status="t.status" /></dd>
-      <template v-for="[k, v] in fields" :key="k">
-        <dt>{{ k }}</dt>
-        <dd>{{ v }}</dd>
+      <template v-for="f in fields" :key="f.label">
+        <dt>{{ f.label }}</dt>
+        <dd>
+          <FieldEditor v-if="f.field" :ticket="t" :field="f.field" :locked="locked">
+            {{ f.text }}
+          </FieldEditor>
+          <template v-else>{{ f.text }}</template>
+        </dd>
       </template>
       <dt>File</dt>
       <dd><code>{{ t.path }}</code></dd>
     </dl>
     <h2>Depends on</h2>
-    <DepList :ids="t.depends_on" />
+    <FieldEditor :ticket="t" field="depends_on" :locked="locked">
+      <DepList :ids="t.depends_on" />
+    </FieldEditor>
     <h2>Blocks</h2>
     <DepList :ids="blocks" />
     <h2>History</h2>

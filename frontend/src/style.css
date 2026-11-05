@@ -123,6 +123,15 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .fields dt { color: var(--muted); }
 .fields dd { margin: 0; }
 .deps, .history { margin: 0; padding-left: 20px; }
+/* A field and its Edit button, or its edit box, on the ticket page. */
+.field-editor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.field-editor .value h1 { margin: 0; }
+.field-editor.title { margin: 4px 0 12px; }
+.field-editor button.edit { padding: 0 8px; font-size: 12px; }
+.field-editor .edit-locked { font-size: 12px; }
+.field-edit { display: flex; gap: 6px; flex: 1; }
+.field-edit input { flex: 1; min-width: 160px; }
+.banner.field-notice { flex-basis: 100%; margin: 4px 0 0; padding: 4px 8px; }
 .deps li, .history li { margin: 2px 0; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 20px; }

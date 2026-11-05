@@ -6,6 +6,7 @@ import { addPage } from "./pages";
 import App from "./App.vue";
 import { api, post } from "./api";
 import { moveTicket, notices } from "./moves";
+import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
 import { board, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
@@ -360,7 +361,8 @@ describe("ticket page", () => {
     expect(wrapper.find("h1").text()).toBe("Ticket SPD-1");
     expect(wrapper.find(".crumbs").text()).toBe("Sprint 1 / SPD-1");
     expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "File"]);
-    expect(wrapper.findAll(".fields dd").map((d) => d.text())).toEqual(["todo", "Sprint 1", "@ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
+    expect(wrapper.findAll(".fields dd").map((d) => (d.find(".value").exists() ? d.find(".value") : d).text()))
+      .toEqual(["todo", "Sprint 1", "@ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
     const [deps, blocks] = wrapper.findAll(".deps");
     expect(deps!.text()).toBe("SPD-2 Ticket SPD-2 doneSPD-99doesn't exist");
     expect(blocks!.text()).toBe("SPD-4 Ticket SPD-4 todo");
@@ -722,5 +724,114 @@ describe("epic report page", () => {
     expect(wrapper.find("svg[aria-label='Burn-up of the epic search']").exists()).toBe(true);
     expect(wrapper.find(".sprint-info").text()).toContain("0 of 0 tickets · 0 of 0 points done");
     expect(wrapper.find(".report .open p").text()).toBe("No open tickets that can start.");
+  });
+});
+
+describe("editing a ticket", () => {
+  // edit opens the editor for label on the ticket page, types text and saves.
+  async function edit(wrapper: VueWrapper, label: string, text: string) {
+    await wrapper.find(`button[aria-label="Edit ${label}"]`).trigger("click");
+    await wrapper.find(`input[aria-label="${label}"]`).setValue(text);
+    await wrapper.find(".field-edit").trigger("submit");
+    await flushPromises();
+  }
+
+  beforeEach(() => {
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304) : answer(200, ticketPage({ ...board.value!.tickets[1]! })));
+  });
+
+  it("sends each field with the value the page showed", async () => {
+    vi.mocked(post).mockImplementation(async () => answer(200, { pushed: true }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "title", "  Fix: the crash ");
+    await edit(wrapper, "owner", "");
+    await edit(wrapper, "points", "3.5");
+    await edit(wrapper, "epic", "reports");
+    await edit(wrapper, "depends_on", "SPD-2, SPD-3 SPD-4");
+    expect(vi.mocked(post).mock.calls).toEqual([
+      ["/api/tickets/SPD-1/edit", { field: "title", from: "Ticket SPD-1", to: "Fix: the crash" }],
+      ["/api/tickets/SPD-1/edit", { field: "owner", from: "ana", to: null }],
+      ["/api/tickets/SPD-1/edit", { field: "points", from: 2, to: 3.5 }],
+      ["/api/tickets/SPD-1/edit", { field: "epic", from: "filters", to: "reports" }],
+      ["/api/tickets/SPD-1/edit", { field: "depends_on", from: ["SPD-2"], to: ["SPD-2", "SPD-3", "SPD-4"] }],
+    ]);
+    expect(wrapper.find(".field-edit").exists()).toBe(false);
+  });
+
+  it("shows the ticket the answer brings, and closes the box", async () => {
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, ticket: { ...board.value!.tickets[1]!, title: "Renamed" } }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "title", "Renamed");
+    expect(board.value!.tickets[1]!.title).toBe("Renamed");
+    expect(wrapper.find(".field-edit").exists()).toBe(false);
+    expect(wrapper.find(".field-notice").exists()).toBe(false);
+  });
+
+  it("keeps the box open and says why when the edit fails", async () => {
+    vi.mocked(post).mockResolvedValue(answer(422, {
+      error: "SPD-1: the edit would break the ticket",
+      problems: [{ path: "tickets/SPD-1.md", line: 7, msg: "depends_on: SPD-99 doesn't exist" }],
+    }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "depends_on", "SPD-99");
+    expect(wrapper.find(".field-edit").exists()).toBe(true);
+    expect(wrapper.find(".field-notice.error").text())
+      .toBe("Couldn't save the depends_on: SPD-1: the edit would break the ticket: depends_on: SPD-99 doesn't exist.");
+  });
+
+  it("says when the points aren't a number, without asking the server", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "points", "three");
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.find(".field-notice.error").text()).toBe('Points must be a number, not "three".');
+  });
+
+  it("sends nothing when the value is the same", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "depends_on", " SPD-2 ");
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.find(".field-edit").exists()).toBe(false);
+  });
+
+  it("starts an edit right after another from the value just saved", async () => {
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, ticket: { ...board.value!.tickets[1]!, owner: "bob" } }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await edit(wrapper, "owner", "bob");
+    await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
+    expect((wrapper.find('input[aria-label="owner"]').element as HTMLInputElement).value).toBe("bob");
+    await wrapper.find('input[aria-label="owner"]').setValue("cy");
+    await wrapper.find(".field-edit").trigger("submit");
+    await flushPromises();
+    expect(vi.mocked(post).mock.calls[1]).toEqual(["/api/tickets/SPD-1/edit", { field: "owner", from: "bob", to: "cy" }]);
+  });
+
+  it("puts the box back on Escape", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
+    await wrapper.find('input[aria-label="owner"]').setValue("someone");
+    await wrapper.find(".field-edit").trigger("keydown", { key: "Escape" });
+    expect(wrapper.find(".field-edit").exists()).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("can't edit a ticket changed in the clone and not pushed", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304)
+      : answer(200, ticketPage({ ...board.value!.tickets[1]!, local: { remote: null } })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.find("button.edit").exists()).toBe(false);
+    expect(wrapper.findAll(".edit-locked")).toHaveLength(5);
+  });
+});
+
+describe("parseInput", () => {
+  it("reads what was typed for each field", () => {
+    expect(parseInput("title", "  A title ")).toBe("A title");
+    expect(parseInput("owner", "   ")).toBeNull();
+    expect(parseInput("points", "")).toBeNull();
+    expect(parseInput("points", " 0.5 ")).toBe(0.5);
+    expect(() => parseInput("points", "1e")).toThrow("Points must be a number");
+    expect(parseInput("depends_on", "SPD-1,SPD-2  SPD-3,")).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
+    expect(parseInput("depends_on", " , ")).toBeNull();
   });
 });

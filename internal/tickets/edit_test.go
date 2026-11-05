@@ -5,56 +5,158 @@ import (
 	"testing"
 )
 
-func TestSetField(t *testing.T) {
-	for _, tc := range []struct{ in, key, value, want, err string }{
-		{"status: todo\n", "status", "done", "status: done\n", ""},
-		{"status: \"todo\" # c\n", "status", "done", "status: done # c\n", ""},
-		{"status:\n", "status", "done", "status: done\n", ""},
-		{"status: todo", "status", "yes", "status: \"yes\"", ""},
-		{"sprint: 7\r\n", "sprint", "8", "sprint: 8\r\n", ""},
-		{"title: x\n", "status", "done", "", "isn't a plain status: line"},
-		{"\"status\": todo\n", "status", "done", "", "isn't a plain status: line"},
+// file is a ticket with a comment on a line, a comment line, an unknown field
+// and a quoted title, which every edit must leave as they are.
+const file = "---\n" +
+	"id: SPD-1\n" +
+	"title: \"A ticket\"\n" +
+	"status: todo  # mine\n" +
+	"sprint: 07\n" +
+	"points: 2\n" +
+	"depends_on: [SPD-2]\n" +
+	"labels: [ux]  # ours\n" +
+	"# kept\n" +
+	"---\n" +
+	"\n" +
+	"Body.\n"
+
+func TestEditField(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   string
+		value any
+		// old is the line that changes, "" when one is added; new is what
+		// it becomes, "" when it's removed.
+		old, new string
+	}{
+		{"status", "status", "done", "status: todo  # mine\n", "status: done  # mine\n"},
+		{"status YAML would misread", "status", "yes", "status: todo  # mine\n", "status: \"yes\"  # mine\n"},
+		{"sprint", "sprint", "8", "sprint: 07\n", "sprint: 8\n"},
+		{"sprint to the backlog", "sprint", Backlog, "sprint: 07\n", "sprint: backlog\n"},
+		{"title keeps its quotes", "title", `Fix "the crash"`, "title: \"A ticket\"\n", "title: \"Fix \\\"the crash\\\"\"\n"},
+		{"add owner", "owner", "alice", "", "owner: alice\n"},
+		{"points", "points", 0.5, "points: 2\n", "points: 0.5\n"},
+		{"remove points", "points", nil, "points: 2\n", ""},
+		{"add epic", "epic", "filters", "", "epic: filters\n"},
+		{"depends_on", "depends_on", []string{"SPD-2", "SPD-3"}, "depends_on: [SPD-2]\n", "depends_on: [SPD-2, SPD-3]\n"},
+		{"clear depends_on", "depends_on", []string{}, "depends_on: [SPD-2]\n", ""},
+		{"remove a field that isn't set", "owner", "", "", ""},
 	} {
-		got, err := SetField([]byte(tc.in), 1, tc.key, tc.value)
-		if tc.err != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.err) {
-				t.Errorf("%q: err %v, want %q", tc.in, err, tc.err)
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EditField([]byte(file), tc.key, tc.value)
+			if err != nil {
+				t.Fatal(err)
 			}
-			continue
-		}
-		if err != nil || string(got) != tc.want {
-			t.Errorf("%q: got %q, %v; want %q", tc.in, got, err, tc.want)
-		}
-	}
-	if _, err := SetField([]byte("a\n"), 0, "status", "x"); err == nil {
-		t.Error("line 0: no error")
-	}
-	if _, err := SetField([]byte("a\n"), 5, "status", "x"); err == nil {
-		t.Error("line past the end: no error")
+			want := file
+			switch {
+			case tc.old == "" && tc.new != "":
+				want = strings.Replace(file, "---\n\n", tc.new+"---\n\n", 1) // added at the end of the frontmatter
+			case tc.old != "":
+				want = strings.Replace(file, tc.old, tc.new, 1)
+			}
+			if string(got) != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
 	}
 }
 
-// An edit at the lines the parser records reads back as the new value, and
-// leaves every other line alone.
-func TestSetFieldAtParsedLines(t *testing.T) {
-	file := "---\nid: SPD-1\ntitle: \"A\"\nstatus: todo  # mine\nsprint: 07\nlabels: [ux]\n---\n\nBody.\n"
-	tk, problems := Parse("tickets/SPD-1.md", []byte(file))
-	if len(problems) > 0 {
-		t.Fatal(problems)
+func TestEditFieldQuotesWhatYAMLWouldMisread(t *testing.T) {
+	for _, title := range []string{"Fix: the crash", "yes", "42", "#1 bug", "[draft] notes", "- a list?", "ünïcödé"} {
+		in := "---\ntitle: plain\n---\n"
+		out, err := EditField([]byte(in), "title", title)
+		if err != nil {
+			t.Errorf("%q: %v", title, err)
+			continue
+		}
+		tk, problems := Parse("", out)
+		if tk == nil || len(problems) > 0 || tk.Title != title {
+			t.Errorf("%q: reads back as %+v, %v:\n%s", title, tk, problems, out)
+		}
+		if strings.Count(string(out), "\n") != strings.Count(in, "\n") {
+			t.Errorf("%q: took more than one line:\n%s", title, out)
+		}
 	}
-	out, err := SetField([]byte(file), tk.StatusLine, "status", "yes")
-	if err == nil {
-		out, err = SetField(out, tk.SprintLine, "sprint", "backlog")
-	}
+}
+
+func TestEditFieldDependsOnQuotesIDsThatNeedIt(t *testing.T) {
+	out, err := EditField([]byte(file), "depends_on", []string{"SPD-2", "a, b"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.NewReplacer("status: todo ", `status: "yes" `, "sprint: 07", "sprint: backlog").Replace(file)
-	if string(out) != want {
-		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	tk, _ := Parse("", out)
+	if strings.Join(tk.DependsOn, "|") != "SPD-2|a, b" {
+		t.Errorf("reads back as %q:\n%s", tk.DependsOn, out)
 	}
-	tk, _ = Parse("tickets/SPD-1.md", out)
-	if tk.Status != "yes" || tk.Sprint != Backlog || tk.Extra["labels"] == nil {
-		t.Errorf("reads back as %+v", tk)
+}
+
+func TestEditFieldKeepsSingleQuotes(t *testing.T) {
+	out, err := EditField([]byte("---\nowner: 'al'\n---\n"), "owner", "bo")
+	if err != nil || string(out) != "---\nowner: 'bo'\n---\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
+func TestEditFieldKeepsCRLF(t *testing.T) {
+	in := strings.ReplaceAll(file, "\n", "\r\n")
+	out, err := EditField([]byte(in), "owner", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(in, "---\r\n\r\n", "owner: alice\r\n---\r\n\r\n", 1); string(out) != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+	out, err = EditField([]byte(in), "status", "done")
+	if err != nil || !strings.Contains(string(out), "status: done  # mine\r\n") {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
+func TestEditFieldFillsAnEmptyKey(t *testing.T) {
+	out, err := EditField([]byte("---\nstatus:\nowner:   # later\n---\n"), "owner", "alice")
+	if err != nil || string(out) != "---\nstatus:\nowner: alice   # later\n---\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
+func TestEditFieldRefusesWhatItCantChangeSafely(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, key string
+		value         any
+	}{
+		{"a block list", "---\ndepends_on:\n  - SPD-2\n---\n", "depends_on", []string{"SPD-3"}},
+		{"removing a block list", "---\ndepends_on:\n  - SPD-2\n---\n", "depends_on", nil},
+		{"a title over two lines", "---\ntitle: a long\n  title\n---\n", "title", "short"},
+		{"a block scalar", "---\ntitle: >\n  folded\n---\n", "title", "short"},
+		{"a quoted key", "---\n\"owner\": al\n---\n", "owner", "bo"},
+		{"a sprint that isn't one", "---\nsprint: 1\n---\n", "sprint", "next"},
+		{"no frontmatter", "Just text.\n", "owner", "al"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if out, err := EditField([]byte(tc.in), tc.key, tc.value); err == nil {
+				t.Errorf("no error; got:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestEditFieldKeepsOnlyTheRealComment(t *testing.T) {
+	for _, tc := range []struct {
+		in, key string
+		value   any
+		want    string
+	}{
+		{`title: "Fix #1 bug"`, "title", "New", `title: "New"`},
+		{`title: "Fix #1 bug"  # mine`, "title", "New", `title: "New"  # mine`},
+		{`title: 'it''s #1'  # mine`, "title", "New", `title: 'New'  # mine`},
+		{`title: it's done  # mine`, "title", "New", `title: New  # mine`},
+		{`title: C# tips`, "title", "New", `title: New`},
+		{`depends_on: ["a #b", SPD-2]  # mine`, "depends_on", []string{"SPD-3"}, `depends_on: [SPD-3]  # mine`},
+		{`owner: al   `, "owner", "bo", `owner: bo   `},
+	} {
+		out, err := EditField([]byte("---\n"+tc.in+"\n---\n"), tc.key, tc.value)
+		if want := "---\n" + tc.want + "\n---\n"; err != nil || string(out) != want {
+			t.Errorf("%s: got %q, %v; want %q", tc.in, out, err, want)
+		}
 	}
 }
