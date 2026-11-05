@@ -21,12 +21,17 @@ const sprint = computed({
   set: (v: string) => router.push(boardPath(v)),
 });
 
+// options are the sprints to work in: the active and planned ones, and
+// Backlog. A closed sprint is only there while it's the one shown, as when
+// opened from a link.
 const options = computed(() => {
-  const opts: [string, string][] = b.value.sprints.map((s) => [
-    String(s.number),
-    sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)"
-      : s.state === "closed" ? " (closed)" : s.state === "active" ? " (active)" : ""),
-  ]);
+  const opts: [string, string][] = b.value.sprints
+    .filter((s) => s.state !== "closed" || String(s.number) === sprint.value)
+    .map((s) => [
+      String(s.number),
+      sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)"
+        : s.state === "closed" ? " (closed)" : s.state === "active" ? " (active)" : ""),
+    ]);
   opts.push(["backlog", "Backlog"]);
   if (!opts.some(([v]) => v === sprint.value)) {
     opts.unshift([sprint.value, sprintLabel(sprint.value) + " (not in the sprints file)"]);
@@ -63,7 +68,8 @@ const columns = computed(() => {
 });
 
 // sprintTargets are the sprints in the select other than this one, which a
-// card can be dropped on even when they have no tickets.
+// card can be dropped on even when they have no tickets. Closed sprints
+// aren't in the select, except the one shown, which isn't a target.
 const sprintTargets = computed(() =>
   options.value
     .filter(([v]) => v !== sprint.value)

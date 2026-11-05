@@ -190,14 +190,30 @@ describe("moves", () => {
     expect(wrapper.findAll(".card-id").map((c) => c.text())).toEqual(["SPD-1", "SPD-4"]);
   });
 
-  it("marks the current sprint and closed ones in the sprint menu", async () => {
+  it("marks the current sprint and other active ones in the sprint menu", async () => {
     const sprints = [...testBoard().sprints, { number: 3, start: "2026-11-30", end: "2026-12-11", goal: "" }];
     const states = ["closed", "active", "active"] as const;
     board.value = { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
     const { wrapper } = await show("/board");
     expect(wrapper.find("select").findAll("option").map((o) => o.text())).toEqual([
-      "Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (active)", "Backlog",
+      "Sprint 2 (current)", "Sprint 3 (active)", "Backlog",
     ]);
+  });
+
+  it("leaves closed sprints out of the menu and the drop targets", async () => {
+    const sprints = [...testBoard().sprints, { number: 3, start: "2026-11-30", end: "2026-12-11", goal: "" }];
+    const states = ["closed", "active", "planned"] as const;
+    board.value = { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
+    let { wrapper } = await show("/board");
+    expect(wrapper.find("select").findAll("option").map((o) => o.text())).toEqual(["Sprint 2 (current)", "Sprint 3", "Backlog"]);
+    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 3", "Backlog"]);
+
+    // A closed sprint's URL still shows its board, marked closed, and still
+    // isn't a target from elsewhere.
+    ({ wrapper } = await show("/board/1"));
+    expect((wrapper.find("select").element as HTMLSelectElement).selectedOptions[0]!.text).toBe("Sprint 1 (closed)");
+    expect(wrapper.findAll(".card")).toHaveLength(4); // sprint 1's tickets
+    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 2", "Sprint 3", "Backlog"]);
   });
 
   it("lists every other sprint as a target, including one the sprints file doesn't have", async () => {
@@ -238,6 +254,16 @@ describe("backlog", () => {
     board.value!.tickets[3]!.depends_on = ["SPD-1", "SPD-2"];
     const { wrapper } = await show("/backlog?sprint=all&status=blocked");
     expect(wrapper.find("tbody tr td:last-child").text()).toBe("SPD-1, SPD-2");
+  });
+
+  it("lists closed sprints in their own group in the Sprint filter", async () => {
+    board.value = { ...testBoard(), sprints: testBoard().sprints.map((s, i) => ({ ...s, state: i === 0 ? "closed" : "active" })) };
+    const { wrapper } = await show("/backlog?sprint=1");
+    const select = wrapper.find('select[name="sprint"]');
+    expect(select.findAll(":scope > option").map((o) => o.text())).toEqual(["Backlog", "All sprints", "Sprint 2"]);
+    expect(select.find("optgroup").attributes("label")).toBe("Closed sprints");
+    expect(select.findAll("optgroup option").map((o) => o.text())).toEqual(["Sprint 1"]);
+    expect((select.element as HTMLSelectElement).value).toBe("1");
   });
 
   it("searches the body too, and keeps the filters in the URL", async () => {

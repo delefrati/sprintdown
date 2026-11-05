@@ -23,6 +23,12 @@ function fromURL(k: Filter): string {
   return first ?? ""; // a key with no value, as in ?status
 }
 
+// closed says whether option v of select k is a closed sprint, which the
+// Sprint filter lists in a group of its own, after the others.
+const closedSprints = computed(() =>
+  new Set(b.value.sprints.filter((s) => s.state === "closed").map((s) => String(s.number))));
+const closed = (k: Select, v: string) => k === "sprint" && closedSprints.value.has(v);
+
 const options = computed((): Record<Select, [string, string][]> => {
   const ts = b.value.tickets;
   return {
@@ -81,7 +87,10 @@ const results = computed(() => {
       :value="f.q" @input="set('q', value($event))">
     <select v-for="[k, label] in SELECTS" :key="k" :name="k" :aria-label="label"
       :value="f[k]" @change="set(k, value($event))">
-      <option v-for="[v, text] in options[k]" :key="v" :value="v">{{ text }}</option>
+      <option v-for="[v, text] in options[k].filter(([v]) => !closed(k, v))" :key="v" :value="v">{{ text }}</option>
+      <optgroup v-if="options[k].some(([v]) => closed(k, v))" label="Closed sprints">
+        <option v-for="[v, text] in options[k].filter(([v]) => closed(k, v))" :key="v" :value="v">{{ text }}</option>
+      </optgroup>
     </select>
     <!-- The plain backlog URL brings back the defaults. -->
     <button type="button" @click="router.push('/backlog')">Clear</button>
