@@ -1,9 +1,8 @@
 package tickets
 
 import (
-	"os"
+	"encoding/json"
 	"path"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -58,10 +57,7 @@ func wantProblem(t *testing.T, b *Board, path string, line int, text string) {
 }
 
 func TestLoadsSprintdownDocs(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "sprintdown-docs")
-	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
-		t.Skip("sprintdown-docs is not checked out next to sprintdown")
-	}
+	root := testrepo.SprintdownDocs(t)
 	b, err := Load(root, "tickets", "tickets/sprints.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -312,5 +308,32 @@ func TestProblemString(t *testing.T) {
 	}
 	if got := (Problem{Path: "tickets/SPD-1.md", Msg: "bad"}).String(); got != "tickets/SPD-1.md: bad" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestExtraIsJSONable(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Extra: []string{"estimate: .inf", "risk: .nan", "meta: {1: one, nested: [{2: two}]}"}})
+	b := load(t, r)
+	noProblems(t, b)
+	tk := only(t, b)
+	if _, err := json.Marshal(tk.Extra); err != nil {
+		t.Fatalf("Extra doesn't encode: %v (%#v)", err, tk.Extra)
+	}
+	if tk.Extra["estimate"] != "+Inf" || tk.Extra["risk"] != "NaN" {
+		t.Errorf("non-finite floats: %#v", tk.Extra)
+	}
+	if tk.Extra["meta"].(map[string]any)["1"] != "one" {
+		t.Errorf("meta = %#v", tk.Extra["meta"])
+	}
+}
+
+func TestExtraKeysThatClash(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Extra: []string{`meta: {~: a, "<nil>": b}`}})
+	b := load(t, r)
+	wantProblem(t, b, "tickets/SPD-1.md", 3, `meta: two keys read as "<nil>"`)
+	if tk := only(t, b); tk.Extra["meta"] != nil || !tk.Invalid["meta"] {
+		t.Errorf("Extra %#v, Invalid %v", tk.Extra, tk.Invalid)
 	}
 }

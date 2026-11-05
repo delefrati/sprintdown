@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,8 +139,7 @@ func fingerprint(cfg *config.Config) string {
 	stat(filepath.Join(cfg.Repo, filepath.FromSlash(cfg.SprintsFile)))
 	dir := filepath.Join(cfg.Repo, filepath.FromSlash(cfg.TicketsDir))
 	stat(dir)
-	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-	sort.Strings(files)
+	files, _ := tickets.Files(dir)
 	for _, f := range files {
 		stat(f)
 	}
@@ -174,14 +172,13 @@ func headers(h http.Handler) http.Handler {
 // JSON shapes of the API.
 
 type boardJSON struct {
-	Name          string        `json:"name"`
-	Statuses      []string      `json:"statuses"`
-	DoneStatuses  []string      `json:"done_statuses"`
-	Today         string        `json:"today"`
-	CurrentSprint *int          `json:"current_sprint"`
-	Sprints       []sprintJSON  `json:"sprints"`
-	Tickets       []ticketJSON  `json:"tickets"`
-	Problems      []problemJSON `json:"problems"`
+	Name          string            `json:"name"`
+	Statuses      []string          `json:"statuses"`
+	DoneStatuses  []string          `json:"done_statuses"`
+	CurrentSprint *int              `json:"current_sprint"`
+	Sprints       []sprintJSON      `json:"sprints"`
+	Tickets       []ticketJSON      `json:"tickets"`
+	Problems      []tickets.Problem `json:"problems"`
 	// Error is set when the files changed and could not be reloaded. The rest
 	// of the response is then the last good load.
 	Error string `json:"error,omitempty"`
@@ -205,14 +202,14 @@ type ticketJSON struct {
 	Epic      string         `json:"epic"`
 	DependsOn []string       `json:"depends_on"`
 	Extra     map[string]any `json:"extra"`
-	Body      string         `json:"body"`
-	BodyHTML  string         `json:"body_html,omitempty"`
+	Body      string         `json:"body,omitempty"` // for search on /api/board
 }
 
-type problemJSON struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Msg  string `json:"msg"`
+// ticketPageJSON is /api/tickets/{id}: the ticket with its body as HTML, in
+// place of the markdown.
+type ticketPageJSON struct {
+	ticketJSON
+	BodyHTML string `json:"body_html"`
 }
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
@@ -228,11 +225,10 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		Name:          filepath.Base(st.cfg.Repo),
 		Statuses:      st.cfg.Statuses,
 		DoneStatuses:  st.cfg.DoneStatuses,
-		Today:         today.Format(time.DateOnly),
 		CurrentSprint: CurrentSprint(st.board.Sprints, today),
 		Sprints:       []sprintJSON{},
 		Tickets:       []ticketJSON{},
-		Problems:      []problemJSON{},
+		Problems:      st.problem,
 	}
 	if err != nil {
 		out.Error = err.Error()
@@ -246,9 +242,6 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	for _, t := range st.board.Tickets {
 		out.Tickets = append(out.Tickets, toJSON(t))
 	}
-	for _, p := range st.problem {
-		out.Problems = append(out.Problems, problemJSON{Path: p.Path, Line: p.Line, Msg: p.Msg})
-	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -260,13 +253,13 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no ticket " + id})
 		return
 	}
-	out := toJSON(*t)
 	var html bytes.Buffer
 	if err := markdown.Convert([]byte(t.Body), &html); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	out.BodyHTML = html.String()
+	out := ticketPageJSON{ticketJSON: toJSON(*t), BodyHTML: html.String()}
+	out.Body = ""
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -279,9 +272,9 @@ func toJSON(t tickets.Ticket) ticketJSON {
 	if deps == nil {
 		deps = []string{}
 	}
-	extra := map[string]any{}
-	for k, v := range t.Extra {
-		extra[k] = jsonSafe(v)
+	extra := t.Extra
+	if extra == nil {
+		extra = map[string]any{}
 	}
 	return ticketJSON{
 		ID: t.ID, Path: t.Path, Title: t.Title, Status: t.Status, Sprint: t.Sprint,
@@ -290,37 +283,17 @@ func toJSON(t tickets.Ticket) ticketJSON {
 	}
 }
 
-// jsonSafe turns YAML maps with non-string keys into maps JSON can encode.
-func jsonSafe(v any) any {
-	switch v := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, x := range v {
-			out[k] = jsonSafe(x)
-		}
-		return out
-	case map[any]any:
-		out := make(map[string]any, len(v))
-		for k, x := range v {
-			out[fmt.Sprint(k)] = jsonSafe(x)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, x := range v {
-			out[i] = jsonSafe(x)
-		}
-		return out
-	}
-	return v
-}
-
+// writeJSON encodes v before sending anything, so a value that can't be
+// encoded becomes a 500 with the reason, not a 200 with an empty body.
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		code = http.StatusInternalServerError
+		body, _ = json.Marshal(map[string]string{"error": "can't encode the response: " + err.Error()})
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(true)
-	_ = enc.Encode(v)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 // CurrentSprint is the sprint whose dates include today. If none does, it is

@@ -8,9 +8,10 @@
 package check
 
 import (
+	"cmp"
 	"fmt"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,16 +20,10 @@ import (
 )
 
 // Run returns every problem in b: the ones found while loading, then the rule
-// violations, sorted by file and line. An empty result means the repo is valid.
+// violations, sorted by file and line. The result is never nil, and empty means
+// the repo is valid.
 func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
-	problems := append([]tickets.Problem(nil), b.Problems...)
-
-	// A field of the wrong type is already reported by the loader and loads as
-	// empty. Don't also call it missing.
-	loadProblemAt := map[string]bool{}
-	for _, p := range b.Problems {
-		loadProblemAt[fmt.Sprintf("%s:%d", p.Path, p.Line)] = true
-	}
+	problems := append([]tickets.Problem{}, b.Problems...)
 
 	sprints := map[int]bool{}
 	for _, s := range b.Sprints {
@@ -49,8 +44,10 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		bad := func(line int, format string, args ...any) {
 			problems = append(problems, tickets.Problem{Path: t.Path, Line: line, Msg: fmt.Sprintf(format, args...)})
 		}
+		// A field of the wrong type is already reported by the loader and loads
+		// as empty. Don't also call it missing.
 		missing := func(field string, line int) {
-			if line == 0 || !loadProblemAt[fmt.Sprintf("%s:%d", t.Path, line)] {
+			if !t.Invalid[field] {
 				bad(line, "%s is missing", field)
 			}
 		}
@@ -107,11 +104,8 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		}
 	}
 
-	sort.SliceStable(problems, func(i, j int) bool {
-		if problems[i].Path != problems[j].Path {
-			return problems[i].Path < problems[j].Path
-		}
-		return problems[i].Line < problems[j].Line
+	slices.SortStableFunc(problems, func(a, b tickets.Problem) int {
+		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
 	})
 	return problems
 }

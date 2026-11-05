@@ -64,9 +64,9 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	return 0
 }
 
-// parseFlags parses the shared settings flags for a command. ok is false when
+// parseFlags parses the shared settings flags for a command. When flags is nil
 // the command should exit with code.
-func parseFlags(name, about string, args []string, stderr io.Writer) (flags *config.Flags, code int, ok bool) {
+func parseFlags(name, about string, args []string, stderr io.Writer) (flags *config.Flags, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -76,21 +76,21 @@ func parseFlags(name, about string, args []string, stderr io.Writer) (flags *con
 	flags = config.AddFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil, 0, false
+			return nil, 0
 		}
-		return nil, 2, false
+		return nil, 2
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, fs.Arg(0))
-		return nil, 2, false
+		return nil, 2
 	}
-	return flags, 0, true
+	return flags, 0
 }
 
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code, ok := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
-	if !ok {
+	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
+	if flags == nil {
 		return code
 	}
 	srv, err := server.New(flags, getenv)
@@ -126,8 +126,8 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 // runCheck prints one line per problem and returns 1 if there are any.
 // Exit code 2 means check couldn't run at all, e.g. a bad .board.yml.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code, ok := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr)
-	if !ok {
+	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr)
+	if flags == nil {
 		return code
 	}
 

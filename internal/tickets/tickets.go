@@ -9,6 +9,7 @@ package tickets
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,8 +37,13 @@ type Ticket struct {
 	Points    *float64 // nil when not set
 	Epic      string
 	DependsOn []string
-	// Extra holds frontmatter fields sprintdown doesn't know, as decoded YAML.
+	// Extra holds frontmatter fields sprintdown doesn't know, as decoded YAML,
+	// in a form JSON can encode (see jsonable).
 	Extra map[string]any
+	// Invalid lists fields that are present but couldn't be loaded, such as a
+	// list where a single value belongs. The problem is in Board.Problems, and
+	// the field is left empty.
+	Invalid map[string]bool
 
 	// StatusLine and SprintLine are the 1-based file lines of the status: and
 	// sprint: keys, for one-line edits. 0 when the key is missing.
@@ -58,9 +64,9 @@ type Sprint struct {
 
 // Problem is something that stopped a file, or part of it, from loading.
 type Problem struct {
-	Path string // relative to the repo root
-	Line int    // 1-based, 0 when unknown
-	Msg  string
+	Path string `json:"path"` // relative to the repo root
+	Line int    `json:"line"` // 1-based, 0 when unknown
+	Msg  string `json:"msg"`
 }
 
 func (p Problem) String() string {
@@ -88,11 +94,10 @@ func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return nil, fmt.Errorf("tickets dir: %w", err)
 	}
-	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	files, err := Files(dir)
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(files)
 	for _, f := range files {
 		rel := relPath(root, f)
 		data, err := os.ReadFile(f)
@@ -118,6 +123,61 @@ func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
 		b.Problems = append(b.Problems, problems...)
 	}
 	return b, nil
+}
+
+// Files returns the ticket files in dir: every *.md file directly inside it,
+// sorted. The server watches the same list that Load reads.
+func Files(dir string) ([]string, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// jsonable turns decoded YAML into values JSON can encode: maps with
+// non-string keys, such as "1: one", get string keys, and the floats .inf,
+// -.inf and .nan become the strings "+Inf", "-Inf" and "NaN". It fails when two
+// keys of one map become the same string, such as 1 and "1".
+func jsonable(v any) (any, error) {
+	switch v := v.(type) {
+	case float64:
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return fmt.Sprint(v), nil
+		}
+	case map[string]any:
+		for k, x := range v {
+			y, err := jsonable(x)
+			if err != nil {
+				return nil, err
+			}
+			v[k] = y
+		}
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			ks := fmt.Sprint(k)
+			if _, dup := out[ks]; dup {
+				return nil, fmt.Errorf("two keys read as %q", ks)
+			}
+			y, err := jsonable(x)
+			if err != nil {
+				return nil, err
+			}
+			out[ks] = y
+		}
+		return out, nil
+	case []any:
+		for i, x := range v {
+			y, err := jsonable(x)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = y
+		}
+	}
+	return v, nil
 }
 
 func relPath(root, path string) string {
@@ -170,12 +230,19 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 	}
 
 	var problems []Problem
+	invalid := func(key *yaml.Node) {
+		if t.Invalid == nil {
+			t.Invalid = map[string]bool{}
+		}
+		t.Invalid[key.Value] = true
+	}
 	bad := func(n *yaml.Node, format string, args ...any) {
 		problems = append(problems, Problem{Path: rel, Line: n.Line + 1, Msg: fmt.Sprintf(format, args...)})
 	}
 	scalar := func(key, val *yaml.Node) (string, bool) {
 		if val.Kind != yaml.ScalarNode {
 			bad(val, "%s must be a single value", key.Value)
+			invalid(key)
 			return "", false
 		}
 		return val.Value, true
@@ -215,6 +282,7 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 				p, err := strconv.ParseFloat(s, 64)
 				if err != nil {
 					bad(val, "points must be a number, got %q", s)
+					invalid(key)
 				} else {
 					t.Points = &p
 				}
@@ -222,6 +290,7 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 		case "depends_on":
 			if val.Kind != yaml.SequenceNode {
 				bad(val, "depends_on must be a list, e.g. [SPD-1, SPD-2]")
+				invalid(key)
 				continue
 			}
 			t.DependsOn = []string{}
@@ -234,8 +303,13 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 			}
 		default:
 			var v any
-			if err := val.Decode(&v); err != nil {
+			err := val.Decode(&v)
+			if err == nil {
+				v, err = jsonable(v)
+			}
+			if err != nil {
 				bad(val, "%s: %v", key.Value, err)
+				invalid(key)
 				continue
 			}
 			if t.Extra == nil {

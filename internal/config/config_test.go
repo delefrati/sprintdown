@@ -3,7 +3,6 @@ package config
 import (
 	"flag"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -236,10 +235,7 @@ func TestBadFlagValues(t *testing.T) {
 }
 
 func TestLoadsSprintdownDocs(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "sprintdown-docs")
-	if _, err := os.Stat(filepath.Join(root, FileName)); err != nil {
-		t.Skip("sprintdown-docs is not checked out next to sprintdown")
-	}
+	root := testrepo.SprintdownDocs(t)
 	c := mustLoad(t, flags(t, "--repo", root), nil)
 	if c.IDPrefix != "SPD" || !c.IDRegexp.MatchString("SPD-5") {
 		t.Errorf("got %+v", c)

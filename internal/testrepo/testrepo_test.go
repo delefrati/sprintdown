@@ -1,6 +1,7 @@
 package testrepo
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,5 +130,58 @@ func TestWithRemotePushesMain(t *testing.T) {
 	}
 	if got := r.Git("rev-parse", "--abbrev-ref", "main@{upstream}"); got != "origin/main" {
 		t.Errorf("upstream = %q, want origin/main", got)
+	}
+}
+
+// fakeTB records Fatal and Skip instead of ending the test.
+type fakeTB struct {
+	testing.TB
+	failed, skipped string
+}
+
+func (f *fakeTB) Helper() {}
+func (f *fakeTB) Fatal(args ...any) {
+	f.failed = fmt.Sprint(args...)
+	panic(f)
+}
+func (f *fakeTB) Fatalf(format string, args ...any) {
+	f.failed = fmt.Sprintf(format, args...)
+	panic(f)
+}
+func (f *fakeTB) Skipf(format string, args ...any) {
+	f.skipped = fmt.Sprintf(format, args...)
+	panic(f)
+}
+
+func docsWith(t *testing.T, env string) (dir string, f *fakeTB) {
+	t.Setenv("SPRINTDOWN_DOCS", env)
+	f = &fakeTB{TB: t}
+	defer func() {
+		if r := recover(); r != nil && r != f {
+			panic(r)
+		}
+	}()
+	return SprintdownDocs(f), f
+}
+
+func TestSprintdownDocsFromEnv(t *testing.T) {
+	docs := New(t).Board("")
+
+	if dir, f := docsWith(t, docs.Dir); dir != docs.Dir || f.failed != "" || f.skipped != "" {
+		t.Errorf("absolute: dir %q, failed %q, skipped %q", dir, f.failed, f.skipped)
+	}
+
+	wd, _ := os.Getwd()
+	rel, err := filepath.Rel(filepath.Dir(filepath.Dir(wd)), docs.Dir) // from the module root
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, f := docsWith(t, rel); dir != docs.Dir || f.failed != "" {
+		t.Errorf("relative %q: dir %q, failed %q", rel, dir, f.failed)
+	}
+
+	empty := t.TempDir()
+	if _, f := docsWith(t, empty); !strings.Contains(f.failed, "SPRINTDOWN_DOCS: no tickets repo at "+empty) || f.skipped != "" {
+		t.Errorf("wrong path: failed %q, skipped %q; want a failure, not a skip", f.failed, f.skipped)
 	}
 }

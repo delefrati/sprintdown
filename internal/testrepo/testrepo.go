@@ -118,6 +118,64 @@ func (t Ticket) Render() string {
 	return b.String()
 }
 
+// RepoEnv is a getenv for config.Load that points SPRINTDOWN_REPO at dir and
+// leaves every other variable unset.
+func RepoEnv(dir string) func(string) string {
+	return func(k string) string {
+		if k == "SPRINTDOWN_REPO" {
+			return dir
+		}
+		return ""
+	}
+}
+
+// SprintdownDocs returns the path of a sprintdown-docs checkout, for tests
+// that run against the real tickets.
+//
+// If $SPRINTDOWN_DOCS is set, that is the checkout: a relative path counts from
+// the module root, and the test fails if no tickets repo is there, since the
+// variable was set on purpose. Otherwise it is the folder next to the module
+// root, and the test is skipped when that isn't a tickets repo.
+func SprintdownDocs(t testing.TB) string {
+	t.Helper()
+	root := moduleRoot(t)
+	dir, set := os.LookupEnv("SPRINTDOWN_DOCS")
+	switch {
+	case !set || dir == "":
+		dir = filepath.Join(root, "..", "sprintdown-docs")
+		if _, err := os.Stat(filepath.Join(dir, ".board.yml")); err != nil {
+			t.Skipf("sprintdown-docs is not checked out next to sprintdown, at %s", dir)
+		}
+	default:
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(root, dir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".board.yml")); err != nil {
+			t.Fatalf("SPRINTDOWN_DOCS: no tickets repo at %s: %v", dir, err)
+		}
+	}
+	return dir
+}
+
+// moduleRoot is the folder of the go.mod above the test's working folder.
+func moduleRoot(t testing.TB) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("testrepo: %v", err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("testrepo: no go.mod above the test's folder")
+		}
+		dir = parent
+	}
+}
+
 // Git runs git in Dir and returns its trimmed output. The test fails if git fails.
 func (r *Repo) Git(args ...string) string {
 	r.t.Helper()

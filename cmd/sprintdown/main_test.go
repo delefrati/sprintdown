@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -56,10 +54,7 @@ func TestCheckCantRun(t *testing.T) {
 }
 
 func TestCheckSprintdownDocs(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "sprintdown-docs")
-	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
-		t.Skip("sprintdown-docs is not checked out next to sprintdown")
-	}
+	root := testrepo.SprintdownDocs(t)
 	if code, out, errOut := runArgs("check", "--repo", root); code != 0 {
 		t.Errorf("exit %d\n%s%s", code, out, errOut)
 	}

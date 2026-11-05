@@ -2,8 +2,8 @@ package server
 
 import (
 	"encoding/json"
-	"flag"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"sprintdown/internal/config"
 	"sprintdown/internal/testrepo"
 	"sprintdown/internal/tickets"
 )
@@ -30,15 +29,10 @@ func ticket(id, status, sprint string) testrepo.Ticket {
 	return testrepo.Ticket{ID: id, Title: "Ticket " + id, Status: status, Sprint: sprint}
 }
 
-// start returns a test server for r, on the given day.
-func start(t *testing.T, r *testrepo.Repo, day string) (*Server, *httptest.Server) {
+// start returns a test server for the tickets repo in dir, on the given day.
+func start(t *testing.T, dir, day string) (*Server, *httptest.Server) {
 	t.Helper()
-	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	flags := config.AddFlags(fs)
-	if err := fs.Parse([]string{"--repo", r.Dir}); err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(flags, func(string) string { return "" })
+	s, err := New(nil, testrepo.RepoEnv(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +94,11 @@ func TestBoardJSON(t *testing.T) {
 	b.DependsOn = []string{"SPD-1"}
 	b.Body = "Some *text*."
 	r.Ticket(a).Ticket(b)
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 
 	got := board(t, ts)
-	if got.Name != filepath.Base(r.Dir) || got.Today != "2026-11-10" || got.CurrentSprint == nil || *got.CurrentSprint != 1 {
-		t.Errorf("name %q, today %q, current %v", got.Name, got.Today, got.CurrentSprint)
+	if got.Name != filepath.Base(r.Dir) || got.CurrentSprint == nil || *got.CurrentSprint != 1 {
+		t.Errorf("name %q, current %v", got.Name, got.CurrentSprint)
 	}
 	if strings.Join(got.Statuses, ",") != "todo,in-progress,review,done" || strings.Join(got.DoneStatuses, ",") != "done" {
 		t.Errorf("statuses %v, done %v", got.Statuses, got.DoneStatuses)
@@ -120,7 +114,7 @@ func TestBoardJSON(t *testing.T) {
 		t1.Epic != "setup" || len(t1.DependsOn) != 0 || len(t1.Extra["labels"].([]any)) != 1 {
 		t.Errorf("SPD-1 = %+v", t1)
 	}
-	if t2.Sprint != "backlog" || t2.Status != "todo" || t2.DependsOn[0] != "SPD-1" || t2.Body != "Some *text*.\n" || t2.BodyHTML != "" {
+	if t2.Sprint != "backlog" || t2.Status != "todo" || t2.DependsOn[0] != "SPD-1" || t2.Body != "Some *text*.\n" {
 		t.Errorf("SPD-2 = %+v", t2)
 	}
 }
@@ -129,7 +123,7 @@ func TestBoardIncludesCheckProblems(t *testing.T) {
 	r := testrepo.New(t).Sprints(sprintsYAML)
 	r.Ticket(ticket("SPD-1", "doing", "1"))
 	r.WriteFile("tickets/SPD-2.md", "no frontmatter\n")
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	got := board(t, ts)
 	if len(got.Problems) != 2 || !strings.Contains(got.Problems[0].Msg, `status "doing"`) || got.Problems[1].Path != "tickets/SPD-2.md" {
 		t.Errorf("problems %+v", got.Problems)
@@ -167,13 +161,13 @@ func TestTicketPageRendersMarkdown(t *testing.T) {
 	tk := ticket("SPD-1", "todo", "1")
 	tk.Body = "# Plan\n\n- [x] one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>\n\n[x](javascript:alert(1))"
 	r.Ticket(tk)
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 
 	res, body := get(t, ts.URL+"/api/tickets/SPD-1")
 	if res.StatusCode != 200 {
 		t.Fatalf("status %d: %s", res.StatusCode, body)
 	}
-	var got ticketJSON
+	var got ticketPageJSON
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +186,7 @@ func TestTicketPageRendersMarkdown(t *testing.T) {
 func TestUnknownTicketIs404(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	for _, id := range []string{"SPD-2", "..%2F.board.yml", "spd-1"} {
 		if res, _ := get(t, ts.URL+"/api/tickets/"+id); res.StatusCode != 404 {
 			t.Errorf("%s: status %d, want 404", id, res.StatusCode)
@@ -203,7 +197,7 @@ func TestUnknownTicketIs404(t *testing.T) {
 func TestReloadsWhenFilesChange(t *testing.T) {
 	r := testrepo.New(t).Sprints(sprintsYAML)
 	r.Ticket(ticket("SPD-1", "todo", "1"))
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 
 	res, _ := get(t, ts.URL+"/api/board")
 	etag := res.Header.Get("ETag")
@@ -241,7 +235,7 @@ func TestReloadsWhenFilesChange(t *testing.T) {
 func TestBadReloadKeepsLastGoodLoad(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	res, _ := get(t, ts.URL+"/api/board")
 	goodTag := res.Header.Get("ETag")
 
@@ -262,12 +256,7 @@ func TestBadReloadKeepsLastGoodLoad(t *testing.T) {
 
 func TestNewFailsOnBadSettings(t *testing.T) {
 	r := testrepo.New(t).Board("statuses: []\n")
-	if _, err := New(nil, func(k string) string {
-		if k == "SPRINTDOWN_REPO" {
-			return r.Dir
-		}
-		return ""
-	}); err == nil {
+	if _, err := New(nil, testrepo.RepoEnv(r.Dir)); err == nil {
 		t.Error("want an error")
 	}
 }
@@ -275,7 +264,7 @@ func TestNewFailsOnBadSettings(t *testing.T) {
 func TestServesThePage(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	for path, ctype := range map[string]string{
 		"/": "text/html", "/app.js": "javascript", "/style.css": "text/css",
 	} {
@@ -295,7 +284,7 @@ func TestServesThePage(t *testing.T) {
 func TestReadOnly(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	for _, path := range []string{"/api/board", "/"} {
 		res, err := http.Post(ts.URL+path, "text/plain", strings.NewReader("x"))
 		if err != nil {
@@ -313,10 +302,46 @@ func TestExtraFieldsWithOddKeysEncode(t *testing.T) {
 	tk := ticket("SPD-1", "todo", "backlog")
 	tk.Extra = []string{"meta:", "  1: one", "  nested: {2: two}"}
 	r.Ticket(tk)
-	_, ts := start(t, r, "2026-11-10")
+	_, ts := start(t, r.Dir, "2026-11-10")
 	got := board(t, ts)
 	if got.Tickets[0].Extra["meta"] == nil {
 		t.Errorf("extra %+v", got.Tickets[0].Extra)
+	}
+}
+
+func TestNonFiniteExtraStillServesTheBoard(t *testing.T) {
+	r := testrepo.New(t)
+	tk := ticket("SPD-1", "todo", "backlog")
+	tk.Extra = []string{"estimate: .inf"}
+	r.Ticket(tk)
+	_, ts := start(t, r.Dir, "2026-11-10")
+	if got := board(t, ts); got.Tickets[0].Extra["estimate"] != "+Inf" {
+		t.Errorf("extra %+v", got.Tickets[0].Extra)
+	}
+}
+
+func TestUnencodableResponseIs500(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, map[string]any{"x": math.Inf(1)})
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), "can't encode") {
+		t.Errorf("status %d, body %q", rec.Code, rec.Body)
+	}
+}
+
+func TestTicketWithoutBodyHasEmptyBodyHTML(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(ticket("SPD-1", "todo", "backlog"))
+	_, ts := start(t, r.Dir, "2026-11-10")
+	_, body := get(t, ts.URL+"/api/tickets/SPD-1")
+	var got map[string]any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got["body_html"]; !ok || v != "" {
+		t.Errorf("body_html = %#v, present %v; want an empty string", v, ok)
+	}
+	if _, ok := got["body"]; ok {
+		t.Errorf("the ticket page shouldn't carry the markdown body: %s", body)
 	}
 }
 
@@ -327,21 +352,7 @@ func TestAddrIsLocalOnly(t *testing.T) {
 }
 
 func TestServesSprintdownDocs(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "sprintdown-docs")
-	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
-		t.Skip("sprintdown-docs is not checked out next to sprintdown")
-	}
-	s, err := New(nil, func(k string) string {
-		if k == "SPRINTDOWN_REPO" {
-			return root
-		}
-		return ""
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
+	_, ts := start(t, testrepo.SprintdownDocs(t), time.Now().Format(time.DateOnly))
 	got := board(t, ts)
 	if len(got.Tickets) == 0 || len(got.Problems) != 0 {
 		t.Errorf("%d tickets, problems %+v", len(got.Tickets), got.Problems)

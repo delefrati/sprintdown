@@ -6,8 +6,9 @@ const POLL_MS = 2000;
 
 let data = null;      // last /api/board response
 let etag = "";
-let offline = false;
-let view = null;      // { key, refresh() } of the mounted view
+let offline = "";     // why the last /api/board request failed, "" when it didn't
+let view = null;      // { refresh() } of the mounted view
+let paused = false;   // polling stopped while the tab is hidden
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -20,15 +21,33 @@ function el(tag, attrs, ...children) {
     else if (k === "value") e.value = v;
     else e.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(Infinity)) {
     if (c == null || c === false) continue;
     e.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return e;
 }
 
+function ticketHref(id) {
+  return "#/ticket/" + encodeURIComponent(id);
+}
+
 function ticketLink(id) {
-  return el("a", { href: "#/ticket/" + encodeURIComponent(id) }, id);
+  return el("a", { href: ticketHref(id) }, id);
+}
+
+function statusTag(status) {
+  return el("span", { class: "status" + (isDone(status) ? " done" : "") }, status);
+}
+
+function ownerText(owner) {
+  return owner ? "@" + owner : "";
+}
+
+// boardTitle names the page after the repo, except on ticket pages, which use
+// the ticket's title.
+function boardTitle() {
+  if (data && route().name !== "ticket") document.title = data.name + " · sprintdown";
 }
 
 // Sort by ID prefix, then by number, so SPD-2 comes before SPD-10.
@@ -101,7 +120,7 @@ function renderBanners() {
   const box = document.getElementById("banners");
   box.replaceChildren();
   if (offline) {
-    box.append(el("div", { class: "banner error" }, "Can't reach the sprintdown server. Retrying…"));
+    box.append(el("div", { class: "banner error" }, offline + " Retrying…"));
   }
   if (!data) return;
   if (data.error) {
@@ -128,7 +147,7 @@ function boardView(app, arg) {
     let sprint = arg;
     if (!sprint) sprint = data.current_sprint != null ? String(data.current_sprint) : "backlog";
     const opts = data.sprints.map((s) => [String(s.number),
-      "Sprint " + s.number + (s.number === data.current_sprint ? " (current)" : "")]);
+      sprintLabel(String(s.number)) + (s.number === data.current_sprint ? " (current)" : "")]);
     opts.push(["backlog", "Backlog"]);
     if (!opts.some(([v]) => v === sprint)) opts.unshift([sprint, sprintLabel(sprint) + " (not in the sprints file)"]);
     fillSelect(sprintSel, opts, sprint);
@@ -147,11 +166,13 @@ function boardView(app, arg) {
     const other = ts.filter((t) => !known.has(t.status));
     if (other.length) cols.push(["other", other]);
     const all = ticketsByID();
-    columns.replaceChildren(...cols.map(([status, list]) =>
-      el("section", { class: "column" + (status === "other" ? " other" : "") },
+    columns.replaceChildren(...cols.map(([status, list]) => {
+      const pts = points(list);
+      return el("section", { class: "column" + (status === "other" ? " other" : "") },
         el("h2", {}, status === "other" ? "Unknown status" : status,
-          el("span", { class: "count" }, list.length + (points(list) ? " · " + points(list) + " pts" : ""))),
-        list.length ? list.map((t) => card(t, all)) : el("p", { class: "empty" }, "No tickets"))));
+          el("span", { class: "count" }, list.length + (pts ? " · " + pts + " pts" : ""))),
+        list.length ? list.map((t) => card(t, all)) : el("p", { class: "empty" }, "No tickets"));
+    }));
   }
   refresh();
   return { refresh };
@@ -159,11 +180,11 @@ function boardView(app, arg) {
 
 function card(t, all) {
   const waiting = t.depends_on.filter((d) => !all.has(d) || !isDone(all.get(d).status));
-  return el("a", { class: "card", href: "#/ticket/" + encodeURIComponent(t.id) },
+  return el("a", { class: "card", href: ticketHref(t.id) },
     el("div", { class: "card-id" }, t.id || t.path, t.status && !data.statuses.includes(t.status) ? " · " + t.status : ""),
     el("div", { class: "card-title" }, t.title || "(no title)"),
     el("div", { class: "card-meta" },
-      t.owner ? el("span", {}, "@" + t.owner) : null,
+      t.owner ? el("span", {}, ownerText(t.owner)) : null,
       t.points != null ? el("span", { class: "pill" }, t.points + " pts") : null,
       t.epic ? el("span", { class: "pill epic" }, t.epic) : null,
       waiting.length && !isDone(t.status) ? el("span", { class: "pill wait" }, "waits on " + waiting.join(", ")) : null));
@@ -171,18 +192,28 @@ function card(t, all) {
 
 // ---- backlog ----------------------------------------------------------------
 
-function backlogView(app, params) {
-  const f = {
-    sprint: params.get("sprint") ?? "backlog",
-    status: params.get("status") ?? "",
-    owner: params.get("owner") ?? "",
-    epic: params.get("epic") ?? "",
-    q: params.get("q") ?? "",
-  };
+const FILTER_DEFAULTS = { sprint: "backlog", status: "", owner: "", epic: "", q: "" };
 
+// searchText is a ticket's lowercased searchable text, built once per load:
+// each /api/board response brings new ticket objects.
+const searchTexts = new WeakMap();
+function searchText(t) {
+  let text = searchTexts.get(t);
+  if (text === undefined) {
+    text = [t.id, t.title, t.owner, t.epic, t.status, t.body].join("\n").toLowerCase();
+    searchTexts.set(t, text);
+  }
+  return text;
+}
+
+function backlogView(app, params) {
+  const f = {};
+  for (const [k, v] of Object.entries(FILTER_DEFAULTS)) f[k] = params.get(k) ?? v;
+
+  // Filters live in the URL, so a reload or a shared link keeps them.
   const save = () => {
     const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(f)) if (v !== "" && !(k === "sprint" && v === "backlog")) p.set(k, v);
+    for (const [k, v] of Object.entries(f)) if (v !== FILTER_DEFAULTS[k]) p.set(k, v);
     history.replaceState(null, "", "#/backlog" + (p.size ? "?" + p : ""));
     results();
   };
@@ -194,50 +225,42 @@ function backlogView(app, params) {
   };
   const search = el("input", { type: "search", name: "q", placeholder: "Search ID, title, text…",
     "aria-label": "Search", value: f.q, oninput: (e) => { f.q = e.target.value; save(); } });
-  const clear = el("button", { type: "button", onclick: () => {
-    Object.assign(f, { sprint: "backlog", status: "", owner: "", epic: "", q: "" });
-    search.value = "";
-    refresh();
-    save();
-  } }, "Clear");
+  // The plain backlog URL remounts the view with the defaults.
+  const clear = el("button", { type: "button", onclick: () => { location.hash = "#/backlog"; } }, "Clear");
   const summary = el("p", { class: "muted summary" });
   const table = el("table", { class: "tickets" });
-  app.append(el("div", { class: "toolbar filters" }, search, sel.sprint, sel.status, sel.owner, sel.epic, clear), summary, table);
+  app.append(el("div", { class: "toolbar" }, search, sel.sprint, sel.status, sel.owner, sel.epic, clear), summary, table);
 
   function options() {
     fillSelect(sel.sprint, [["backlog", "Backlog"], ["all", "All sprints"],
-      ...data.sprints.map((s) => [String(s.number), "Sprint " + s.number])], f.sprint);
+      ...data.sprints.map((s) => [String(s.number), sprintLabel(String(s.number))])], f.sprint);
     fillSelect(sel.status, [["", "Any status"], ...uniq([...data.statuses, ...data.tickets.map((t) => t.status)]).map((s) => [s, s])], f.status);
-    fillSelect(sel.owner, [["", "Anyone"], ["-", "Unassigned"], ...uniq(data.tickets.map((t) => t.owner)).map((o) => [o, "@" + o])], f.owner);
+    fillSelect(sel.owner, [["", "Anyone"], ["-", "Unassigned"], ...uniq(data.tickets.map((t) => t.owner)).map((o) => [o, ownerText(o)])], f.owner);
     fillSelect(sel.epic, [["", "Any epic"], ["-", "No epic"], ...uniq(data.tickets.map((t) => t.epic)).map((e) => [e, e])], f.epic);
     // A value from the URL that no longer exists falls back to the first option.
     for (const k of Object.keys(sel)) f[k] = sel[k].value;
   }
 
-  function matches(t) {
+  function matches(t, words) {
     if (f.sprint !== "all" && t.sprint !== f.sprint) return false;
     if (f.status && t.status !== f.status) return false;
     if (f.owner === "-" ? t.owner : f.owner && t.owner !== f.owner) return false;
     if (f.epic === "-" ? t.epic : f.epic && t.epic !== f.epic) return false;
-    const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (words.length) {
-      const text = [t.id, t.title, t.owner, t.epic, t.status, t.body].join("\n").toLowerCase();
-      if (!words.every((w) => text.includes(w))) return false;
-    }
-    return true;
+    return words.every((w) => searchText(t).includes(w));
   }
 
   function results() {
-    const ts = data.tickets.filter(matches).sort(byID);
+    const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const ts = data.tickets.filter((t) => matches(t, words)).sort(byID);
     summary.textContent = `${ts.length} of ${data.tickets.length} tickets · ${points(ts)} points`;
     table.replaceChildren(
       el("thead", {}, el("tr", {}, ["ID", "Title", "Status", "Sprint", "Owner", "Points", "Epic", "Depends on"].map((h) => el("th", {}, h)))),
       el("tbody", {}, ts.length ? ts.map((t) => el("tr", {},
         el("td", { class: "id" }, t.id ? ticketLink(t.id) : t.path),
         el("td", {}, t.title),
-        el("td", {}, el("span", { class: "status " + (isDone(t.status) ? "done" : "") }, t.status)),
+        el("td", {}, statusTag(t.status)),
         el("td", {}, sprintLabel(t.sprint)),
-        el("td", {}, t.owner ? "@" + t.owner : ""),
+        el("td", {}, ownerText(t.owner)),
         el("td", { class: "num" }, t.points ?? ""),
         el("td", {}, t.epic),
         el("td", {}, t.depends_on.flatMap((d, i) => [i ? ", " : null, ticketLink(d)])),
@@ -256,21 +279,36 @@ function backlogView(app, params) {
 
 function ticketView(app, id) {
   let alive = true;
+  let t = null;     // last /api/tickets response
+  let seen = null;  // this ticket's /api/board entry when t was fetched
+  let calls = 0;    // refresh calls so far; only the latest one renders
+
+  // refresh fetches the ticket again only when its own entry changed. Other
+  // changes, such as a ticket that now depends on this one, only re-render.
   async function refresh() {
-    let t;
-    try {
-      const res = await fetch("/api/tickets/" + encodeURIComponent(id));
-      t = await res.json();
-      if (!res.ok) throw new Error(t.error || res.statusText);
-    } catch (err) {
-      if (alive) app.replaceChildren(el("p", {}, "Couldn't load " + id + ": " + err.message), el("p", {}, el("a", { href: "#/backlog?sprint=all" }, "Back to the backlog")));
-      return;
+    const call = ++calls;
+    const entry = JSON.stringify(data.tickets.find((x) => x.id === id) ?? null);
+    if (!t || entry !== seen) {
+      try {
+        const res = await fetch("/api/tickets/" + encodeURIComponent(id));
+        const fresh = await res.json();
+        if (!res.ok) throw new Error(fresh.error || res.statusText);
+        // A newer refresh started while this one waited: it renders instead,
+        // so an older response can't overwrite a newer one.
+        if (call !== calls) return;
+        t = fresh;
+        seen = entry;
+      } catch (err) {
+        if (call !== calls) return;
+        if (alive) app.replaceChildren(el("p", {}, "Couldn't load " + id + ": " + err.message), el("p", {}, el("a", { href: "#/backlog?sprint=all" }, "Back to the backlog")));
+        return;
+      }
     }
     if (!alive) return;
     const all = ticketsByID();
     const blocks = data.tickets.filter((x) => x.depends_on.includes(t.id)).sort(byID);
     const depList = (ids) => ids.length ? el("ul", { class: "deps" }, ids.map((d) => el("li", {}, ticketLink(d),
-      all.has(d) ? [" ", all.get(d).title, " ", el("span", { class: "status " + (isDone(all.get(d).status) ? "done" : "") }, all.get(d).status)]
+      all.has(d) ? [" ", all.get(d).title, " ", statusTag(all.get(d).status)]
         : el("span", { class: "pill wait" }, "doesn't exist")))) : "—";
     const problems = data.problems.filter((p) => p.path === t.path);
     const field = (k, v) => [el("dt", {}, k), el("dd", {}, v === "" || v == null ? "—" : v)];
@@ -282,9 +320,9 @@ function ticketView(app, id) {
       el("h1", {}, t.title || "(no title)"),
       problems.length ? el("div", { class: "banner warn" }, el("ul", {}, problems.map((p) => el("li", {}, p.msg)))) : null,
       el("dl", { class: "fields" },
-        field("Status", el("span", { class: "status " + (isDone(t.status) ? "done" : "") }, t.status)),
+        field("Status", statusTag(t.status)),
         field("Sprint", sprintLabel(t.sprint)),
-        field("Owner", t.owner ? "@" + t.owner : ""),
+        field("Owner", ownerText(t.owner)),
         field("Points", t.points),
         field("Epic", t.epic),
         Object.entries(t.extra).map(([k, v]) => field(k, typeof v === "object" ? JSON.stringify(v) : String(v))),
@@ -304,29 +342,59 @@ function ticketView(app, id) {
 // ---- data -------------------------------------------------------------------
 
 async function poll() {
+  let res;
   try {
-    const res = await fetch("/api/board", { headers: etag ? { "If-None-Match": etag } : {} });
-    if (offline) { offline = false; renderBanners(); }
-    if (res.status === 304) return;
-    if (!res.ok) throw new Error(res.statusText);
-    const fresh = await res.json();
+    res = await fetch("/api/board", { headers: etag ? { "If-None-Match": etag } : {} });
+  } catch {
+    setOffline("Can't reach the sprintdown server.");
+    schedule();
+    return;
+  }
+  try {
+    if (res.status === 304) {
+      setOffline("");
+      return;
+    }
+    const fresh = await res.json().catch(() => null);
+    if (!res.ok || !fresh) throw new Error(fresh?.error || "unexpected response, " + res.status + " " + res.statusText);
+    offline = "";
     etag = res.headers.get("ETag") || "";
     const first = !data;
     data = fresh;
     document.getElementById("repo-name").textContent = data.name;
-    if (route().name !== "ticket") document.title = data.name + " · sprintdown";
+    boardTitle();
     renderBanners();
     if (first) mount();
     else if (view) view.refresh();
   } catch (err) {
-    if (!offline) { offline = true; renderBanners(); }
+    setOffline("The sprintdown server failed: " + err.message + ".");
   } finally {
-    setTimeout(poll, POLL_MS);
+    schedule();
   }
 }
 
+function setOffline(msg) {
+  if (offline !== msg) {
+    offline = msg;
+    renderBanners();
+  }
+}
+
+// schedule polls again soon. A hidden tab stops polling, and catches up as
+// soon as it's shown again.
+function schedule() {
+  if (document.hidden) paused = true;
+  else setTimeout(poll, POLL_MS);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && paused) {
+    paused = false;
+    poll();
+  }
+});
 window.addEventListener("hashchange", () => {
   mount();
-  if (data && route().name !== "ticket") document.title = data.name + " · sprintdown";
+  boardTitle();
 });
 poll();
