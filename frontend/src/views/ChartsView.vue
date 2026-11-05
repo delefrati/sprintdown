@@ -7,7 +7,7 @@ import BarChart from "../components/BarChart.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
-import { burnupLines, changeTimes, cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity, workRange } from "../charts";
+import { burnupLines, changeTimes, cumulativeFlow, cycleTimes, dayRange, flowStatuses, formatDuration, median, rangeFlow, sprintSeries, velocity, workRange, type Flow } from "../charts";
 import { useSprintHistory } from "../sprintPage";
 import { loadedBoard as b } from "../store";
 import { chartsPath, formatTime, isDone, sprintLabel, ticketCount, ticketPath } from "../tickets";
@@ -46,21 +46,38 @@ const burnup = computed(() => burnupLines(shown.value));
 const flowBy = ref<"tickets" | "points">("tickets");
 const flow = computed(() =>
   fitWork.value && history.value && view.value ? cumulativeFlow(b.value, history.value, sprint.value, view.value) : wholeFlow.value);
-// flowLines are the bands, bottom first, each the running total of the
-// statuses up to it. A status keeps its colour by its place in the
-// configured statuses.
-const flowLines = computed(() => {
-  let below = flow.value.map(() => 0);
-  return flowStatuses(b.value, flow.value).map((st) => {
+// bands are a flow's bands, bottom first, each the running total of the
+// statuses up to it, in tickets or points. A status keeps its colour by its
+// place in the configured statuses.
+function bands(flow: Flow[], by: "tickets" | "points") {
+  let below = flow.map(() => 0);
+  return flowStatuses(b.value, flow).map((st) => {
     const i = b.value.statuses.indexOf(st);
-    below = flow.value.map((f, j) => below[j]! + (f.statuses[st]?.[flowBy.value] ?? 0));
+    below = flow.map((f, j) => below[j]! + (f.statuses[st]?.[by] ?? 0));
     return {
       name: st || "(no status)",
       cls: "band " + (isDone(b.value, st) ? "done" : i < 0 ? "other" : "b" + (i % 4)),
-      points: flow.value.map((f, j) => ({ time: f.time, value: Math.round(below[j]! * 100) / 100 })),
+      points: flow.map((f, j) => ({ time: f.time, value: Math.round(below[j]! * 100) / 100 })),
     };
   });
+}
+const flowLines = computed(() => bands(flow.value, flowBy.value));
+
+// The cumulative flow over days picked, ?from=YYYY-MM-DD&to=YYYY-MM-DD, of
+// every ticket, whatever its sprint. It's in the URL, so a link keeps it.
+// The days are kept here as they're picked, and the URL follows, so picking
+// both quickly keeps both.
+const picked = ref({ from: String(route.query.from ?? ""), to: String(route.query.to ?? "") });
+const days = computed({
+  get: () => picked.value,
+  set: (d) => {
+    picked.value = d;
+    router.replace({ query: { ...route.query, from: d.from || undefined, to: d.to || undefined } });
+  },
 });
+const daysRange = computed(() => dayRange(days.value.from, days.value.to, now.value));
+const daysLines = computed(() =>
+  history.value && daysRange.value ? bands(rangeFlow(history.value, daysRange.value), flowBy.value) : []);
 
 // changes is the points where something changed, for the table under the
 // charts.
@@ -141,6 +158,19 @@ const cycleMedian = computed(() => median(cycleBars.value.map((c) => c.value)));
         </tbody>
       </table>
     </details>
+    <section class="days-flow">
+      <h2>Cumulative flow over days</h2>
+      <p class="muted">
+        Every ticket, whatever its sprint, in each status from
+        <input type="date" aria-label="From" :value="days.from" @change="days = { ...days, from: ($event.target as HTMLInputElement).value }">
+        to
+        <input type="date" aria-label="To" :value="days.to" @change="days = { ...days, to: ($event.target as HTMLInputElement).value }">,
+        in {{ flowBy }}.
+      </p>
+      <StepChart v-if="daysRange" :label="'Cumulative flow from ' + days.from + ' to ' + days.to" :range="daysRange" :lines="daysLines" areas />
+      <p v-else-if="days.from || days.to" class="muted">Pick a start day before the end day.</p>
+      <p v-else class="muted">Pick a start and an end day.</p>
+    </section>
     <section>
       <h2>Velocity</h2>
       <p class="muted">Points done in each sprint, as of its end.</p>

@@ -2,7 +2,7 @@
 // history": burndown and burn-up per sprint, cumulative flow, velocity, cycle
 // time. These functions take the history, the board for its settings and
 // sprints, and the time now, so tests build all three in code.
-import { doneFields, fieldsAt, inSprint, pointsOf, sprintRange, startOfDay, timelines, type Fields, type Range } from "./history";
+import { doneFields, fieldsAt, inSprint, localDay, pointsOf, sprintRange, startOfDay, timelines, type Fields, type Range } from "./history";
 import { isDone, points, roundPoints } from "./tickets";
 import type { Board, History, Sprint } from "./types";
 
@@ -139,7 +139,28 @@ export function flowStatuses(b: Board, flow: Flow[]): string[] {
 // status over r: at its start, at each time a ticket joined or left the
 // sprint or changed status or points, and at its end.
 export function cumulativeFlow(b: Board, h: History, sprint: string, r: Range): Flow[] {
-  const tls = timelines(h).filter((tl) => tl.events.some((e) => inSprint(e.fields, sprint)));
+  return flowOf(h, sprintMember(sprint), r);
+}
+
+// anyTicket counts every ticket, whatever its sprint.
+const anyTicket: Member = (f) => f != null;
+
+// rangeFlow is the cumulative flow of every ticket, whatever its sprint, over
+// r, such as a range of days.
+export function rangeFlow(h: History, r: Range): Flow[] {
+  return flowOf(h, anyTicket, r);
+}
+
+// dayRange is the range from the start of the day from to the end of the day
+// to, both YYYY-MM-DD, up to now. It's null when they aren't days in order.
+export function dayRange(from: string, to: string, now: number): Range | null {
+  const r = { from: localDay(from), to: Math.min(localDay(to, 1) - 1, now) };
+  return isNaN(r.from) || isNaN(r.to) || r.from >= r.to ? null : r;
+}
+
+// flowOf is the cumulative flow of the tickets member counts.
+function flowOf(h: History, member: Member, r: Range): Flow[] {
+  const tls = timelines(h).filter((tl) => tl.events.some((e) => member(e.fields)));
   const times = [...new Set(tls.flatMap((tl) => tl.events.map((e) => e.time)))]
     .filter((t) => t > r.from && t <= r.to)
     .sort((x, y) => x - y);
@@ -147,7 +168,7 @@ export function cumulativeFlow(b: Board, h: History, sprint: string, r: Range): 
     const statuses: Flow["statuses"] = {};
     for (const tl of tls) {
       const f = fieldsAt(tl, time);
-      if (!inSprint(f, sprint)) continue;
+      if (!member(f)) continue;
       const st = (statuses[String(f!.status ?? "")] ??= { tickets: 0, points: 0 });
       st.tickets++;
       st.points = roundPoints(st.points + pointsOf(f));

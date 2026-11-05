@@ -546,6 +546,32 @@ describe("charts page", () => {
     expect(ticks()).toEqual(whole);
   });
 
+  it("draws the cumulative flow over the days picked, of every sprint, and keeps them in the URL", async () => {
+    answering(() => answer(200, {
+      head: "h1",
+      tickets: [
+        historyTicket("SPD-1", [at(1, 9), { status: "todo", sprint: "1", points: 2 }], [at(3, 12), { status: "done", sprint: "1", points: 2 }]),
+        historyTicket("SPD-4", [at(1, 9), { status: "todo", sprint: "2", points: 1 }]),
+      ],
+    }, { ETag: '"h1"' }));
+    const { wrapper, router } = await show("/charts/1");
+    expect(wrapper.find(".days-flow figure").exists()).toBe(false);
+    await wrapper.find('.days-flow input[aria-label="From"]').setValue("2026-11-02");
+    await wrapper.find('.days-flow input[aria-label="From"]').trigger("change");
+    await wrapper.find('.days-flow input[aria-label="To"]').setValue("2026-11-10");
+    await wrapper.find('.days-flow input[aria-label="To"]').trigger("change");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ from: "2026-11-02", to: "2026-11-10" });
+    const chart = wrapper.find(".days-flow figure.chart");
+    expect(chart.find(".legend").text()).toBe("donein-progresstodo");
+    const yLabels = chart.findAll(".grid text").map((t) => t.text()).filter((t) => /^\d+$/.test(t));
+    expect(yLabels.at(-1)).toBe("2"); // SPD-1 of sprint 1 and SPD-4 of sprint 2
+
+    const again = await show("/charts/1?from=2026-11-02&to=2026-11-10");
+    expect((again.wrapper.find('.days-flow input[aria-label="From"]').element as HTMLInputElement).value).toBe("2026-11-02");
+    expect(again.wrapper.find(".days-flow figure.chart").exists()).toBe(true);
+  });
+
   it("offers no zoom with fewer than two changes", async () => {
     answering();
     const { wrapper } = await show("/charts/1?fit=work");

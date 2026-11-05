@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, timeTicks, valueTicks, velocity, workRange } from "./charts";
+import { cumulativeFlow, cycleTimes, dayRange, rangeFlow, flowStatuses, formatDuration, median, sprintSeries, timeTicks, valueTicks, velocity, workRange } from "./charts";
 import { localDay, sprintRange } from "./history";
 import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
 import type { Board, History, Sprint } from "./types";
@@ -226,5 +226,36 @@ describe("workRange", () => {
     expect(workRange([10, 20], r)).toEqual({ from: 0, to: 20 + 60000 });
     expect(workRange([10], r)).toBeNull();
     expect(workRange([], r)).toBeNull();
+  });
+});
+
+describe("cumulative flow over days", () => {
+  // SPD-1 is in sprint 1, todo then done on the 3rd; SPD-2 in sprint 2,
+  // todo then in-progress on the 17th; SPD-3 in no sprint.
+  const h: History = {
+    head: "h",
+    tickets: [
+      ticket("SPD-1", [at(1, 9), { status: "todo", sprint: "1", points: 2 }], [at(3, 12), { status: "done", sprint: "1", points: 2 }]),
+      ticket("SPD-2", [at(1, 9), { status: "todo", sprint: "2", points: 3 }], [at(17, 12), { status: "in-progress", sprint: "2", points: 3 }]),
+      ticket("SPD-3", [at(1, 9), { status: "todo", sprint: "backlog" }]),
+    ],
+  };
+
+  it("counts every ticket in each status, whatever its sprint", () => {
+    const r = dayRange("2026-11-02", "2026-11-20", at(30))!;
+    const flow = rangeFlow(h, r).map((f) => [new Date(f.time).getDate(), f.statuses]);
+    expect(flow).toEqual([
+      [2, { todo: { tickets: 3, points: 5 } }],
+      [3, { todo: { tickets: 2, points: 3 }, done: { tickets: 1, points: 2 } }],
+      [17, { todo: { tickets: 1, points: 0 }, done: { tickets: 1, points: 2 }, "in-progress": { tickets: 1, points: 3 } }],
+      [20, { todo: { tickets: 1, points: 0 }, done: { tickets: 1, points: 2 }, "in-progress": { tickets: 1, points: 3 } }],
+    ]);
+  });
+
+  it("takes whole days, up to now, in order", () => {
+    expect(dayRange("2026-11-02", "2026-11-03", at(30))).toEqual({ from: at(2), to: at(4) - 1 });
+    expect(dayRange("2026-11-02", "2026-11-30", at(10, 12))).toEqual({ from: at(2), to: at(10, 12) });
+    expect(dayRange("2026-11-05", "2026-11-02", at(30))).toBeNull();
+    expect(dayRange("", "2026-11-02", at(30))).toBeNull();
   });
 });
