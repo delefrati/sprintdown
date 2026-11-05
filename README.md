@@ -22,6 +22,7 @@ You need Docker. You don't need Node or Go.
 ```sh
 ./build.sh            # native binary for this machine -> bin/sprintdown
 ./test.sh             # all the checks: the page's type check and tests, then the Go tests
+./serve.sh            # build, then restart the board in the background (see below)
 ./test.sh -run TestX -v ./internal/...   # only the page build, then go test with these; name the packages too
 ```
 
@@ -42,8 +43,17 @@ A binary built without the page still serves the API, and its page says to build
 ## Show the board
 
 ```sh
-./bin/sprintdown serve --repo ../sprintdown-docs     # then open the URL it prints
+./serve.sh                       # build, (re)start in the background, print the URL
+./serve.sh --no-push --port 8790 # any flags go to sprintdown serve
+./serve.sh stop
 ```
+
+`serve.sh` builds with `build.sh`, stops the server it started last time, and starts the new
+binary in the background, so the board always runs what was just built. With no `--repo`,
+it serves `../sprintdown-docs` when that's checked out next to this repo. It only stops a
+server it started itself, and its output is in `.cache/serve.log`. To run it in the
+foreground instead: `./bin/sprintdown serve --repo ../sprintdown-docs`, then open the URL it
+prints.
 
 It shows the sprint board, a backlog with filters and search, and ticket pages. The board
 shows the branch as it is on the remote: while the page is open, `serve` pulls every 30
