@@ -414,7 +414,7 @@ describe("charts page", () => {
     answering();
     const { wrapper } = await show("/charts/1");
     expect(wrapper.find(".sprint-info").text()).toContain("2 of 3 tickets · 3 of 6 points done");
-    expect(wrapper.findAll("figure.chart")).toHaveLength(2);
+    expect(wrapper.findAll("figure.chart")).toHaveLength(3);
     expect(wrapper.findAll("path.line").map((p) => p.classes().filter((c) => c !== "line"))).toEqual([["remaining"], ["scope"], ["done"]]);
     expect(wrapper.findAll(".chart-data tbody tr").map((r) => r.findAll("td").slice(1).map((td) => td.text()))).toEqual([
       ["SPD-1", "6", "3", "3"],
@@ -424,6 +424,20 @@ describe("charts page", () => {
     expect(bars[0]!.find("tr").classes()).toContain("current");
     expect(bars[1]!.findAll("tr").map((r) => r.text())).toEqual(["SPD-10 min"]);
     expect(wrapper.text()).toContain("Created done, so with no cycle time: SPD-3");
+  });
+
+  it("draws the cumulative flow in tickets or points", async () => {
+    answering();
+    const { wrapper } = await show("/charts/1");
+    const flowChart = () => wrapper.findAll("figure.chart")[2]!;
+    expect(flowChart().findAll("path.area").map((p) => p.classes().filter((c) => c !== "area" && c !== "band")))
+      .toEqual([["done"], ["b1"], ["b0"]]);
+    expect(flowChart().find(".legend").text()).toBe("donein-progresstodo");
+    const yLabels = () => flowChart().findAll(".grid text").map((t) => t.text()).filter((t) => /^\d+$/.test(t));
+    expect(yLabels().at(-1)).toBe("3"); // 3 tickets
+    await wrapper.findAll(".toggle button")[1]!.trigger("click");
+    expect(yLabels().at(-1)).toBe("6"); // 6 points
+    expect(wrapper.find(".toggle button.on").text()).toBe("Points");
   });
 
   it("opens on the current sprint, and lists only sprints that have started", async () => {
@@ -469,7 +483,7 @@ describe("charts page", () => {
     await poll((b) => { b.name = "renamed"; });
     expect(historyCalls()).toHaveLength(2);
     expect(historyCalls()[1]![1]).toEqual({ headers: { "If-None-Match": '"h1"' } });
-    expect(wrapper.findAll("figure.chart")).toHaveLength(2);
+    expect(wrapper.findAll("figure.chart")).toHaveLength(3);
   });
 
   it("asks again each minute, as commits can change the history but not the board", async () => {

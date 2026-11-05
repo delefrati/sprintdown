@@ -6,9 +6,9 @@ import { useRoute, useRouter } from "vue-router";
 import BarChart from "../components/BarChart.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
-import { cycleTimes, formatDuration, median, sprintRange, sprintSeries, velocity, type Range } from "../charts";
+import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintRange, sprintSeries, velocity, type Range } from "../charts";
 import { board, conditionalGet, loadedBoard as b } from "../store";
-import { chartsPath, sprintLabel, ticketPath } from "../tickets";
+import { chartsPath, isDone, sprintLabel, ticketPath } from "../tickets";
 import type { History } from "../types";
 
 const route = useRoute();
@@ -78,6 +78,26 @@ const burnup = computed(() => [
   { name: "Done", cls: "done", points: series.value.map((p) => ({ time: p.time, value: p.done })) },
 ]);
 
+// The cumulative flow chart counts tickets or points, as chosen.
+const flowBy = ref<"tickets" | "points">("tickets");
+const flow = computed(() =>
+  history.value && range.value ? cumulativeFlow(b.value, history.value, sprint.value, range.value) : []);
+// flowLines are the bands, bottom first, each the running total of the
+// statuses up to it. A status keeps its colour by its place in the
+// configured statuses.
+const flowLines = computed(() => {
+  let below = flow.value.map(() => 0);
+  return flowStatuses(b.value, flow.value).map((st) => {
+    const i = b.value.statuses.indexOf(st);
+    below = flow.value.map((f, j) => below[j]! + (f.statuses[st]?.[flowBy.value] ?? 0));
+    return {
+      name: st || "(no status)",
+      cls: "band " + (isDone(b.value, st) ? "done" : i < 0 ? "other" : "b" + (i % 4)),
+      points: flow.value.map((f, j) => ({ time: f.time, value: Math.round(below[j]! * 100) / 100 })),
+    };
+  });
+});
+
 // changes is the points where something changed, for the table under the
 // charts.
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
@@ -135,6 +155,17 @@ const cycleMedian = computed(() => median(cycleBars.value.map((c) => c.value)));
       <h2>Burn-up</h2>
       <p class="muted">Points in the sprint, and points done.</p>
       <StepChart :label="'Burn-up of ' + sprintLabel(sprint)" :range="range" :lines="burnup" />
+    </section>
+    <section>
+      <h2>Cumulative flow</h2>
+      <p class="muted">
+        {{ flowBy === "points" ? "Points" : "Tickets" }} in the sprint in each status. A band that widens is work piling up.
+        <span class="toggle" role="group" aria-label="Count">
+          <button type="button" :class="{ on: flowBy === 'tickets' }" :aria-pressed="flowBy === 'tickets'" @click="flowBy = 'tickets'">Tickets</button>
+          <button type="button" :class="{ on: flowBy === 'points' }" :aria-pressed="flowBy === 'points'" @click="flowBy = 'points'">Points</button>
+        </span>
+      </p>
+      <StepChart :label="'Cumulative flow of ' + sprintLabel(sprint)" :range="range" :lines="flowLines" areas />
     </section>
     <details class="chart-data">
       <summary>Changes in {{ sprintLabel(sprint) }} ({{ changes.length }})</summary>

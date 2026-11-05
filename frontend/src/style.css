@@ -168,3 +168,15 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
 .bars tr.current th { font-weight: 700; }
 .bars tr.current rect { fill: var(--done); }
 .bars td.num { text-align: right; color: var(--muted); }
+.chart path.area { stroke: none; }
+.area.band.b0 { fill: #98a2b3; }
+.area.band.b1 { fill: #e0a23b; }
+.area.band.b2 { fill: #8b6fd6; }
+.area.band.b3 { fill: #3fa7c4; }
+.area.band.done { fill: var(--done); }
+.area.band.other { fill: var(--warn-line); }
+.toggle { display: inline-flex; margin-left: 8px; vertical-align: 1px; }
+.toggle button { padding: 0 8px; font-size: 12px; border-radius: 0; }
+.toggle button:first-child { border-radius: 6px 0 0 6px; }
+.toggle button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.toggle button.on { background: var(--pill); font-weight: 600; }

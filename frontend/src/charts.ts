@@ -153,6 +153,52 @@ export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Po
   return series;
 }
 
+// Flow is the tickets and points in each status from time on, until the
+// next flow point.
+export interface Flow {
+  time: number;
+  statuses: Record<string, { tickets: number; points: number }>;
+}
+
+// flowStatuses are the bands of a cumulative flow chart, bottom first: the
+// done statuses, then the others from the last to the first, as in the
+// configured order, then any status found that isn't configured.
+export function flowStatuses(b: Board, flow: Flow[]): string[] {
+  const known = [...b.statuses].reverse();
+  const done = known.filter((s) => isDone(b, s));
+  const others = new Set(flow.flatMap((f) => Object.keys(f.statuses)).filter((s) => !b.statuses.includes(s)));
+  return [...done, ...known.filter((s) => !isDone(b, s)), ...[...others].sort()];
+}
+
+// cumulativeFlow is how many tickets, and points, of the sprint are in each
+// status over r: at its start, at each time a ticket joined or left the
+// sprint or changed status or points, and at its end.
+export function cumulativeFlow(b: Board, h: History, sprint: string, r: Range): Flow[] {
+  const tls = timelines(h).filter((tl) => tl.events.some((e) => inSprint(e.fields, sprint)));
+  const times = [...new Set(tls.flatMap((tl) => tl.events.map((e) => e.time)))]
+    .filter((t) => t > r.from && t <= r.to)
+    .sort((x, y) => x - y);
+  const at = (time: number): Flow => {
+    const statuses: Flow["statuses"] = {};
+    for (const tl of tls) {
+      const f = fieldsAt(tl, time);
+      if (!inSprint(f, sprint)) continue;
+      const st = (statuses[String(f!.status ?? "")] ??= { tickets: 0, points: 0 });
+      st.tickets++;
+      st.points = roundPoints(st.points + (typeof f!.points === "number" ? f!.points : 0));
+    }
+    return { time, statuses };
+  };
+  const flow = [at(r.from)];
+  for (const t of times) {
+    const next = at(t);
+    if (JSON.stringify(next.statuses) !== JSON.stringify(flow[flow.length - 1]!.statuses)) flow.push(next);
+  }
+  const last = flow[flow.length - 1]!;
+  if (last.time < r.to) flow.push({ ...last, time: r.to });
+  return flow;
+}
+
 // Velocity is the points, and tickets, in a sprint with a done status at the
 // end of its range.
 export interface Velocity {

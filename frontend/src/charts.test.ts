@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cycleTimes, formatDuration, localDay, median, sprintRange, sprintSeries, timeTicks, valueTicks, velocity } from "./charts";
+import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, localDay, median, sprintRange, sprintSeries, timeTicks, valueTicks, velocity } from "./charts";
 import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
 import type { Board, History, Sprint } from "./types";
 
@@ -115,6 +115,25 @@ describe("sprintSeries", () => {
     b.done_statuses = ["done", "in-progress"];
     const pts = sprintSeries(b, history(), "1", { from: at(3, 11), to: at(3, 11) });
     expect(pts[0]!.done).toBe(3);
+  });
+});
+
+describe("cumulativeFlow", () => {
+  it("counts the sprint's tickets and points in each status over time", () => {
+    const flow = cumulativeFlow(board(), history(), "1", { from: at(2), to: at(14) - 1 });
+    const show = (st: string) => flow.map((f) => {
+      const n = f.statuses[st];
+      return n ? n.tickets + "/" + n.points : "-";
+    });
+    expect(flow.map((f) => new Date(f.time).getDate())).toEqual([2, 3, 4, 5, 6, 6, 7, 9, 13]);
+    expect(show("todo")).toEqual(["5/23", "4/21", "4/21", "3/18", "4/18", "3/18", "2/10", "2/8", "2/8"]);
+    expect(show("in-progress")).toEqual(["-", "1/2", "-", "-", "-", "-", "-", "-", "-"]);
+    expect(show("done")).toEqual(["1/1", "1/1", "2/3", "3/6", "3/6", "4/6", "4/6", "4/6", "4/6"]);
+  });
+
+  it("stacks done first, then the other statuses from the last, then unknown ones", () => {
+    const flow = [{ time: 0, statuses: { blocked: { tickets: 1, points: 0 }, todo: { tickets: 1, points: 0 } } }];
+    expect(flowStatuses(board(), flow)).toEqual(["done", "in-progress", "todo", "blocked"]);
   });
 });
 
