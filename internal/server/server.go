@@ -241,7 +241,7 @@ func fingerprint(cfg *config.Config) string {
 func (s *Server) Handler(addr string) http.Handler {
 	mux := http.NewServeMux()
 	if s.PageBuilt() {
-		mux.Handle("GET /", http.FileServerFS(s.page))
+		mux.Handle("GET /", cacheAssets(s.page, http.FileServerFS(s.page)))
 	} else {
 		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, pageNotBuilt, http.StatusServiceUnavailable)
@@ -266,13 +266,29 @@ func (s *Server) PageBuilt() bool {
 	return err == nil
 }
 
+// cacheAssets lets the browser keep the page's files under /assets/ for good.
+// Vite puts a hash of each one's content in its name, so a new build has new
+// names, which index.html, sent with no-cache, points to. Only files that
+// exist are kept: a missing one is a 404 the browser asks for again.
+func cacheAssets(page fs.FS, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name, ok := strings.CutPrefix(r.URL.Path, "/assets/"); ok && name != "" {
+			if fi, err := fs.Stat(page, "assets/"+name); err == nil && !fi.IsDir() {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src * data:; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// The embedded files have no dates to revalidate against, and a new
-		// binary may serve new ones, so the browser always asks again.
+		// binary may serve new ones, so the browser always asks again, except
+		// for the page's assets (see cacheAssets).
 		w.Header().Set("Cache-Control", "no-cache")
 		h.ServeHTTP(w, r)
 	})

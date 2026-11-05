@@ -359,6 +359,7 @@ func TestServesThePage(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")
+	immutable := "public, max-age=31536000, immutable"
 	for path, ctype := range map[string]string{
 		"/": "text/html", "/assets/app.js": "javascript", "/assets/style.css": "text/css",
 	} {
@@ -369,8 +370,22 @@ func TestServesThePage(t *testing.T) {
 		if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
 			t.Errorf("%s: CSP %q", path, csp)
 		}
-		if cc := res.Header.Get("Cache-Control"); cc != "no-cache" {
-			t.Errorf("%s: Cache-Control %q", path, cc)
+		want := "no-cache"
+		if strings.HasPrefix(path, "/assets/") {
+			want = immutable // its name has a hash of its content
+		}
+		if cc := res.Header.Get("Cache-Control"); cc != want {
+			t.Errorf("%s: Cache-Control %q, want %q", path, cc, want)
+		}
+	}
+	// The API is asked for again. An asset that doesn't exist isn't kept:
+	// the file server's error answer has no Cache-Control.
+	if res, _ := get(t, ts.URL+"/api/board"); res.Header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("/api/board: Cache-Control %q, want no-cache", res.Header.Get("Cache-Control"))
+	}
+	for _, path := range []string{"/assets/gone.js", "/assets/"} {
+		if res, _ := get(t, ts.URL+path); res.Header.Get("Cache-Control") == immutable {
+			t.Errorf("%s: status %d, kept for good", path, res.StatusCode)
 		}
 	}
 }
