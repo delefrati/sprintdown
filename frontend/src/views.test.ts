@@ -2,12 +2,13 @@ import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import App from "./App.vue";
-import { api } from "./api";
+import { api, post } from "./api";
+import { moveTicket, notices } from "./moves";
 import { createAppRouter } from "./router";
-import { board, NO_TOKEN, offline } from "./store";
-import { testBoard, ticketPage } from "./testdata";
+import { board, NO_TOKEN, offline, pending } from "./store";
+import { answer, boardWith, deferred, testBoard, ticketPage } from "./testdata";
 
-vi.mock("./api", () => ({ api: vi.fn() }));
+vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
 // The board is shared, so a page left mounted would react to the next test's polls.
 enableAutoUnmount(afterEach);
@@ -37,8 +38,22 @@ async function poll(change: (b: ReturnType<typeof testBoard>) => void = () => {}
 beforeEach(() => {
   board.value = testBoard();
   offline.value = "";
+  notices.clear();
+  pending.clear();
   vi.mocked(api).mockReset();
+  vi.mocked(post).mockReset();
 });
+
+// drag drags the card with this ID and drops it on target.
+async function drag(wrapper: VueWrapper, id: string, target: ReturnType<VueWrapper["find"]>) {
+  await card(wrapper, id).trigger("dragstart");
+  await target.trigger("dragover");
+  await target.trigger("drop");
+  await flushPromises();
+}
+
+const columnTitles = (wrapper: VueWrapper) =>
+  wrapper.findAll(".column").map((c) => c.find("h2").text() + ": " + c.findAll(".card-id").map((x) => x.text()).join(" "));
 
 describe("board", () => {
   it("shows the current sprint's tickets in status columns", async () => {
@@ -82,6 +97,68 @@ describe("board", () => {
   });
 });
 
+describe("moves", () => {
+  it("drags a card to another column, showing it there while the move is in flight", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(post).mockReturnValue(reply.promise);
+    vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { status: "done" })));
+    const { wrapper } = await show("/board/1");
+    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[2]!);
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/move", { field: "status", from: "todo", to: "done" });
+    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-1 SPD-2");
+    expect(card(wrapper, "SPD-1").find(".moving").text()).toBe("moving…");
+    expect(card(wrapper, "SPD-1").attributes("draggable")).toBe("false");
+
+    reply.resolve(answer(200, { commit: "abc", pushed: true }));
+    await flushPromises();
+    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-1 SPD-2");
+    expect(card(wrapper, "SPD-1").find(".moving").exists()).toBe(false);
+    expect(card(wrapper, "SPD-1").attributes("draggable")).toBe("true");
+  });
+
+  it("drags a card to another sprint, which it leaves this board for at once", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(post).mockReturnValue(reply.promise);
+    vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { sprint: "backlog" })));
+    const { wrapper, router } = await show("/board/1");
+    const targets = wrapper.findAll(".sprint-target");
+    expect(targets.map((t) => t.text())).toEqual(["Sprint 2", "Backlog"]);
+    await drag(wrapper, "SPD-1", targets[1]!);
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/move", { field: "sprint", from: "1", to: "backlog" });
+    expect(card(wrapper, "SPD-1")).toBeUndefined();
+
+    reply.resolve(answer(200, { commit: "abc", pushed: true }));
+    await flushPromises();
+    await router.push("/board/backlog");
+    await flushPromises();
+    expect(wrapper.findAll(".card-id").map((c) => c.text())).toEqual(["SPD-1", "SPD-4"]);
+  });
+
+  it("lists every other sprint as a target, including one the sprints file doesn't have", async () => {
+    const { wrapper } = await show("/board/9");
+    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 1", "Sprint 2", "Backlog"]);
+  });
+
+  it("doesn't move a card onto the column it's in, or onto Unknown status", async () => {
+    const { wrapper } = await show("/board/1");
+    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[0]!);
+    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[3]!);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("shows why a move failed on the board, until it's dismissed", async () => {
+    vi.mocked(post).mockResolvedValue(answer(409, { error: 'SPD-1 changed: its status is "in-progress" now, not "todo"' }));
+    vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { status: "in-progress" })));
+    const { wrapper } = await show("/board/1");
+    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[2]!);
+    expect(columnTitles(wrapper)[1]).toBe("in-progress1 · 2 pts: SPD-1");
+    const notice = wrapper.find(".notices .banner.error");
+    expect(notice.text()).toContain("Couldn't move SPD-1: SPD-1 changed");
+    await notice.find("button").trigger("click");
+    expect(wrapper.find(".notices").exists()).toBe(false);
+  });
+});
+
 describe("backlog", () => {
   it("filters from the URL, falling back when a value no longer exists", async () => {
     const { wrapper } = await show("/backlog?sprint=all&owner=ana&epic=gone");
@@ -118,9 +195,9 @@ describe("backlog", () => {
 
 describe("ticket page", () => {
   it("shows the ticket, what it depends on and what it blocks", async () => {
-    vi.mocked(api).mockResolvedValue(new Response(JSON.stringify(ticketPage({
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({
       id: "SPD-1", owner: "ana", points: 2, depends_on: ["SPD-2", "SPD-99"], extra: { team: "web", meta: { a: 1 } },
-    }))));
+    })));
     const { wrapper } = await show("/ticket/SPD-1");
     expect(api).toHaveBeenCalledWith("/api/tickets/SPD-1");
     expect(wrapper.find("h1").text()).toBe("Ticket SPD-1");
@@ -135,7 +212,7 @@ describe("ticket page", () => {
   });
 
   it("fetches the ticket again only when its own entry changes", async () => {
-    vi.mocked(api).mockImplementation(async () => new Response(JSON.stringify(ticketPage({ id: "SPD-1" }))));
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1" })));
     await show("/ticket/SPD-1");
     expect(api).toHaveBeenCalledTimes(1);
     await poll((b) => { b.tickets[0]!.title = "Another ticket changed"; });
@@ -144,8 +221,21 @@ describe("ticket page", () => {
     expect(api).toHaveBeenCalledTimes(2);
   });
 
+  it("fetches the ticket again when a move made while it was open is answered", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(post).mockReturnValue(reply.promise);
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1" })));
+    moveTicket(board.value!.tickets[1]!, "status", "done");
+    await show("/ticket/SPD-1");
+    expect(vi.mocked(api).mock.calls.filter(([p]) => p === "/api/tickets/SPD-1")).toHaveLength(1);
+    reply.resolve(answer(200, { ticket: { ...board.value!.tickets[1]!, status: "done" }, pushed: true }));
+    await flushPromises();
+    expect(vi.mocked(api).mock.calls.filter(([p]) => p === "/api/tickets/SPD-1")).toHaveLength(2);
+  });
+
   it("says why it couldn't load the ticket", async () => {
-    vi.mocked(api).mockResolvedValue(new Response(JSON.stringify({ error: "no ticket SPD-77" }), { status: 404 }));
+    vi.mocked(api).mockResolvedValue(answer(404, { error: "no ticket SPD-77" }));
     const { wrapper } = await show("/ticket/SPD-77");
     expect(wrapper.find("main").text()).toBe("Couldn't load SPD-77: no ticket SPD-77Back to the backlog");
     expect(document.title).toBe("SPD-77 · sprintdown");

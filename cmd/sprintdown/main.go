@@ -29,7 +29,7 @@ Usage:
   sprintdown <command> [flags]
 
 Commands:
-  serve     show the board in the browser, read-only for now
+  serve     show the board in the browser, where dragging a card moves it
   check     validate every ticket and the sprints file
   version   print the version
   help      show this help

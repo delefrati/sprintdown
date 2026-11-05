@@ -45,3 +45,24 @@ export function testBoard(): Board {
     problems: [{ path: "tickets/SPD-10.md", line: 7, msg: "depends_on: SPD-99 doesn't exist" }],
   };
 }
+
+// answer is a fake API response: status, a JSON body and headers.
+export function answer(status: number, body?: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
+}
+
+// deferred is a promise the test settles when it wants, such as an answer
+// that hasn't arrived yet.
+export function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+// boardWith is the test board with one ticket's fields changed, as the
+// server would load it after a move.
+export function boardWith(id: string, fields: Partial<Ticket>): Board {
+  const b = testBoard();
+  b.tickets = b.tickets.map((t) => (t.id === id ? { ...t, ...fields } : t));
+  return b;
+}

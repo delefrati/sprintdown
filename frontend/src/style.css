@@ -128,3 +128,16 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown pre { background: var(--pill); padding: 10px; border-radius: 6px; overflow-x: auto; }
 .markdown table { border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
+
+/* moves: drag a card to another column or sprint */
+.card[draggable=true] { cursor: grab; }
+.card.pending { opacity: .65; }
+.pill.moving { background: var(--accent); color: var(--panel); }
+.column.over { outline: 2px solid var(--accent); }
+.sprint-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
+.sprint-target { padding: 2px 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); }
+.sprint-targets.dragging .sprint-target { border-color: var(--accent); color: var(--text); }
+.sprint-target.over { background: var(--pill); border-style: solid; }
+.notices { list-style: none; margin: 0 0 12px; padding: 0; }
+.notices li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; }
+.notices button { padding: 0 8px; }

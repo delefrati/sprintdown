@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { board, boardFetcher, NO_TOKEN, offline } from "./store";
-import { testBoard } from "./testdata";
-
-function answer(status: number, body?: unknown, headers: Record<string, string> = {}): Response {
-  return new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
-}
+import { answer, boardWith, deferred, testBoard } from "./testdata";
 
 describe("boardFetcher", () => {
   beforeEach(() => {
@@ -17,10 +13,10 @@ describe("boardFetcher", () => {
     const fetchBoard = boardFetcher(get);
     await fetchBoard();
     expect(board.value?.name).toBe("demo");
-    expect(get).toHaveBeenLastCalledWith("/api/board", {});
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: {} });
     const loaded = board.value;
     await fetchBoard();
-    expect(get).toHaveBeenLastCalledWith("/api/board", { "If-None-Match": '"v1"' });
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' } });
     expect(board.value).toBe(loaded);
   });
 
@@ -44,6 +40,29 @@ describe("boardFetcher", () => {
     await fetchBoard();
     expect(offline.value).toBe("Can't reach the sprintdown server.");
     await fetchBoard();
+    expect(offline.value).toBe("");
+  });
+
+  it("drops an answer older than the last one it used", async () => {
+    const slow = deferred<Response>();
+    const get = vi.fn().mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(answer(200, boardWith("SPD-1", { status: "done" })));
+    const fetchBoard = boardFetcher(get);
+    const first = fetchBoard();
+    await fetchBoard();
+    slow.resolve(answer(200, testBoard()));
+    await first;
+    expect(board.value?.tickets.find((t) => t.id === "SPD-1")?.status).toBe("done");
+  });
+
+  it("drops an error that comes after a newer answer", async () => {
+    const slow = deferred<Response>();
+    const get = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(answer(200, testBoard()));
+    const fetchBoard = boardFetcher(get);
+    const first = fetchBoard();
+    await fetchBoard();
+    slow.resolve(answer(500, { error: "disk full" }));
+    await first;
     expect(offline.value).toBe("");
   });
 });

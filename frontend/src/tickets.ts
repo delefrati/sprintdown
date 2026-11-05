@@ -53,9 +53,9 @@ export function points(ts: Ticket[]): number {
 
 // ticketsByID maps each ID to its first ticket. A duplicate ID is a problem
 // the checker reports.
-export function ticketsByID(b: Board): Map<string, Ticket> {
+export function ticketsByID(tickets: Ticket[]): Map<string, Ticket> {
   const m = new Map<string, Ticket>();
-  for (const t of b.tickets) if (t.id && !m.has(t.id)) m.set(t.id, t);
+  for (const t of tickets) if (t.id && !m.has(t.id)) m.set(t.id, t);
   return m;
 }
 

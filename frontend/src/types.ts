@@ -44,3 +44,12 @@ export interface Board {
   // the last good load.
   error?: string;
 }
+
+// A move changes a ticket's status or sprint (POST /api/tickets/{id}/move).
+export type Field = "status" | "sprint";
+
+export interface Move {
+  field: Field;
+  from: string;
+  to: string;
+}

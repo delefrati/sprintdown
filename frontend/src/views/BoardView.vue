@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import TicketCard from "../components/TicketCard.vue";
+import { dragging, moveTicket, notices } from "../moves";
 import { loadedBoard as b, sortedTickets } from "../store";
+import type { Field, Ticket } from "../types";
 import { boardPath, isDone, points, sprintLabel } from "../tickets";
 
 const route = useRoute();
@@ -35,16 +37,63 @@ const tickets = computed(() => sortedTickets.value.filter((t) => t.sprint === sp
 const sp = computed(() => b.value.sprints.find((s) => String(s.number) === sprint.value));
 const done = computed(() => tickets.value.filter((t) => isDone(b.value, t.status)));
 
-// One column per status, plus one for statuses that aren't configured. Keys
-// are prefixed, so a status named "other" can't clash with that column.
+// Target is somewhere a card can be dropped: a status column, or another
+// sprint.
+interface Target {
+  key: string;
+  field: Field;
+  to: string;
+}
+
+// One column per status, plus one for statuses that aren't configured, which
+// isn't a drop target. Keys are prefixed, so a status named "other" can't
+// clash with that column.
 const columns = computed(() => {
   const known = new Set(b.value.statuses);
-  const col = (key: string, title: string, ts: typeof tickets.value) => ({ key, title, tickets: ts, points: points(ts) });
-  const cols = b.value.statuses.map((s) => col("status:" + s, s, tickets.value.filter((t) => t.status === s)));
+  const col = (key: string, title: string, target: Target | null, ts: Ticket[]) =>
+    ({ key, title, target, tickets: ts, points: points(ts) });
+  const cols = b.value.statuses.map((s) => {
+    const key = "status:" + s;
+    return col(key, s, { key, field: "status", to: s }, tickets.value.filter((t) => t.status === s));
+  });
   const other = tickets.value.filter((t) => !known.has(t.status));
-  if (other.length) cols.push(col("other", "Unknown status", other));
+  if (other.length) cols.push(col("other", "Unknown status", null, other));
   return cols;
 });
+
+// sprintTargets are the sprints in the select other than this one, which a
+// card can be dropped on even when they have no tickets.
+const sprintTargets = computed(() =>
+  options.value
+    .filter(([v]) => v !== sprint.value)
+    .map(([v]): Target & { label: string } => ({ key: "sprint:" + v, field: "sprint", to: v, label: sprintLabel(v) })));
+
+// over is the drop target under a drag, to highlight it.
+const over = ref("");
+
+function dragOver(e: DragEvent, target: Target | null) {
+  const t = dragging.value;
+  if (!t || !target || t[target.field] === target.to) return; // not a drop target for this card
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  over.value = target.key;
+}
+
+function dragLeave(e: DragEvent, target: Target | null) {
+  const into = e.relatedTarget as Node | null;
+  if (target && over.value === target.key && !(into && (e.currentTarget as Node).contains(into))) over.value = "";
+}
+
+// drop clears the drag here as well as on dragend: a status move redraws the
+// card in another column, so its dragend may not fire.
+function drop(e: DragEvent, target: Target | null) {
+  const t = dragging.value;
+  if (!t || !target) return;
+  e.preventDefault();
+  dragging.value = null;
+  over.value = "";
+  moveTicket(t, target.field, target.to);
+}
 </script>
 
 <template>
@@ -58,8 +107,22 @@ const columns = computed(() => {
       <span class="muted">{{ tickets.length }} tickets · {{ points(done) }} of {{ points(tickets) }} points done</span>
     </div>
   </div>
+  <div v-if="sprintTargets.length" class="sprint-targets" :class="{ dragging }">
+    <span class="muted">Drop a card here to move it to</span>
+    <div v-for="s in sprintTargets" :key="s.key" class="sprint-target" :class="{ over: over === s.key }"
+      @dragover="dragOver($event, s)" @dragleave="dragLeave($event, s)" @drop="drop($event, s)">
+      {{ s.label }}
+    </div>
+  </div>
+  <ul v-if="notices.size" class="notices">
+    <li v-for="[id, n] in notices" :key="id" class="banner" :class="n.kind">
+      <span>{{ n.text }}</span>
+      <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
+    </li>
+  </ul>
   <div class="columns">
-    <section v-for="c in columns" :key="c.key" class="column" :class="{ other: c.key === 'other' }">
+    <section v-for="c in columns" :key="c.key" class="column" :class="{ other: !c.target, over: over === c.key }"
+      @dragover="dragOver($event, c.target)" @dragleave="dragLeave($event, c.target)" @drop="drop($event, c.target)">
       <h2>
         {{ c.title }}<span class="count">{{ c.tickets.length + (c.points ? " · " + c.points + " pts" : "") }}</span>
       </h2>

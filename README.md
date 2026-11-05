@@ -10,8 +10,8 @@ through your own git. Burndown and velocity come from git history.
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also move cards.
 
-**Status:** read side works: `check`, and a board with `serve`. The server can move a
-ticket (edit one line, commit, push) through its API; drag and drop on the board comes next.
+**Status:** `check` works, and `serve` shows a board where you drag a card to another
+column or sprint: it edits that one line, commits and pushes. Charts come next.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
 
@@ -47,6 +47,11 @@ A binary built without the page still serves the API, and its page says to build
 
 It shows the sprint board, a backlog with filters and search, and ticket pages. It picks up
 edits to the files without a restart. `--port` changes the port.
+
+Drag a card to another column to change its status, or onto a sprint above the columns,
+including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.
+If the ticket changed meanwhile, or the push fails, the board says so and shows the ticket as
+it is now. `--no-push` keeps the commits local.
 
 It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints
 carries a token that's new on each start, and the API answers only requests that carry it.

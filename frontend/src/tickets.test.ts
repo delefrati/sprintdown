@@ -40,7 +40,7 @@ describe("uniq", () => {
 describe("waitingOn", () => {
   it("lists dependencies that don't exist or aren't done", () => {
     const b = testBoard();
-    const all = ticketsByID(b);
+    const all = ticketsByID(b.tickets);
     const t = ticket({ depends_on: ["SPD-1", "SPD-2", "SPD-99"] });
     expect(waitingOn(b, t, all)).toEqual(["SPD-1", "SPD-99"]);
   });

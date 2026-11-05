@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from "vue-router";
 import DepList from "../components/DepList.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
-import { board, loadedBoard as b, sortedTickets, ticketIndex } from "../store";
+import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { ownerText, sprintLabel, sprintPath } from "../tickets";
 
@@ -23,7 +23,9 @@ let seen: string | null = null; // this ticket's /api/board entry when t was fet
 watch(board, async (_board, _old, onCleanup) => {
   let stale = false;
   onCleanup(() => { stale = true; });
-  const entry = JSON.stringify(ticketIndex.value.get(id) ?? null);
+  // The server's entry, not the one shown with a move in flight, which the
+  // ticket page doesn't fetch.
+  const entry = JSON.stringify(serverIndex.value.get(id) ?? null);
   if (t.value && entry === seen) return;
   try {
     const res = await api("/api/tickets/" + encodeURIComponent(id));
