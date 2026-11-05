@@ -243,6 +243,68 @@ describe("moves", () => {
   });
 });
 
+describe("changes in the clone not pushed yet", () => {
+  // localBoard has SPD-1 done in the clone and todo on origin/main.
+  function localBoard() {
+    const remote = { ...testBoard().tickets.find((t) => t.id === "SPD-1")!, body: "" };
+    const b = boardWith("SPD-1", { status: "done", local: { remote } });
+    b.local = { remote: "origin/main", branch: "main", other_branch: false };
+    return b;
+  }
+
+  it("shows the card where the clone has it, marked, and says how many changed", async () => {
+    board.value = localBoard();
+    const { wrapper } = await show("/board/1");
+    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-1 SPD-2");
+    expect(card(wrapper, "SPD-1").find(".card-local").text()).toBe("Not pushed: done here, todo on origin/main");
+    expect(card(wrapper, "SPD-1").classes()).toContain("local");
+    expect(card(wrapper, "SPD-2").find(".card-local").exists()).toBe(false);
+    expect(wrapper.find("#banners .banner.warn").text()).toContain("1 ticket changed in your clone and not pushed to origin/main.");
+  });
+
+  it("doesn't move it, and says why", async () => {
+    board.value = localBoard();
+    const { wrapper } = await show("/board/1");
+    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[1]!);
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.find(".notices .banner.warn").text()).toContain(
+      "Can't move SPD-1: it's changed in your clone and not pushed (done here, todo on origin/main). " +
+      "Commit and push the change, or discard it, then move it.");
+    // Other cards still move.
+    vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true }));
+    vi.mocked(api).mockResolvedValue(answer(200, localBoard()));
+    await drag(wrapper, "SPD-2", wrapper.findAll(".column")[1]!);
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-2/move", { field: "status", from: "done", to: "in-progress" });
+  });
+
+  it("says when the clone is on another branch, or can't be read", async () => {
+    board.value = { ...testBoard(), local: { remote: "origin/main", branch: "spike", other_branch: true } };
+    let { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .banner.warn").text()).toBe(
+      "Your clone is on branch spike, so the board shows origin/main only, without that branch's changes.");
+    board.value = { ...testBoard(), local: { remote: "origin/main", branch: "", other_branch: true } };
+    ({ wrapper } = await show("/board/1"));
+    expect(wrapper.find("#banners .banner.warn").text()).toContain("Your clone is on a detached HEAD");
+    board.value = { ...testBoard(), local: { remote: "origin/main", branch: "main", other_branch: false, error: "can't read the changes in /x: boom" } };
+    ({ wrapper } = await show("/board/1"));
+    expect(wrapper.find("#banners .banner.warn").text()).toBe("can't read the changes in /x: boom, so the board shows only what's pushed to origin/main.");
+  });
+
+  it("says nothing when the clone has no changes", async () => {
+    board.value = { ...testBoard(), problems: [], local: { remote: "origin/main", branch: "main", other_branch: false } };
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners").text()).toBe("");
+  });
+
+  it("marks the ticket page", async () => {
+    board.value = localBoard();
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ ...board.value.tickets.find((t) => t.id === "SPD-1")! })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.find(".ticket .banner.local").text()).toBe(
+      "Not pushed: done here, todo on origin/main. This is the ticket as your clone has it. Its history is what's pushed.");
+  });
+});
+
 describe("backlog", () => {
   it("filters from the URL, falling back when a value no longer exists", async () => {
     const { wrapper } = await show("/backlog?sprint=all&owner=ana&epic=gone");

@@ -225,6 +225,67 @@ func (w *Worktree) tracking() string {
 	return "refs/remotes/" + w.Remote + "/" + w.Branch
 }
 
+// CloneDir is the user's tickets repo, in their own clone.
+func (w *Worktree) CloneDir() string {
+	return w.clone
+}
+
+// Clone is where the user's clone is, against the remote's branch.
+type Clone struct {
+	Head     string // the clone's HEAD commit
+	Tracking string // the commit of the remote-tracking ref of the branch
+	// Branch is the branch the clone has checked out, "" when its HEAD is
+	// detached.
+	Branch string
+}
+
+// CloneState reads where the user's clone is, in one git command and with no
+// network.
+func (w *Worktree) CloneState() (Clone, error) {
+	out, err := Git(w.clone, "rev-parse", "HEAD", w.tracking(), "--symbolic-full-name", "HEAD")
+	if err != nil {
+		return Clone{}, err
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 3 {
+		return Clone{}, fmt.Errorf("worktree: unexpected git rev-parse output in %s: %q", w.clone, out)
+	}
+	branch, _ := strings.CutPrefix(lines[2], "refs/heads/")
+	if branch == "HEAD" {
+		branch = ""
+	}
+	return Clone{Head: lines[0], Tracking: lines[1], Branch: branch}, nil
+}
+
+// CloneChanges returns the files in dir, a folder of the user's tickets repo,
+// that the user's clone changed against the remote's branch: changed in its
+// working tree, staged or not, changed in commits not pushed yet, or new and
+// not ignored. It compares with where the clone forked from the remote's
+// branch, so changes on the remote the clone hasn't pulled aren't in it.
+// Paths are relative to the tickets repo, with forward slashes. It reads only
+// local files and runs no command that takes git's locks.
+func (w *Worktree) CloneChanges(c Clone, dir string) ([]string, error) {
+	base, err := Git(w.clone, "merge-base", c.Head, c.Tracking)
+	if err != nil {
+		return nil, err
+	}
+	changed, err := Git(w.clone, "--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", "--relative", base, "--", dir)
+	if err != nil {
+		return nil, err
+	}
+	added, err := Git(w.clone, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z", "--", dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(changed+"\x00"+added, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
 // fetch updates the remote-tracking ref of the branch, from the user's clone.
 func (w *Worktree) fetch() error {
 	_, err := Git(w.clone, "fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())

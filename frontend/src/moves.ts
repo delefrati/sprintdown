@@ -2,7 +2,8 @@
 // line, commits and pushes (POST /api/tickets/{id}/move, see design.md).
 import { reactive, shallowRef } from "vue";
 import { post } from "./api";
-import { NO_TOKEN, offline, pending, refreshBoard, setTicket } from "./store";
+import { board, NO_TOKEN, offline, pending, refreshBoard, setTicket } from "./store";
+import { localText } from "./tickets";
 import type { Field, Problem, Ticket } from "./types";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
@@ -28,6 +29,22 @@ export const notices = reactive(new Map<string, Notice>());
 // dragging is the ticket being dragged, which the drop targets need to know
 // before the drop.
 export const dragging = shallowRef<Ticket | null>(null);
+
+// startDrag starts dragging t, unless the user's clone changed it and
+// hasn't pushed the change, since a move would race with that edit. It then
+// says why instead, and returns false.
+export function startDrag(t: Ticket): boolean {
+  if (t.local) {
+    notices.set(t.id, {
+      kind: "warn",
+      text: `Can't move ${t.id}: it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}). ` +
+        "Commit and push the change, or discard it, then move it.",
+    });
+    return false;
+  }
+  dragging.value = t;
+  return true;
+}
 
 // moveTicket moves t's status or sprint to to. A ticket with no ID, a move to
 // where it already is, or a ticket whose last move hasn't been answered yet

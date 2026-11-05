@@ -100,6 +100,10 @@ type Server struct {
 	// pullErr is why the last pull failed, nil when it worked. The board
 	// shows it, since the tickets are then as of an older pull.
 	pullErr error
+	// localMu guards lastLocal, the last read of the user's clone, whose
+	// changes not pushed yet the board shows (see local.go).
+	localMu   sync.Mutex
+	lastLocal *localView
 
 	// hist is the last history walked from git log.
 	hist historyCache
@@ -138,8 +142,8 @@ func (s *Server) Config() *config.Config {
 }
 
 // current reloads if any file changed since the last load attempt, then
-// returns the latest good state, an ETag for what the API would answer, and the
-// reload error, if any.
+// returns the latest good state, a tag that changes whenever what the API
+// would answer does (see etagOf), and the reload error, if any.
 func (s *Server) current() (*state, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -155,8 +159,13 @@ func (s *Server) current() (*state, string, error) {
 	if s.pullErr != nil {
 		tag += "\x00pull: " + s.pullErr.Error()
 	}
+	return s.state, tag, s.err
+}
+
+// etagOf is the ETag for a tag such as current's.
+func etagOf(tag string) string {
 	sum := sha256.Sum256([]byte(tag))
-	return s.state, `"` + hex.EncodeToString(sum[:8]) + `"`, s.err
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }
 
 // reload loads everything. On failure the previous state is kept. Callers hold mu,
@@ -277,6 +286,21 @@ type boardJSON struct {
 	// PullError is set when the last pull from the remote failed. The tickets
 	// are then as of the last pull that worked.
 	PullError string `json:"pull_error,omitempty"`
+	// Local is what the user's clone has that isn't pushed yet. It's nil
+	// while moves are off, since the board then reads the clone itself.
+	Local *localJSON `json:"local,omitempty"`
+}
+
+// localJSON sums up the user's clone against the board's branch.
+type localJSON struct {
+	Remote string `json:"remote"` // the branch the board shows, such as origin/main
+	Branch string `json:"branch"` // the clone's branch, "" when its HEAD is detached
+	// OtherBranch is set when the clone is on another branch than the
+	// board's, so none of its changes show.
+	OtherBranch bool `json:"other_branch"`
+	// Error says why the clone's changes can't be read. The board then
+	// shows only what's pushed.
+	Error string `json:"error,omitempty"`
 }
 
 type sprintJSON struct {
@@ -299,6 +323,22 @@ type ticketJSON struct {
 	DependsOn []string       `json:"depends_on"`
 	Extra     map[string]any `json:"extra"`
 	Body      string         `json:"body,omitempty"` // for search on /api/board
+	// Local is set when the ticket shows as the user's clone has it, which
+	// isn't pushed yet. Such a ticket can't move.
+	Local *ticketLocalJSON `json:"local,omitempty"`
+}
+
+// ticketLocalJSON says how a ticket in the user's clone differs from the
+// remote's branch.
+type ticketLocalJSON struct {
+	// Remote is the ticket as on the remote's branch, without its body. It's
+	// nil when the ticket is only in the clone, or shows as the remote has it.
+	Remote *ticketJSON `json:"remote"`
+	// Deleted is set when the clone deleted the file, and Unparsed when the
+	// clone's file doesn't parse as a ticket. The ticket shown is then the
+	// remote's.
+	Deleted  bool `json:"deleted,omitempty"`
+	Unparsed bool `json:"unparsed,omitempty"`
 }
 
 // ticketPageJSON is /api/tickets/{id}: the ticket with its body as HTML, in
@@ -315,7 +355,12 @@ type ticketPageJSON struct {
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	s.polled.Store(time.Now().UnixNano())
-	st, etag, err := s.current()
+	st, tag, err := s.current()
+	loc := s.local(st.cfg)
+	if loc != nil {
+		tag += "\x00local: " + loc.print
+	}
+	etag := etagOf(tag)
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
@@ -346,17 +391,28 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 			Start: sp.Start.Format(time.DateOnly), End: sp.End.Format(time.DateOnly),
 		})
 	}
-	for _, t := range st.board.Tickets {
-		out.Tickets = append(out.Tickets, toJSON(t))
+	for _, t := range loc.shown(st.board.Tickets) {
+		out.Tickets = append(out.Tickets, t.json())
 	}
+	out.Local = loc.json()
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 	st, _, _ := s.current()
 	id := r.PathValue("id")
-	t, ok := st.byID[id]
-	if !ok || !st.cfg.IDRegexp.MatchString(id) {
+	// The ticket as the board shows it: the first with the ID, as the clone
+	// has it if it changed it.
+	var t *shownTicket
+	if st.cfg.IDRegexp.MatchString(id) {
+		for _, x := range s.local(st.cfg).shown(st.board.Tickets) {
+			if x.ID == id {
+				t = &x
+				break
+			}
+		}
+	}
+	if t == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no ticket " + id})
 		return
 	}
@@ -365,7 +421,7 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	out := ticketPageJSON{ticketJSON: toJSON(*t), BodyHTML: html.String()}
+	out := ticketPageJSON{ticketJSON: t.json(), BodyHTML: html.String()}
 	out.Body = ""
 	out.History, out.HistoryError = s.ticketHistory(st, t.Path)
 	writeJSON(w, http.StatusOK, out)

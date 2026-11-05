@@ -411,3 +411,54 @@ func TestOpenSetsAsideCommitsThatNoLongerApply(t *testing.T) {
 		t.Errorf("worktree has %q, want the remote's version", got)
 	}
 }
+
+func TestCloneChanges(t *testing.T) {
+	testrepo.IsolateGit(t)
+	root := testrepo.New(t)
+	root.WriteFile("board/tickets/SPD-1.md", "---\nid: SPD-1\n---\n")
+	root.WriteFile("board/tickets/SPD-2.md", "---\nid: SPD-2\n---\n")
+	root.WriteFile("board/tickets/SPD-3.md", "---\nid: SPD-3\n---\n")
+	root.InitGit()
+	bare := root.WithRemote()
+	w := open(t, filepath.Join(root.Dir, "board"), t.TempDir())
+
+	changes := func() []string {
+		t.Helper()
+		c, err := w.CloneState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Branch != "main" || c.Head == "" || c.Tracking == "" {
+			t.Errorf("clone %+v, want on main", c)
+		}
+		paths, err := w.CloneChanges(c, "tickets")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	if got := changes(); len(got) != 0 {
+		t.Errorf("a clean clone has changes %q", got)
+	}
+
+	// A commit not pushed, an edit that isn't committed, a new file, and a
+	// change outside the tickets dir, which doesn't count.
+	root.WriteFile("board/tickets/SPD-1.md", "---\nid: SPD-1\nstatus: done\n---\n")
+	root.Git("commit", "-qam", "SPD-1 done")
+	root.WriteFile("board/tickets/SPD-2.md", "---\nid: SPD-2\nstatus: done\n---\n")
+	root.WriteFile("board/tickets/SPD-4.md", "---\nid: SPD-4\n---\n")
+	root.WriteFile("README.md", "outside\n")
+	// A push from elsewhere the clone hasn't pulled doesn't count either.
+	testrepo.PushFrom(t, bare, "board/tickets/SPD-3.md", "---\nid: SPD-3\nstatus: done\n---\n", "SPD-3 done")
+	if err := w.Fetch(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(changes(), " "), "tickets/SPD-1.md tickets/SPD-2.md tickets/SPD-4.md"; got != want {
+		t.Errorf("changes %q, want %q", got, want)
+	}
+
+	root.Git("checkout", "-q", "--detach")
+	if c, err := w.CloneState(); err != nil || c.Branch != "" {
+		t.Errorf("detached: %+v, %v; want no branch", c, err)
+	}
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byID, fieldValue, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
+import { byID, fieldValue, localText, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
 import { ticket, testBoard } from "./testdata";
 
 describe("byID", () => {
@@ -66,5 +66,22 @@ describe("fieldValue", () => {
     [{ a: 1 }, '{"a":1}'], [false, "false"], [[{ url: "x" }], '[{"url":"x"}]'],
   ])("%j is %s", (v, want) => {
     expect(fieldValue(v)).toBe(want);
+  });
+});
+
+describe("localText", () => {
+  const remote = ticket({ id: "SPD-1" });
+  it.each([
+    [ticket({ id: "SPD-1" }), ""],
+    [ticket({ id: "SPD-1", status: "done", local: { remote } }), "done here, todo on origin/main"],
+    [ticket({ id: "SPD-1", sprint: "backlog", local: { remote } }), "Backlog here, Sprint 1 on origin/main"],
+    [ticket({ id: "SPD-1", status: "done", sprint: "2", local: { remote } }),
+      "done here, todo on origin/main; Sprint 2 here, Sprint 1 on origin/main"],
+    [ticket({ id: "SPD-1", title: "Renamed", local: { remote } }), "edited here, not on origin/main"],
+    [ticket({ id: "SPD-1", local: { remote: null } }), "new here, not on origin/main"],
+    [ticket({ id: "SPD-1", local: { remote: null, deleted: true } }), "deleted here, still on origin/main"],
+    [ticket({ id: "SPD-1", local: { remote: null, unparsed: true } }), "doesn't parse here, shown as on origin/main"],
+  ])("%#: %s", (t, want) => {
+    expect(localText(t, "origin/main")).toBe(want);
   });
 });

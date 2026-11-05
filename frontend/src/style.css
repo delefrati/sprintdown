@@ -134,6 +134,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .card[draggable=true] { cursor: grab; }
 .card.pending { opacity: .65; }
 .pill.moving { background: var(--accent); color: var(--panel); }
+/* a card the user's clone changed, not pushed yet: it can't move */
+.card.local { border-style: dashed; border-color: var(--warn-line); }
+.card.local[draggable=true] { cursor: not-allowed; }
+.card-local { margin-top: 6px; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--warn-bg); }
 .column.over { outline: 2px solid var(--accent); }
 .sprint-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
 .sprint-target { padding: 2px 12px; border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); }

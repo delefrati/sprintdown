@@ -150,10 +150,7 @@ func Load(root, ticketsDir, sprintsFile string, id *regexp.Regexp) (*Board, erro
 			b.Problems = append(b.Problems, Problem{Path: rel, Msg: err.Error()})
 			continue
 		}
-		if !IsTicket(rel, data, id) {
-			continue
-		}
-		t, problems := Parse(rel, data)
+		t, problems := ParseFile(rel, data, id)
 		b.Problems = append(b.Problems, problems...)
 		if t != nil {
 			b.Tickets = append(b.Tickets, *t)
@@ -171,6 +168,22 @@ func Load(root, ticketsDir, sprintsFile string, id *regexp.Regexp) (*Board, erro
 		b.Problems = append(b.Problems, problems...)
 	}
 	return b, nil
+}
+
+// ParseFile parses the file at rel, a path relative to the repo root, as Load
+// does each of Files: as a ticket, if it is one (see IsTicket). t is nil when
+// it isn't one, or doesn't parse.
+func ParseFile(rel string, data []byte, id *regexp.Regexp) (t *Ticket, problems []Problem) {
+	if !IsTicket(rel, data, id) {
+		return nil, nil
+	}
+	return Parse(rel, data)
+}
+
+// IsFile says whether rel, a path relative to the repo root with forward
+// slashes, is one that Files lists for ticketsDir: a *.md file directly in it.
+func IsFile(rel, ticketsDir string) bool {
+	return path.Dir(rel) == path.Clean(ticketsDir) && path.Ext(rel) == ".md"
 }
 
 // Files returns the files in dir that may be tickets: every *.md file directly

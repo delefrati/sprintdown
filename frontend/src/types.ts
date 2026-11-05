@@ -22,6 +22,30 @@ export interface Ticket {
   depends_on: string[];
   extra: Record<string, unknown>;
   body?: string; // on /api/board only, for search
+  // local is set when the ticket shows as the user's clone has it, which
+  // isn't pushed yet. Such a ticket can't move.
+  local?: TicketLocal;
+}
+
+// TicketLocal says how a ticket in the user's clone differs from the
+// remote's branch. remote is the ticket as pushed, without its body, null
+// when it's only in the clone, or when the ticket shows as pushed because
+// the clone deleted it or its file there doesn't parse.
+export interface TicketLocal {
+  remote: Ticket | null;
+  deleted?: boolean;
+  unparsed?: boolean;
+}
+
+// Local sums up the user's clone against the board's branch, remote, such
+// as origin/main.
+export interface Local {
+  remote: string;
+  branch: string; // "" when the clone's HEAD is detached
+  // other_branch is set when the clone is on another branch, so none of its
+  // changes show.
+  other_branch: boolean;
+  error?: string; // why the clone can't be read
 }
 
 // HistoryEvent is one commit that created, changed or deleted a ticket file
@@ -78,6 +102,9 @@ export interface Board {
   // Set when the last pull from the remote failed. The tickets are then as
   // of the last pull that worked.
   pull_error?: string;
+  // What the user's clone has that isn't pushed yet. Missing while moves
+  // are off, since the board then reads the clone itself.
+  local?: Local;
 }
 
 // A move changes a ticket's status or sprint (POST /api/tickets/{id}/move).

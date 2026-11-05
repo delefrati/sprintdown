@@ -121,17 +121,6 @@ func TestMoveSprint(t *testing.T) {
 	}
 }
 
-func TestBoardReadsTheWorktreeNotTheClone(t *testing.T) {
-	e := setupMove(t, nil)
-	touch(t, e.user, "tickets/SPD-1.md", ticket("SPD-1", "done", "1").Render())
-	if got := board(t, e.ts).Tickets[0].Status; got != "todo" {
-		t.Errorf("board shows %s from the clone's uncommitted edit, want todo", got)
-	}
-	if b := board(t, e.ts); b.Name != filepath.Base(e.user.Dir) {
-		t.Errorf("name %q, want the clone's folder %q", b.Name, filepath.Base(e.user.Dir))
-	}
-}
-
 func TestMoveKeepsTheRestOfTheLine(t *testing.T) {
 	e := setupMove(t, nil)
 	file := "---\r\nid: SPD-3\r\ntitle: \"C\"\r\nstatus:   todo   # picked by hand\r\nsprint: 1\r\nlabels: [ux]\r\n---\r\n\r\nBody.\r\n"

@@ -167,6 +167,13 @@ func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, m
 		return fail(http.StatusNotFound, "no ticket %s", id)
 	}
 
+	// A ticket the user's clone changed and hasn't pushed shows as the clone
+	// has it, so a move would race with that edit.
+	// The answer has no ticket: the board shows the clone's.
+	if why := s.local(st.cfg).differs(t); why != "" {
+		return fail(http.StatusConflict, "%s", why)
+	}
+
 	// 2. The value must still be what the page showed.
 	now, line := value(t, req.Field), t.StatusLine
 	if req.Field == "sprint" {

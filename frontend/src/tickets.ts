@@ -79,6 +79,22 @@ export function formatTime(t: number): string {
   return dateTime.format(t);
 }
 
+// localText says how a ticket the user's clone changed differs from what's
+// pushed to remote, such as "done here, todo on origin/main". It's "" for a
+// ticket the clone didn't change.
+export function localText(t: Ticket, remote = "the remote"): string {
+  const l = t.local;
+  if (!l) return "";
+  if (l.deleted) return `deleted here, still on ${remote}`;
+  if (l.unparsed) return `doesn't parse here, shown as on ${remote}`;
+  const r = l.remote;
+  if (!r) return `new here, not on ${remote}`;
+  const diffs: string[] = [];
+  if (t.status !== r.status) diffs.push(`${t.status} here, ${r.status} on ${remote}`);
+  if (t.sprint !== r.sprint) diffs.push(`${sprintLabel(t.sprint)} here, ${sprintLabel(r.sprint)} on ${remote}`);
+  return diffs.length ? diffs.join("; ") : `edited here, not on ${remote}`;
+}
+
 // ticketsByID maps each ID to its first ticket. A duplicate ID is a problem
 // the checker reports.
 export function ticketsByID(tickets: Ticket[]): Map<string, Ticket> {

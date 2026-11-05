@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
-import { dragging } from "../moves";
+import { dragging, startDrag } from "../moves";
 import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
-import { isDone, ownerText, ticketPath, waitingOn } from "../tickets";
+import { isDone, localText, ownerText, ticketPath, waitingOn } from "../tickets";
 
 const { ticket } = defineProps<{ ticket: Ticket }>();
 
@@ -13,20 +13,30 @@ const waiting = computed(() =>
   isDone(loadedBoard.value, ticket.status) ? [] : waitingOn(loadedBoard.value, ticket, ticketIndex.value));
 
 // A ticket with no ID can't move, and one with a move in flight can't move
-// again until it's answered.
+// again until it's answered. One the user's clone changed can't move either,
+// but its card is draggable, so the drag can say why (see startDrag).
 const moving = computed(() => pending.has(ticket.id));
 const movable = computed(() => !!ticket.id && !moving.value);
 
-// start runs only for a movable card: the others have draggable="false".
+const LOCAL_TITLE = "Changed in your clone, not pushed yet: it can't move until you push or discard the change";
+
+// local says how the user's clone has the ticket, when that isn't pushed.
+const local = computed(() => localText(ticket, loadedBoard.value.local?.remote));
+
+// start runs only for a draggable card.
 function start(e: DragEvent) {
+  if (!startDrag(ticket)) {
+    e.preventDefault();
+    return;
+  }
   e.dataTransfer?.setData("text/plain", ticket.id); // Firefox won't start a drag without data
   if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-  dragging.value = ticket;
 }
 </script>
 
 <template>
-  <RouterLink class="card" :class="{ pending: moving }" :to="ticketPath(ticket.id)" :draggable="movable ? 'true' : 'false'"
+  <RouterLink class="card" :class="{ pending: moving, local: !!local }" :to="ticketPath(ticket.id)"
+    :draggable="movable ? 'true' : 'false'" :title="local ? LOCAL_TITLE : undefined"
     @dragstart="start" @dragend="dragging = null">
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>
@@ -37,5 +47,6 @@ function start(e: DragEvent) {
       <span v-if="waiting.length" class="pill wait">waits on {{ waiting.join(", ") }}</span>
       <span v-if="moving" class="pill moving">moving…</span>
     </div>
+    <div v-if="local" class="card-local">Not pushed: {{ local }}</div>
   </RouterLink>
 </template>

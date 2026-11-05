@@ -6,7 +6,7 @@ import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
-import { fieldValue, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
+import { fieldValue, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const id = String(route.params.id); // App keys views by path, so a new ID is a new view
@@ -49,6 +49,8 @@ const blocks = computed(() => {
   const tk = t.value;
   return tk ? sortedTickets.value.filter((x) => x.depends_on.includes(tk.id)).map((x) => x.id) : [];
 });
+// local says how the user's clone has the ticket, when that isn't pushed.
+const local = computed(() => (t.value ? localText(t.value, b.value.local?.remote) : ""));
 const problems = computed(() => b.value.problems.filter((p) => p.path === t.value?.path));
 
 // history is the ticket's events, newest first, each with a line saying what
@@ -85,6 +87,9 @@ const fields = computed((): [string, string][] => {
   <article v-else class="ticket">
     <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
     <h1>{{ t.title || "(no title)" }}</h1>
+    <div v-if="local" class="banner warn local">
+      Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
+    </div>
     <div v-if="problems.length" class="banner warn">
       <ul><li v-for="(p, i) in problems" :key="i">{{ p.msg }}</li></ul>
     </div>
