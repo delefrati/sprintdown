@@ -202,20 +202,39 @@ func (r *Repo) WithRemote() string {
 	return bare
 }
 
-// runGit runs git isolated from the user's own git config, so hooks, signing and
+// Git runs git in dir, isolated like Repo.Git, and returns its trimmed output.
+// Use it for folders that aren't a Repo, such as a second clone.
+func Git(t testing.TB, dir string, args ...string) string {
+	t.Helper()
+	return runGit(t, dir, args...)
+}
+
+// gitEnv isolates git from the user's own git config, so hooks, signing and
 // templates on the developer's machine can't change test results.
+var gitEnv = []string{
+	"GIT_CONFIG_GLOBAL=" + os.DevNull,
+	"GIT_CONFIG_NOSYSTEM=1",
+	"GIT_AUTHOR_NAME=" + GitName,
+	"GIT_AUTHOR_EMAIL=" + GitEmail,
+	"GIT_COMMITTER_NAME=" + GitName,
+	"GIT_COMMITTER_EMAIL=" + GitEmail,
+}
+
+// IsolateGit sets the same isolation in the test's environment, for code under
+// test that runs git itself. It uses t.Setenv, so the test can't be parallel.
+func IsolateGit(t testing.TB) {
+	t.Helper()
+	for _, kv := range gitEnv {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+}
+
 func runGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME="+GitName,
-		"GIT_AUTHOR_EMAIL="+GitEmail,
-		"GIT_COMMITTER_NAME="+GitName,
-		"GIT_COMMITTER_EMAIL="+GitEmail,
-	)
+	cmd.Env = append(os.Environ(), gitEnv...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("testrepo: git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
