@@ -25,7 +25,8 @@ Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use on
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
 **Current sprint:** the sprint whose `start` ≤ today ≤ `end`. If there is none, use the
-next sprint that starts after today, and say so.
+next sprint that starts after today, and say so. If there's no next sprint either, say so
+and ask the user to run `/next-sprint` to create one, then stop.
 
 ## 3. Choose the ticket
 
@@ -40,8 +41,20 @@ Otherwise, pick in this order:
    - Skip tickets owned by someone other than the user. Owners are git host handles. Get
      the user's handle from `gh api user -q .login` if that works, or ask.
    - Prefer a ticket that other open tickets depend on. Break ties by the lowest number.
-3. **Nothing ready:** say so, list the blocked tickets and what each one waits on, and stop.
-   Never pull a ticket from `backlog` without asking.
+3. **Nothing ready:** say so.
+   - If every ticket in the current sprint has a done status, say the sprint is complete.
+   - Otherwise, list the blocked tickets and what each one waits on.
+
+   Then ask the user which of these to do. Offer only the ones that apply:
+   - **Add a ticket to this sprint:** list the ready backlog tickets, in the order above.
+     When the user picks one, change only its `sprint:` line to the current sprint, then
+     carry on from step 4 with it.
+   - **Start the planned sprint:** when a sprint after the current one is already in the
+     sprints file, ask the user to run `/next-sprint` to start it.
+   - **Create a new sprint:** when there's no planned sprint, ask the user to run
+     `/next-sprint` to plan one.
+
+   Never move a ticket out of `backlog` unless the user picked it.
 
 ## 4. Present it
 

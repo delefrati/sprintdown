@@ -1,0 +1,105 @@
+---
+description: Start the next sprintdown sprint - a planned one, or a new one with dates, goal and tickets
+argument-hint: "[goal]"
+---
+
+Start the next sprint. Arguments: $ARGUMENTS
+
+This works with any project whose tickets are in sprintdown's format. If the arguments are
+given, they're the goal of the sprint.
+
+## 1. Find the repos
+
+- **Tickets repo:** the folder with a `.board.yml`.
+  1. Try the current folder first.
+  2. Then look in its direct subfolders and in its sibling folders.
+  3. If more than one has a `.board.yml`, list them and ask which one.
+  4. If none does, say so and stop.
+- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
+  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
+  folder. Tickets and code may also share one repo.
+- **Rules:** read the `CLAUDE.md` of both repos and follow them for the rest of this command.
+
+## 2. Load the board
+
+Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+files. Never trust a ticket list from memory or from earlier in the conversation.
+
+- **Current sprint:** the sprint whose `start` ≤ today ≤ `end`.
+- **Planned sprint:** the first sprint whose `start` is after today.
+- **Last sprint:** the one with the highest number.
+- **Open ticket:** one whose status isn't in `done_statuses`.
+
+## 3. Start or create
+
+- **There's a planned sprint:** start it rather than adding another. Its dates come from
+  step 4, and its tickets are reviewed in step 5.
+- **There's none:** create the next one, numbered after the last sprint.
+
+If the current sprint still has open tickets, say which ones. Ask whether to go ahead,
+with the next sprint starting when this one ends, or to stop.
+
+## 4. Dates
+
+- **The current sprint has no open tickets:** ask whether to close it early. Recommend yes:
+  - Set its `end` to today.
+  - The next sprint starts tomorrow. `/next` picks it up today already, because with no
+    current sprint it uses the next one to start.
+
+  If the user says no, the next sprint starts the day after the current one's `end`.
+- **No sprint is running:** the next sprint starts today.
+- **Starting a planned sprint:**
+  - Move its `start` to that day only if the day comes before its planned start.
+  - Keep its length by moving its `end` by the same number of days.
+  - Keep its dates as they are if the user prefers.
+- **Creating a sprint:**
+  - Its length is the same number of days as the last sprint, counting both its `start`
+    and `end`.
+  - With no sprints yet, ask, and suggest two weeks.
+
+## 5. Pick the tickets
+
+1. **Capacity:** use the points that reached a done status in the last finished sprint as a
+   guide, not a hard limit. With no finished sprint, don't set one.
+2. **Already in the sprint:** when starting a planned sprint, its tickets stay in unless the
+   user takes them out.
+3. **Carry over:** open tickets from the sprint that's ending come next. Ask about each one,
+   or about all of them together if there are many.
+4. **Candidates:** backlog tickets that are ready, meaning all their `depends_on` tickets are
+   done. Also include tickets that will be ready once other picked tickets are done.
+5. **Order:** put tickets that more open tickets depend on first, then the lowest number.
+6. **Owners:** include tickets owned by anyone, and show the owner.
+
+## 6. Propose it
+
+Show:
+- the sprint number, whether it's planned or new, its start and end dates, and whether the
+  current sprint closes early;
+- a goal:
+  - the arguments, if given;
+  - otherwise, for a planned sprint, the goal it already has;
+  - otherwise a one-line suggestion drawn from the picked tickets;
+- a table of the picked tickets: ID, title, points, owner, and why each one is in;
+- the total points against the capacity;
+- the ready tickets left out, and the blocked ones with what each waits on.
+
+Ask the user to confirm or change the dates, the goal and the tickets. Change nothing until
+they agree.
+
+## 7. Apply it
+
+- **New sprint:** add an entry to the sprints file with `number`, `start`, `end` and `goal`,
+  in the same format as the entries already there. Don't reformat the others.
+- **Planned sprint:** change only the lines that changed: `start:`, `end:` or `goal:`.
+- **Closing early:** change only the current sprint's `end:` line.
+- **Tickets:** change only the `sprint:` line of each ticket moved in or out. Leave
+  `status:` and the rest of the frontmatter alone.
+- **Check:** if a `sprintdown` binary is available, run `sprintdown check --repo <tickets
+  repo>` and fix what it reports.
+
+## 8. Finish
+
+1. Show the diff and propose the commit message `Sprint <n>: start` followed by the goal.
+2. **Wait for the user's go-ahead before every commit and push.** A go-ahead covers only
+   the diff that was shown.
+3. Then suggest running `/next` to start the first ticket.

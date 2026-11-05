@@ -57,13 +57,19 @@ run it on every push.
 tickets are in sprintdown's format:
 
 - `/next`: pick the next ready ticket of the current sprint, start it, and set it to done
-  when it's finished. `/next SPD-5` takes a specific ticket.
+  when it's finished. `/next SPD-5` takes a specific ticket. When the sprint has nothing
+  ready, it asks whether to add a backlog ticket to the sprint, or to start or create a
+  sprint with `/next-sprint`.
+- `/next-sprint`: start the next sprint. It either starts one already planned in the sprints
+  file or creates one. It proposes dates, a goal and tickets, and changes nothing until you
+  agree. `/next-sprint <goal>` sets the goal.
 
 They work in sessions opened in this repo. To have them in every project, link them into
 your user commands folder:
 
 ```sh
 ln -s "$PWD/.claude/commands/next.md" ~/.claude/commands/next.md
+ln -s "$PWD/.claude/commands/next-sprint.md" ~/.claude/commands/next-sprint.md
 ```
 
 ## License
