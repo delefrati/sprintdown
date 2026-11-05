@@ -42,11 +42,13 @@ with the next sprint starting when this one ends, or to stop.
 ## 4. Dates
 
 - **The current sprint has no open tickets:** ask whether to close it early. Recommend yes:
-  - Set its `end` to today.
-  - The next sprint starts tomorrow. `/next` picks it up today already, because with no
-    current sprint it uses the next one to start.
+  - Set its `end` to yesterday, and the next sprint starts today.
+  - If the current sprint started today, its `end` can't go earlier. Set it to today, and
+    the next sprint starts tomorrow.
 
-  If the user says no, the next sprint starts the day after the current one's `end`.
+  Either way, `/next` moves on to the next sprint at once, because the current one has no
+  open tickets left. If the user says no, the next sprint starts the day after the current
+  one's `end`.
 - **No sprint is running:** the next sprint starts today.
 - **Starting a planned sprint:**
   - Move its `start` to that day only if the day comes before its planned start.

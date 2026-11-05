@@ -24,9 +24,14 @@ This works with any project whose tickets are in sprintdown's format.
 Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
-**Current sprint:** the sprint whose `start` ≤ today ≤ `end`. If there is none, use the
-next sprint that starts after today, and say so. If there's no next sprint either, say so
-and ask the user to run `/next-sprint` to create one, then stop.
+**Current sprint:** the sprint whose `start` ≤ today ≤ `end`. Use the next sprint that
+starts after today instead, and say so, in either of these cases:
+- no sprint covers today;
+- every ticket in the sprint that covers today has a done status, and the next sprint is
+  already in the sprints file.
+
+If there's no sprint to use, say so and ask the user to run `/next-sprint` to create one,
+then stop.
 
 ## 3. Choose the ticket
 
