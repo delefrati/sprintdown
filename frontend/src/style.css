@@ -139,6 +139,11 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
 .owner-filter .clear { padding: 0 8px; font-size: 12px; }
 
+/* The New ticket form. */
+.new-ticket { display: grid; gap: 10px; max-width: 640px; }
+.new-ticket label { display: grid; gap: 4px; color: var(--muted); }
+.new-ticket input, .new-ticket select, .new-ticket textarea { color: inherit; }
+
 /* A field and its Edit button, or its edit box, on the ticket page. */
 .field-editor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .field-editor .value h1 { margin: 0; }

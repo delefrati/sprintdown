@@ -253,6 +253,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
+	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }

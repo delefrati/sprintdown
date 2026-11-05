@@ -202,6 +202,37 @@ func (w *Worktree) Commit(path, msg string) error {
 	return err
 }
 
+// CommitNew commits path, a file git doesn't track yet, and nothing else.
+// When the commit fails, the file is left untracked again.
+func (w *Worktree) CommitNew(path, msg string) error {
+	if _, err := Git(w.Dir, "add", "--", path); err != nil {
+		return err
+	}
+	if err := w.Commit(path, msg); err != nil {
+		_, _ = Git(w.Dir, "reset", "-q", "--", path)
+		return err
+	}
+	return nil
+}
+
+// RemoteHas says whether the remote's branch, as last fetched, has the file
+// at path in the worktree.
+func (w *Worktree) RemoteHas(path string) bool {
+	rel, err := filepath.Rel(w.Dir, path)
+	if err != nil {
+		return false
+	}
+	_, err = Git(w.Dir, "cat-file", "-e", w.tracking()+":"+filepath.ToSlash(rel))
+	return err == nil
+}
+
+// DropHead throws away the worktree's last commit, such as a new ticket
+// whose ID the remote took meanwhile. The commits before it stay.
+func (w *Worktree) DropHead() error {
+	_, err := Git(w.Dir, "reset", "-q", "--hard", "HEAD~1")
+	return err
+}
+
 // Head returns the hash of the worktree's HEAD.
 func (w *Worktree) Head() (string, error) {
 	return Git(w.Dir, "rev-parse", "HEAD")

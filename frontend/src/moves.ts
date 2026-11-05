@@ -13,13 +13,15 @@ export interface Notice {
   text: string;
 }
 
-// The server's answer to a move or an edit. ticket is the ticket as it is
-// now: after the change, or as someone else left it.
-interface ChangeAnswer {
+// The server's answer to a move, an edit or a new ticket. ticket is the
+// ticket as it is now: after the change, or as someone else left it.
+// id_taken is set when a new ticket's first ID was taken meanwhile.
+export interface ChangeAnswer {
   error?: string;
   ticket?: Ticket;
   commit?: string;
   problems?: Problem[];
+  id_taken?: string;
 }
 
 // Words say what a change is in its notices: failed, such as "Couldn't move
@@ -35,28 +37,36 @@ export interface Words {
 // in flight goes away only once the board has it. It answers null once the
 // change is made and pushed, or a notice saying why it isn't.
 export async function postChange(path: string, body: unknown, words: Words): Promise<Notice | null> {
+  return (await sendChange(path, body, words)).notice;
+}
+
+// sendChange is postChange that also returns the server's answer, when there
+// is one.
+export async function sendChange(path: string, body: unknown, words: Words):
+  Promise<{ notice: Notice | null; answer: ChangeAnswer | null }> {
   let res: Response;
   try {
     res = await post(path, body);
   } catch {
-    return { kind: "error", text: `${words.failed}: can't reach the sprintdown server. The board shows the ticket as it was last loaded.` };
+    return { answer: null, notice: { kind: "error", text: `${words.failed}: can't reach the sprintdown server. The board shows the ticket as it was last loaded.` } };
   }
   if (res.status === 401) {
     offline.value = NO_TOKEN;
-    return { kind: "error", text: `${words.failed}: the page doesn't have the server's current token.` };
+    return { answer: null, notice: { kind: "error", text: `${words.failed}: the page doesn't have the server's current token.` } };
   }
-  const ans: ChangeAnswer | null = await res.json().catch(() => null);
+  const answer: ChangeAnswer | null = await res.json().catch(() => null);
+  const notice = (n: Notice | null) => ({ answer, notice: n });
   try {
-    if (ans?.ticket) setTicket(ans.ticket);
+    if (answer?.ticket) setTicket(answer.ticket);
     await refreshBoard();
   } catch (err) {
-    return { kind: "error", text: `${words.failed}: the page couldn't show the answer: ${(err as Error).message}.` };
+    return notice({ kind: "error", text: `${words.failed}: the page couldn't show the answer: ${(err as Error).message}.` });
   }
-  if (res.ok) return null;
-  const why = ans?.error || `the server answered ${res.status} ${res.statusText}`;
-  if (ans?.commit) return { kind: "warn", text: `${words.done}, but it isn't pushed yet: ${why}. It goes out with the next change.` };
-  const problems = (ans?.problems ?? []).map((p) => p.msg);
-  return { kind: "error", text: `${words.failed}: ${why}${problems.length ? ": " + problems.join("; ") : ""}.` };
+  if (res.ok) return notice(null);
+  const why = answer?.error || `the server answered ${res.status} ${res.statusText}`;
+  if (answer?.commit) return notice({ kind: "warn", text: `${words.done}, but it isn't pushed yet: ${why}. It goes out with the next change.` });
+  const problems = (answer?.problems ?? []).map((p) => p.msg);
+  return notice({ kind: "error", text: `${words.failed}: ${why}${problems.length ? ": " + problems.join("; ") : ""}.` });
 }
 
 // whyHeld says why t can't be moved or edited, verb: the user's clone
@@ -71,8 +81,9 @@ export function whyHeld(t: Ticket, verb: string): string {
   return `it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}${held ? "; " + held : ""}). ` + how;
 }
 
-// notices maps a ticket ID to how its last move went wrong, until it's
-// dismissed or the ticket moves again.
+// notices maps a ticket ID to what the page says about its last change made
+// here, such as how a move went wrong, until it's dismissed or the ticket
+// moves again.
 export const notices = reactive(new Map<string, Notice>());
 
 // dragging is the ticket being dragged, which the drop targets need to know

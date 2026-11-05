@@ -65,12 +65,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report"]);
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report", "New ticket"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -92,14 +92,14 @@ describe("shell", () => {
     addPage(router, {
       name: "reports", path: "/reports",
       component: defineComponent({ render: () => h("p", { class: "reports" }, "Reports page") }),
-      nav: { label: "Reports", order: 60 },
+      nav: { label: "Reports", order: 70 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "Reports"]);
-    await wrapper.findAll("nav a")[5]!.trigger("click");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Reports"]);
+    await wrapper.findAll("nav a")[6]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -917,5 +917,82 @@ describe("the board's owner filter", () => {
     expect(router.currentRoute.value.fullPath).toBe("/board/backlog?owner=-");
     expect(wrapper.findAll(".card").length).toBe(0);
     expect(picks(wrapper)).toEqual(["@bo", "Unassigned*"]);
+  });
+});
+
+describe("new ticket", () => {
+  async function fill(wrapper: VueWrapper, fields: Record<string, string>) {
+    for (const [label, value] of Object.entries(fields)) {
+      const box = wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith(label))!.find("input, select, textarea");
+      await box.setValue(value);
+    }
+  }
+
+  it("sends the form, then opens the new ticket", async () => {
+    vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, ticket: { ...board.value!.tickets[1]!, id: "SPD-11" } }));
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-11" })));
+    const { wrapper, router } = await show("/new?sprint=2");
+    await fill(wrapper, { Title: "Fix: the crash", Status: "in-progress", Owner: "ana", Points: "3", "Depends on": "SPD-1, SPD-2", Body: "Steps." });
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/tickets", {
+      title: "Fix: the crash", status: "in-progress", sprint: "2", owner: "ana", points: 3, epic: "",
+      depends_on: ["SPD-1", "SPD-2"], body: "Steps.",
+    });
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-11");
+  });
+
+  it("says when the ID it first got was taken on the remote", async () => {
+    vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, id_taken: "SPD-11", ticket: { ...board.value!.tickets[1]!, id: "SPD-12" } }));
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-12" })));
+    const { wrapper, router } = await show("/new");
+    await fill(wrapper, { Title: "Mine" });
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-12");
+    expect(wrapper.find(".ticket .banner.warn span").text()).toBe("SPD-11 was taken on the remote meanwhile, so this ticket is SPD-12.");
+  });
+
+  it("opens a ticket made but not pushed yet, and says so", async () => {
+    vi.mocked(post).mockResolvedValue(answer(502, {
+      error: "committed in /cache/main but can't push: remote hung up", commit: "abc", pushed: false,
+      ticket: { ...board.value!.tickets[1]!, id: "SPD-11" },
+    }));
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-11" })));
+    const { wrapper, router } = await show("/new");
+    await fill(wrapper, { Title: "Mine" });
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-11");
+    expect(wrapper.find(".ticket .banner.warn").text()).toContain("Created the ticket, but it isn't pushed yet");
+  });
+
+  it("stays on the form and says what the checker found", async () => {
+    vi.mocked(post).mockResolvedValue(answer(422, {
+      error: "SPD-11: the ticket has problems",
+      problems: [{ path: "tickets/SPD-11.md", line: 8, msg: "depends_on: SPD-99 doesn't exist" }],
+    }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    const { wrapper, router } = await show("/new");
+    await fill(wrapper, { Title: "Bad", "Depends on": "SPD-99" });
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/new");
+    expect(wrapper.find(".new-ticket .banner.error").text())
+      .toBe("Couldn't create the ticket: SPD-11: the ticket has problems: depends_on: SPD-99 doesn't exist.");
+  });
+
+  it("starts in a sprint from the URL only when it's one to pick", async () => {
+    let { wrapper } = await show("/new?sprint=nope");
+    expect((wrapper.findAll(".new-ticket select")[1]!.element as HTMLSelectElement).value).toBe("1");
+    ({ wrapper } = await show("/new?sprint=backlog"));
+    expect((wrapper.findAll(".new-ticket select")[1]!.element as HTMLSelectElement).value).toBe("backlog");
+  });
+
+  it("starts in the current sprint, with the first status", async () => {
+    const { wrapper } = await show("/new");
+    const selects = wrapper.findAll(".new-ticket select").map((s) => (s.element as HTMLSelectElement).value);
+    expect(selects).toEqual(["todo", "1"]);
+    expect(wrapper.find('.new-ticket button[type="submit"]').attributes("disabled")).toBeDefined();
   });
 });

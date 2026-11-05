@@ -149,6 +149,9 @@ type moveResponse struct {
 	// SetAside is the ref that keeps commits set aside because they no
 	// longer apply on the remote.
 	SetAside string `json:"set_aside,omitempty"`
+	// IDTaken is set when a new ticket's first ID was taken on the remote
+	// meanwhile, so it got the next free one.
+	IDTaken string `json:"id_taken,omitempty"`
 }
 
 // fail is a move answer with only an error.
@@ -170,22 +173,12 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 // handleChange decodes and checks a change, a move or an edit as noun says,
 // then makes it.
 func (s *Server) handleChange(w http.ResponseWriter, r *http.Request, noun string) {
-	s.mu.Lock()
-	wt, why := s.wt, s.movesErr
-	s.mu.Unlock()
+	wt := s.openWorktree(w, "moves are off")
 	if wt == nil {
-		msg := "sprintdown's worktree isn't open"
-		if why != nil {
-			msg = why.Error()
-		}
-		writeJSON(w, http.StatusServiceUnavailable, moveResponse{Error: "moves are off: " + msg})
 		return
 	}
-
 	var req editRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
+	err := decode(w, r, 64<<10, &req)
 	var c change
 	if err == nil {
 		c, err = req.check(noun)
@@ -199,6 +192,30 @@ func (s *Server) handleChange(w http.ResponseWriter, r *http.Request, noun strin
 	defer s.moveMu.Unlock()
 	code, res := s.move(wt, r.PathValue("id"), c)
 	writeJSON(w, code, res)
+}
+
+// openWorktree returns the worktree changes are made in. While moves are
+// off, it answers why, after off, such as "moves are off", and returns nil.
+func (s *Server) openWorktree(w http.ResponseWriter, off string) *worktree.Worktree {
+	s.mu.Lock()
+	wt, why := s.wt, s.movesErr
+	s.mu.Unlock()
+	if wt == nil {
+		msg := "sprintdown's worktree isn't open"
+		if why != nil {
+			msg = why.Error()
+		}
+		writeJSON(w, http.StatusServiceUnavailable, moveResponse{Error: off + ": " + msg})
+	}
+	return wt
+}
+
+// decode reads a request's JSON body, of at most limit bytes, into v. A field
+// v doesn't have is an error.
+func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 // check reads the request's values for its field, in the form
@@ -243,24 +260,10 @@ func (req editRequest) check(noun string) (change, error) {
 // value is still what the page showed, edit one line, run the checker, commit,
 // push. Callers hold moveMu.
 func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResponse) {
-	// 1. Pull. Earlier commits that couldn't be pushed and now conflict are
-	// set aside, and the page has to look again.
-	err := wt.Pull()
-	if errors.Is(err, worktree.ErrConflict) {
-		s.notePull(nil) // setting them aside brings the worktree up to date
-		return s.setAside(wt, id, http.StatusConflict, "moves that weren't pushed earlier conflict with the remote", nil)
-	}
-	s.notePull(err)
-	if err != nil {
-		return fail(http.StatusBadGateway, "can't pull: %v", err)
-	}
-	st, err := s.refresh()
-	if err != nil {
-		return fail(http.StatusInternalServerError, "can't load the tickets: %v", err)
-	}
-	if st.cfg.Repo != wt.Repo {
-		// Never write anywhere but the worktree, such as the user's clone.
-		return fail(http.StatusInternalServerError, "the tickets loaded from %s, not the worktree", st.cfg.Repo)
+	// 1. Pull.
+	st, code, res := s.pullAndLoad(wt, id, wt.Pull)
+	if st == nil {
+		return code, res
 	}
 	t, ok := st.byID[id]
 	if !ok || !st.cfg.IDRegexp.MatchString(id) {
@@ -298,12 +301,12 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 
 	// 4. Run the checker on the changed file. Only problems the move adds stop
 	// it, so a ticket that already had one can still move.
-	moved, err := loadState(st.cfg)
+	added, err := problemsAdded(st, t.Path)
 	if err != nil {
 		undo()
-		return fail(http.StatusInternalServerError, "can't check the move: %v", err)
+		return fail(http.StatusInternalServerError, "can't check the %s: %v", c.noun, err)
 	}
-	if added := newProblems(st.problem, moved.problem, t.Path); len(added) > 0 {
+	if len(added) > 0 {
 		undo()
 		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", id, c.noun)
 		res.Problems = added
@@ -322,6 +325,44 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 		return s.answer(id, http.StatusOK, moveResponse{Commit: head})
 	}
 	return s.publish(wt, st, t.Path, id, c)
+}
+
+// pullAndLoad is a change's first step: pull, with pull, then load the
+// tickets from the worktree. Earlier commits that couldn't be pushed and now
+// conflict are set aside, and the page has to look again. st is nil when it
+// has answered instead, with code and res.
+func (s *Server) pullAndLoad(wt *worktree.Worktree, id string, pull func() error) (st *state, code int, res moveResponse) {
+	err := pull()
+	if errors.Is(err, worktree.ErrConflict) {
+		s.notePull(nil) // setting them aside brings the worktree up to date
+		code, res = s.setAside(wt, id, http.StatusConflict, "moves that weren't pushed earlier conflict with the remote", nil)
+		return nil, code, res
+	}
+	s.notePull(err)
+	if err != nil {
+		code, res = fail(http.StatusBadGateway, "can't pull: %v", err)
+		return nil, code, res
+	}
+	if st, err = s.refresh(); err != nil {
+		code, res = fail(http.StatusInternalServerError, "can't load the tickets: %v", err)
+		return nil, code, res
+	}
+	if st.cfg.Repo != wt.Repo {
+		// Never write anywhere but the worktree, such as the user's clone.
+		code, res = fail(http.StatusInternalServerError, "the tickets loaded from %s, not the worktree", st.cfg.Repo)
+		return nil, code, res
+	}
+	return st, 0, moveResponse{}
+}
+
+// problemsAdded runs the checker after a change to the file at rel, and
+// returns the problems the change adds there.
+func problemsAdded(before *state, rel string) ([]tickets.Problem, error) {
+	after, err := loadState(before.cfg)
+	if err != nil {
+		return nil, err
+	}
+	return newProblems(before.problem, after.problem, rel), nil
 }
 
 // publish pushes a committed move. If the push is rejected, it pulls, checks

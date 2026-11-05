@@ -1,0 +1,90 @@
+<script setup lang="ts">
+// The New ticket page: a form with the fields and an optional body. The server
+// takes the next free ID, writes the file, checks, commits and pushes, as for
+// a move (POST /api/tickets, see design.md). Once it's made, the ticket's page
+// opens, with a notice when its first ID was taken or it isn't pushed yet.
+import { computed, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { parseInput } from "../edits";
+import { notices, sendChange } from "../moves";
+import { loadedBoard as b } from "../store";
+import { sprintLabel, ticketPath } from "../tickets";
+
+const route = useRoute();
+const router = useRouter();
+
+// sprints are the ones a ticket can go in: those not closed, and Backlog.
+const sprints = computed(() => [
+  ...b.value.sprints.filter((s) => s.state !== "closed").map((s): [string, string] => [String(s.number), sprintLabel(String(s.number))]),
+  ["backlog", "Backlog"] as [string, string],
+]);
+
+// The sprint starts as the one in ?sprint=, as from a board, when it's one of
+// those, or else the current one.
+const asked = typeof route.query.sprint === "string" ? route.query.sprint : "";
+const current = b.value.current_sprint != null ? String(b.value.current_sprint) : "backlog";
+const startSprint = sprints.value.some(([v]) => v === asked) ? asked
+  : sprints.value.some(([v]) => v === current) ? current : "backlog";
+
+const form = ref({
+  title: "", status: b.value.statuses[0] ?? "", sprint: startSprint,
+  owner: "", points: "", epic: "", depends_on: "", body: "",
+});
+const busy = ref(false);
+const error = ref("");
+
+async function submit() {
+  error.value = "";
+  const f = form.value;
+  let points, deps;
+  try {
+    points = parseInput("points", f.points);
+    deps = parseInput("depends_on", f.depends_on);
+  } catch (err) {
+    error.value = (err as Error).message;
+    return;
+  }
+  busy.value = true;
+  try {
+    const { notice, answer } = await sendChange("/api/tickets", {
+      title: f.title, status: f.status, sprint: f.sprint, owner: f.owner, points, epic: f.epic,
+      depends_on: deps ?? [], body: f.body,
+    }, { failed: "Couldn't create the ticket", done: "Created the ticket" });
+    const id = answer?.ticket?.id;
+    // A ticket committed but not pushed yet is made: its page says so.
+    if (!id || notice?.kind === "error") {
+      error.value = notice?.text ?? "Couldn't create the ticket: the server's answer has no ticket.";
+      return;
+    }
+    if (notice) notices.set(id, notice);
+    else if (answer.id_taken) notices.set(id, { kind: "warn", text: `${answer.id_taken} was taken on the remote meanwhile, so this ticket is ${id}.` });
+    await router.push(ticketPath(id));
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <h1>New ticket</h1>
+  <form class="new-ticket" @submit.prevent="submit">
+    <label>Title <input v-model="form.title" required :disabled="busy"></label>
+    <label>Status
+      <select v-model="form.status" :disabled="busy">
+        <option v-for="s in b.statuses" :key="s" :value="s">{{ s }}</option>
+      </select>
+    </label>
+    <label>Sprint
+      <select v-model="form.sprint" :disabled="busy">
+        <option v-for="[v, label] in sprints" :key="v" :value="v">{{ label }}</option>
+      </select>
+    </label>
+    <label>Owner <input v-model="form.owner" :disabled="busy" placeholder="a handle, such as delefrati"></label>
+    <label>Points <input v-model="form.points" :disabled="busy" inputmode="decimal"></label>
+    <label>Epic <input v-model="form.epic" :disabled="busy"></label>
+    <label>Depends on <input v-model="form.depends_on" :disabled="busy" placeholder="SPD-1, SPD-2"></label>
+    <label>Body <textarea v-model="form.body" rows="8" :disabled="busy" placeholder="Markdown"></textarea></label>
+    <p v-if="error" class="banner error">{{ error }}</p>
+    <div><button type="submit" :disabled="busy || !form.title.trim()">{{ busy ? "Creating…" : "Create" }}</button></div>
+  </form>
+</template>

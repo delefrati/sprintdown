@@ -7,13 +7,16 @@ import FieldEditor from "../components/FieldEditor.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
 import type { EditField } from "../edits";
-import { whyHeld } from "../moves";
+import { notices, whyHeld } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { fieldValue, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const id = String(route.params.id); // App keys views by path, so a new ID is a new view
+// notice is what the page says about the ticket's last change made here, such
+// as a new ticket's ID that was taken (see NewTicketView).
+const notice = computed(() => notices.get(id));
 
 const t = shallowRef<TicketPage | null>(null); // last /api/tickets response
 const error = shallowRef("");
@@ -97,6 +100,12 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld
     <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
       <h1>{{ t.title || "(no title)" }}</h1>
     </FieldEditor>
+    <ul v-if="notice" class="notices">
+      <li :class="['banner', notice.kind]">
+        <span>{{ notice.text }}</span>
+        <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
+      </li>
+    </ul>
     <div v-if="local" class="banner warn local">
       Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
     </div>
