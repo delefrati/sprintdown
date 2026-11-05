@@ -14,15 +14,27 @@ This repo is the sprintdown code. Its design, docs and tickets live in the separ
 - **Stay generic.** Nothing specific to one team goes in the code. It goes in that team's
   `.board.yml`.
 
-## Checks
+## Definition of done
 
-Run all of these before calling a change done:
+A change, and the ticket it's for, is done only when all of these hold:
 
-```sh
-gofmt -l .        # must print nothing
-go vet ./...
-go test ./...
-```
+1. **Tests are made.** New or changed behaviour has tests, built with `internal/testrepo`.
+2. **Tests pass,** with every check below clean:
+
+   ```sh
+   gofmt -l .        # must print nothing
+   go vet ./...
+   go test ./...
+   ```
+
+3. **Review, scaled to the ticket's `points`:**
+   - **3 points or more:** run `/simplify` and put its fixes in, then run `/code-review`
+     and fix or answer each finding.
+   - **Less than 3 points:** run `/code-review low` only, and fix or answer each finding.
+   - **No ticket or no points:** count it as less than 3, unless the diff is over about
+     300 lines.
+
+After step 3 changes any code, run the checks in step 2 again.
 
 ## Commands
 
