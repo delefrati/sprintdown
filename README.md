@@ -10,7 +10,9 @@ through your own git. Burndown and velocity come from git history.
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also move cards.
 
-**Status:** early design, nothing usable yet. See [docs/design.md](docs/design.md).
+**Status:** early design, nothing usable yet.
+
+The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
 
 ## Build
 
