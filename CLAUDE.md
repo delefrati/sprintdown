@@ -22,7 +22,7 @@ A change, and the ticket it's for, is done only when all of these hold:
 2. **Tests pass,** with every check below clean:
 
    ```sh
-   gofmt -l .        # must print nothing
+   gofmt -l cmd internal   # must print nothing; not ".", which walks the module cache in .cache/
    go vet ./...
    ./test.sh         # in frontend/: npm run typecheck, npm test, the build; then go test ./...
    ```
