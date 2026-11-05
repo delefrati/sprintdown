@@ -36,11 +36,44 @@ func (s *Server) Pull() (aside string, err error) {
 	return aside, err
 }
 
+// FollowEvery is how often the server looks at the remote-tracking ref while
+// the page is open (see Follow). Reading it takes a few milliseconds.
+const FollowEvery = time.Second
+
+// Follow rebases sprintdown's worktree onto the remote-tracking ref when it
+// moved since the last pull or follow, as it does at once after a push or a
+// fetch from the user's clone. It's a pull without the fetch, so it needs no
+// network, and like a pull it sets aside what no longer applies. It does
+// nothing while a pull runs, or while moves are off. It leaves the last
+// pull's error on the board, since it didn't fetch, unless its own rebase
+// fails.
+func (s *Server) Follow() (aside string, err error) {
+	s.mu.Lock()
+	wt := s.wt
+	s.mu.Unlock()
+	if wt == nil || !s.pullMu.TryLock() {
+		return "", nil
+	}
+	defer s.pullMu.Unlock()
+	tracked, err := wt.Tracking()
+	if err != nil || tracked == s.followed {
+		return "", nil // a pull will report a missing ref
+	}
+	aside, err = s.rebase(wt)
+	if err != nil {
+		s.notePull(err)
+	}
+	return aside, err
+}
+
 // rebase is the rest of a pull, under the move lock: rebase onto what was
 // fetched, set aside what no longer applies, and reload if HEAD moved.
+// It notes the remote-tracking commit it rebased onto, so Follow only acts
+// when that moves again. Callers hold pullMu.
 func (s *Server) rebase(wt *worktree.Worktree) (aside string, err error) {
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
+	s.followed, _ = wt.Tracking()
 	before, _ := wt.Head()
 	err = wt.Rebase()
 	if errors.Is(err, worktree.ErrConflict) {
@@ -76,6 +109,18 @@ func (s *Server) notePull(err error) {
 // A server nobody is looking at doesn't fetch. report, if set, gets each
 // pull's result.
 func (s *Server) PullWhileWatched(ctx context.Context, interval time.Duration, report func(aside string, err error)) {
+	s.whileWatched(ctx, interval, interval, s.Pull, report)
+}
+
+// FollowWhileWatched follows the remote-tracking ref every interval while the
+// page has polled /api/board within watched (see Follow), until ctx is done.
+func (s *Server) FollowWhileWatched(ctx context.Context, interval, watched time.Duration, report func(aside string, err error)) {
+	s.whileWatched(ctx, interval, watched, s.Follow, report)
+}
+
+// whileWatched runs do every interval while the page has polled within
+// watched, and gives report what each run did.
+func (s *Server) whileWatched(ctx context.Context, interval, watched time.Duration, do func() (string, error), report func(aside string, err error)) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
@@ -84,10 +129,10 @@ func (s *Server) PullWhileWatched(ctx context.Context, interval time.Duration, r
 			return
 		case <-tick.C:
 		}
-		if time.Since(time.Unix(0, s.polled.Load())) > interval {
+		if time.Since(time.Unix(0, s.polled.Load())) > watched {
 			continue
 		}
-		aside, err := s.Pull()
+		aside, err := do()
 		if report != nil {
 			report(aside, err)
 		}

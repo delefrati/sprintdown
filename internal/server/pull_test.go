@@ -175,3 +175,86 @@ func TestPullEndpointPullsNow(t *testing.T) {
 		t.Errorf("after POST /api/pull the board shows SPD-1 %s, want review", b.Tickets[0].Status)
 	}
 }
+
+// pushFromClone commits tk in the user's own clone and pushes it, as a
+// person or an agent there would. That moves the clone's remote-tracking ref.
+func (e *moveEnv) pushFromClone(t *testing.T, tk testrepo.Ticket) {
+	t.Helper()
+	e.user.Ticket(tk)
+	e.user.Git("commit", "-qam", "clone: "+tk.ID+" "+tk.Status)
+	e.user.Git("push", "-q", "origin", "HEAD:main")
+}
+
+func TestFollowShowsPushesFromTheCloneWithoutAFetch(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromClone(t, ticket("SPD-1", "review", "1"))
+	// With the remote gone, a fetch would fail, so this shows none ran.
+	if err := os.Rename(e.bare, e.bare+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if aside, err := e.s.Follow(); aside != "" || err != nil {
+		t.Fatalf("Follow = %q, %v", aside, err)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "review" || b.PullError != "" {
+		t.Errorf("board shows SPD-1 %s, pull error %q; want review and none", b.Tickets[0].Status, b.PullError)
+	}
+}
+
+func TestFollowDoesNothingUntilTheRefMoves(t *testing.T) {
+	e := setupMove(t, nil)
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	before := e.s.state
+	e.s.mu.Unlock()
+	// A change only in another clone needs a fetch: following doesn't see it.
+	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
+	if _, err := e.s.Follow(); err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	after := e.s.state
+	e.s.mu.Unlock()
+	if after != before {
+		t.Error("Follow reloaded with the ref where the last pull left it")
+	}
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "review" {
+		t.Errorf("after the next pull the board shows SPD-1 %s, want review", b.Tickets[0].Status)
+	}
+}
+
+func TestFollowKeepsTheLastPullsError(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromClone(t, ticket("SPD-1", "review", "1"))
+	if err := os.Rename(e.bare, e.bare+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Pull(); err == nil {
+		t.Fatal("Pull worked with the remote gone")
+	}
+	if _, err := e.s.Follow(); err != nil {
+		t.Fatal(err)
+	}
+	if b := board(t, e.ts); b.Tickets[0].Status != "review" || !strings.Contains(b.PullError, "fetch") {
+		t.Errorf("board shows SPD-1 %s, pull error %q; want review and the failed fetch", b.Tickets[0].Status, b.PullError)
+	}
+}
+
+func TestFollowsWhileThePageIsOpen(t *testing.T) {
+	e := setupMove(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.s.FollowWhileWatched(ctx, 20*time.Millisecond, time.Minute, nil)
+	e.pushFromClone(t, ticket("SPD-1", "review", "1"))
+	deadline := time.Now().Add(5 * time.Second)
+	for board(t, e.ts).Tickets[0].Status != "review" {
+		if time.Now().After(deadline) {
+			t.Fatal("the board never showed the push from the clone")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

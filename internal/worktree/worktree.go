@@ -213,6 +213,13 @@ func (w *Worktree) Push() error {
 	return err
 }
 
+// Tracking returns the commit the remote-tracking ref of the branch is at.
+// A push or a fetch from the user's clone moves it at once, and reading it
+// needs no network.
+func (w *Worktree) Tracking() (string, error) {
+	return Git(w.Dir, "rev-parse", "-q", "--verify", w.tracking())
+}
+
 // tracking is the remote-tracking ref of the branch, which fetch updates.
 func (w *Worktree) tracking() string {
 	return "refs/remotes/" + w.Remote + "/" + w.Branch
