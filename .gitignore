@@ -1,0 +1,16 @@
+# build output
+/bin/
+/dist/
+
+# Go caches used by build.sh
+/.cache/
+
+# tests
+*.test
+*.out
+coverage.*
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
