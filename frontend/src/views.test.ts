@@ -1124,3 +1124,17 @@ describe("editing the body, edge cases", () => {
     expect(wrapper.find(".body-editor .banner").exists()).toBe(false);
   });
 });
+
+describe("problems from changes not pushed yet", () => {
+  it("are marked on the board and on the ticket page", async () => {
+    board.value = { ...testBoard(), problems: [
+      { path: "tickets/SPD-10.md", line: 7, msg: "depends_on: SPD-99 doesn't exist" },
+      { path: "tickets/SPD-1.md", line: 4, msg: 'status "doing" is not one of the configured statuses', local: true },
+    ] };
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.findAll("#banners details li").map((li) => li.find(".pill").exists())).toEqual([false, true]);
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1" })));
+    const page = await show("/ticket/SPD-1");
+    expect(page.wrapper.find(".ticket .banner.warn li").text()).toBe('status "doing" is not one of the configured statusesnot pushed');
+  });
+});

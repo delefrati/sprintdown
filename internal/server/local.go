@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"sprintdown/internal/check"
 	"sprintdown/internal/config"
 	"sprintdown/internal/tickets"
 	"sprintdown/internal/worktree"
@@ -44,8 +45,10 @@ type localView struct {
 // localFile is a ticket file as the user's clone has it, and how the clone
 // holds the change: committed, edited or new.
 type localFile struct {
-	how  worktree.CloneChange
-	data []byte // nil when the clone deleted it
+	how worktree.CloneChange
+	// problems are what loading the clone's file found, such as bad YAML.
+	problems []tickets.Problem
+	data     []byte // nil when the clone deleted it
 	// ticket is nil when it's deleted, isn't a ticket, or doesn't parse.
 	ticket *tickets.Ticket
 }
@@ -112,8 +115,8 @@ func readChanged(wt *worktree.Worktree, c worktree.Clone, cfg *config.Config) (m
 		case err != nil:
 			return nil, err
 		default:
-			t, _ := tickets.ParseFile(rel, data, cfg.IDRegexp)
-			changed[rel] = localFile{how: how, data: data, ticket: t}
+			t, problems := tickets.ParseFile(rel, data, cfg.IDRegexp)
+			changed[rel] = localFile{how: how, data: data, ticket: t, problems: problems}
 		}
 	}
 	return changed, nil
@@ -275,4 +278,44 @@ func (v *localView) json() *localJSON {
 		out.Error = strings.TrimSuffix(v.err.Error(), ".")
 	}
 	return out
+}
+
+// problemJSON is a problem on the board. Local is set when it comes from a
+// change in the user's clone that isn't pushed yet.
+type problemJSON struct {
+	tickets.Problem
+	Local bool `json:"local,omitempty"`
+}
+
+// problems are the checker's problems for the tickets as the board shows
+// them, shown: the remote's, with the clone's changes over them. For a file
+// the clone changed, what loading it found is the clone's. A problem the
+// remote's branch doesn't have comes from a change not pushed yet, and is
+// marked so. Moves still check against the remote's branch.
+func (v *localView) problems(st *state, shown []shownTicket) []problemJSON {
+	mark := func(ps []tickets.Problem, local func(tickets.Problem) bool) []problemJSON {
+		out := []problemJSON{}
+		for _, p := range ps {
+			out = append(out, problemJSON{Problem: p, Local: local(p)})
+		}
+		return out
+	}
+	if !v.onBranch() || len(v.changed) == 0 {
+		return mark(st.problem, func(tickets.Problem) bool { return false })
+	}
+	b := tickets.Board{Sprints: st.board.Sprints}
+	for _, t := range shown {
+		b.Tickets = append(b.Tickets, t.Ticket)
+	}
+	for _, p := range st.board.Problems {
+		if f, ok := v.changed[p.Path]; !ok || f.data == nil {
+			b.Problems = append(b.Problems, p)
+		}
+	}
+	for _, f := range v.changed {
+		b.Problems = append(b.Problems, f.problems...)
+	}
+	return mark(check.Run(st.cfg, &b), func(p tickets.Problem) bool {
+		return !slices.ContainsFunc(st.problem, func(q tickets.Problem) bool { return q.Path == p.Path && q.Msg == p.Msg })
+	})
 }

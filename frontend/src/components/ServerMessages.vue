@@ -51,6 +51,7 @@ const changed = computed(() => held.value.length);
         <ul>
           <li v-for="(p, i) in board.problems" :key="i">
             <code>{{ p.path + (p.line ? ":" + p.line : "") }}</code> {{ p.msg }}
+            <span v-if="p.local" class="pill wait">not pushed</span>
           </li>
         </ul>
       </details>

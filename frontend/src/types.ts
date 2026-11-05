@@ -95,6 +95,7 @@ export interface Problem {
   path: string;
   line: number; // 0 when unknown
   msg: string;
+  local?: boolean; // from a change in the user's clone not pushed yet
 }
 
 export interface Board {

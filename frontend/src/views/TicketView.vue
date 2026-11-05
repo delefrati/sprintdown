@@ -111,7 +111,9 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld
       Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
     </div>
     <div v-if="problems.length" class="banner warn">
-      <ul><li v-for="(p, i) in problems" :key="i">{{ p.msg }}</li></ul>
+      <ul>
+        <li v-for="(p, i) in problems" :key="i">{{ p.msg }}<span v-if="p.local" class="pill wait">not pushed</span></li>
+      </ul>
     </div>
     <dl class="fields">
       <dt>Status</dt>

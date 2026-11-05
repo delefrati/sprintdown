@@ -297,13 +297,13 @@ func headers(h http.Handler) http.Handler {
 // JSON shapes of the API.
 
 type boardJSON struct {
-	Name          string            `json:"name"`
-	Statuses      []string          `json:"statuses"`
-	DoneStatuses  []string          `json:"done_statuses"`
-	CurrentSprint *int              `json:"current_sprint"`
-	Sprints       []sprintJSON      `json:"sprints"`
-	Tickets       []ticketJSON      `json:"tickets"`
-	Problems      []tickets.Problem `json:"problems"`
+	Name          string        `json:"name"`
+	Statuses      []string      `json:"statuses"`
+	DoneStatuses  []string      `json:"done_statuses"`
+	CurrentSprint *int          `json:"current_sprint"`
+	Sprints       []sprintJSON  `json:"sprints"`
+	Tickets       []ticketJSON  `json:"tickets"`
+	Problems      []problemJSON `json:"problems"`
 	// Error is set when the files changed and could not be reloaded. The rest
 	// of the response is then the last good load.
 	Error string `json:"error,omitempty"`
@@ -411,7 +411,6 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		CurrentSprint: tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:       []sprintJSON{},
 		Tickets:       []ticketJSON{},
-		Problems:      st.problem,
 	}
 	if err != nil {
 		out.Error = err.Error()
@@ -427,9 +426,11 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 			Start: sp.Start.Format(time.DateOnly), End: sp.End.Format(time.DateOnly),
 		})
 	}
-	for _, t := range loc.shown(st.board.Tickets) {
+	shown := loc.shown(st.board.Tickets)
+	for _, t := range shown {
 		out.Tickets = append(out.Tickets, t.json())
 	}
+	out.Problems = loc.problems(st, shown)
 	out.Local = loc.json()
 	writeJSON(w, http.StatusOK, out)
 }

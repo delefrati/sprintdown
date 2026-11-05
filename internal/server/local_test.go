@@ -313,3 +313,60 @@ func TestShellArg(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardChecksTheTicketsAsItShowsThem(t *testing.T) {
+	e := setupMove(t, nil)
+	// A new file in the clone that takes SPD-1's ID.
+	touch(t, e.user, "tickets/SPD-9.md", ticket("SPD-1", "todo", "1").Render())
+	dups := 0
+	b := board(t, e.ts)
+	for _, p := range b.Problems {
+		if strings.Contains(p.Msg, "id SPD-1 is also used by") {
+			dups++
+			if !p.Local {
+				t.Errorf("%+v isn't marked as not pushed", p)
+			}
+		}
+	}
+	if dups == 0 {
+		t.Fatalf("problems %+v, want SPD-1's ID used twice", b.Problems)
+	}
+
+	// Fixing it in the clone clears it.
+	if err := os.Remove(filepath.Join(e.user.Dir, "tickets", "SPD-9.md")); err != nil {
+		t.Fatal(err)
+	}
+	if b := board(t, e.ts); len(b.Problems) != 0 {
+		t.Errorf("problems %+v after the fix, want none", b.Problems)
+	}
+}
+
+func TestBoardListsTheClonesProblemNotThePushedOne(t *testing.T) {
+	e := setupMove(t, nil)
+	touch(t, e.user, "tickets/SPD-1.md", ticket("SPD-1", "doing", "1").Render())
+	b := board(t, e.ts)
+	if len(b.Problems) != 1 || !strings.Contains(b.Problems[0].Msg, `"doing"`) || !b.Problems[0].Local {
+		t.Errorf("problems %+v, want the clone's bad status, marked not pushed", b.Problems)
+	}
+	touch(t, e.user, "tickets/SPD-2.md", "---\nid: [SPD-2\n---\n")
+	found := false
+	for _, p := range board(t, e.ts).Problems {
+		found = found || (p.Path == "tickets/SPD-2.md" && p.Local)
+	}
+	if !found {
+		t.Error("the clone's file that doesn't parse has no problem on the board")
+	}
+}
+
+func TestPushedProblemsArentMarked(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromElsewhere(t, ticket("SPD-2", "doing", "1"))
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, e.user, "tickets/SPD-1.md", ticket("SPD-1", "done", "1").Render()) // a change, but a good one
+	b := board(t, e.ts)
+	if len(b.Problems) != 1 || b.Problems[0].Local {
+		t.Errorf("problems %+v, want SPD-2's pushed one, not marked", b.Problems)
+	}
+}
