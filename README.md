@@ -23,6 +23,7 @@ You need Docker. You don't need Node or Go.
 ./build.sh            # native binary for this machine -> bin/sprintdown
 ./test.sh             # all the checks: the page's type check and tests, then the Go tests
 ./serve.sh            # build, then restart the board in the background (see below)
+./dev.sh              # serve.sh, then the page's dev server with hot reload (see below)
 ./test.sh -run TestX -v ./internal/...   # only the page build, then go test with these; name the packages too
 ```
 
@@ -68,6 +69,35 @@ it is now. `--no-push` keeps the commits local.
 It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints
 carries a token, and the API answers only requests that carry it. The token is kept across
 restarts, readable only by you, so an open page keeps working; `--new-token` makes a new one.
+
+## Work on the page
+
+```sh
+./dev.sh                         # serve.sh, then the page's dev server, in the foreground
+./dev.sh --repo X --no-push      # any arguments go to serve.sh
+SPRINTDOWN_DEV_PORT=5174 ./dev.sh
+./dev.sh stop                    # stop serve, as ./serve.sh stop does
+```
+
+`dev.sh` runs `serve.sh`, then Vite's dev server in the `node` image, and prints a URL on
+port 5173 with the token. Open that one: an edit to a `.vue` or `.css` file in
+`frontend/src` shows in the browser at once, without a reload. An edit to a `.ts` module
+that no component holds, such as `store.ts`, reloads the page. The dev server forwards
+`/api` to `serve`, so the board, moves and charts work as on the real page. Ctrl-C stops the
+dev server; `serve` keeps running, as after `serve.sh`. After a change to the Go code, run
+`./serve.sh` in another terminal, with the arguments you gave `dev.sh`: the dev page keeps
+working, since the port and the token stay.
+
+The dev page runs without `serve`'s CSP, since hot reload adds `<style>` tags. So something
+the CSP blocks, such as a style added at runtime, works there but not on the real page:
+check a change on the URL `serve.sh` prints before calling it done.
+
+`serve` checks every request's Host and Origin (see above). The dev server makes a request
+from its own page look like one from `serve`'s page, and passes any other through as it
+came, so `serve` still turns it away. It approves no CORS preflight, so other pages, even
+ones on localhost, can't send the token header through it. The dev server's container
+shares this machine's network, so on macOS and Windows, Docker Desktop needs host
+networking turned on.
 
 ## Check tickets
 

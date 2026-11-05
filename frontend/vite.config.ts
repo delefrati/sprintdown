@@ -4,6 +4,7 @@
 // server's CSP, default-src 'self'. See design.md, Tech.
 import { defineConfig, type Plugin } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { devServer } from "./devproxy.ts";
 
 // noInline fails the build, before anything is written, if its HTML has
 // anything inline that the CSP would block in the browser: a script, a
@@ -30,6 +31,8 @@ function noInline(): Plugin {
 
 export default defineConfig({
   plugins: [vue(), noInline()],
+  // In the dev loop (dev.sh), /api goes to the sprintdown serve at SPRINTDOWN_API.
+  server: process.env.SPRINTDOWN_API ? devServer(process.env.SPRINTDOWN_API) : {},
   build: {
     outDir: "../internal/server/web/dist",
     emptyOutDir: true,

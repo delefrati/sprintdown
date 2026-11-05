@@ -8,16 +8,8 @@ source scripts/docker.sh
 GO_IMAGE="golang:1.27"
 
 go_docker() {
-  local opts=()
-  while [ $# -gt 0 ] && [ "$1" != "--" ]; do
-    opts+=("$1")
-    shift
-  done
-  if [ "${1:-}" != "--" ] || [ $# -lt 2 ]; then
-    echo "go_docker: usage: go_docker [docker options...] -- <command> [args...]" >&2
-    return 2
-  fi
-  shift
+  local opts=() cmd=()
+  split_docker_args go_docker "$@" || return
 
   mkdir -p .cache/go-build .cache/go-mod
 
@@ -26,5 +18,5 @@ go_docker() {
     -e GOMODCACHE=/src/.cache/go-mod \
     ${opts[@]+"${opts[@]}"} \
     "$GO_IMAGE" \
-    "$@"
+    "${cmd[@]}"
 }

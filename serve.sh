@@ -8,13 +8,14 @@
 #
 # With no --repo, it serves ../sprintdown-docs when that's checked out next to this repo.
 # It only ever stops the server it started itself, from .cache/serve.pid. Its output
-# is in .cache/serve.log.
+# is in .cache/serve.log, and the URL it prints, with the token, in .cache/serve.url.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 mkdir -p .cache
 pidfile=.cache/serve.pid
 log=.cache/serve.log
+urlfile=.cache/serve.url
 
 # ours prints the PID of the server this script started, if it's still running.
 ours() {
@@ -42,7 +43,7 @@ stop() {
     fi
     echo "stopped the server ($pid)"
   fi
-  rm -f "$pidfile"
+  rm -f "$pidfile" "$urlfile"
 }
 
 if [ "${1:-}" = stop ]; then
@@ -74,10 +75,13 @@ chmod 600 "$log"
 
 # Wait for the URL it prints, or for it to stop.
 for _ in $(seq 150); do
-  if grep -q '^Open http' "$log"; then
+  if line=$(grep -m1 '^Open http' "$log"); then
     grep -v '^Open http' "$log" || true
     echo
-    echo "$(grep '^Open http' "$log")"
+    echo "$line"
+    # Just the URL, for dev.sh. The line goes on with a hint, such as (Ctrl+C to stop).
+    read -r _ url _ <<<"$line"
+    (umask 077 && echo "$url" >"$urlfile")
     exit 0
   fi
   if [ -s "$pidfile" ] && ! ours >/dev/null; then
