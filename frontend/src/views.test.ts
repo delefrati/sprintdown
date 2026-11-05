@@ -290,6 +290,35 @@ describe("ticket page", () => {
     expect(vi.mocked(api).mock.calls.filter(([p]) => p === "/api/tickets/SPD-1")).toHaveLength(2);
   });
 
+  it("lists the ticket's history, newest first", async () => {
+    const ago = (h: number) => new Date(Date.now() - h * 3600 * 1000).toISOString();
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({
+      id: "SPD-1",
+      history: [
+        { commit: "a1", time: ago(50), author: "Ana", kind: "created",
+          changes: [{ field: "status", from: null, to: "todo" }], fields: { status: "todo" } },
+        { commit: "b2", time: ago(3), author: "Bo", kind: "changed",
+          changes: [{ field: "status", from: "todo", to: "in-progress" }, { field: "depends_on", from: null, to: ["SPD-2"] }],
+          fields: { status: "in-progress", depends_on: ["SPD-2"] } },
+      ],
+    })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.findAll(".history li").map((li) => li.text())).toEqual([
+      "status todo → in-progress, depends_on — → SPD-2 by Bo, 3 hours ago",
+      "Created by Ana, 2 days ago",
+    ]);
+  });
+
+  it("says when there's no history", async () => {
+    vi.mocked(api).mockResolvedValueOnce(answer(200, ticketPage({ id: "SPD-1", history_error: "history: git rev-parse HEAD: not a git repository" })));
+    let { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.find(".history").exists()).toBe(false);
+    expect(wrapper.text()).toContain("No history: history: git rev-parse HEAD: not a git repository");
+    vi.mocked(api).mockResolvedValueOnce(answer(200, ticketPage({ id: "SPD-1" })));
+    ({ wrapper } = await show("/ticket/SPD-1"));
+    expect(wrapper.text()).toContain("Not committed yet.");
+  });
+
   it("says why it couldn't load the ticket", async () => {
     vi.mocked(api).mockResolvedValue(answer(404, { error: "no ticket SPD-77" }));
     const { wrapper } = await show("/ticket/SPD-77");

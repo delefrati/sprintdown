@@ -96,7 +96,7 @@ func Open(repo, remote, branch, cacheDir string) (*Worktree, error) {
 	}
 	// -f: the cache folder may have been deleted while git still lists the
 	// worktree. git then refuses to add it again without -f.
-	if _, err := git(repo, "worktree", "add", "-q", "-f", "--detach", w.Dir, w.tracking()); err != nil {
+	if _, err := Git(repo, "worktree", "add", "-q", "-f", "--detach", w.Dir, w.tracking()); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -114,9 +114,9 @@ func (w *Worktree) Pull() error {
 	if err := w.fetch(); err != nil {
 		return err
 	}
-	if _, err := git(w.Dir, "rebase", "-q", w.tracking()); err != nil {
+	if _, err := Git(w.Dir, "rebase", "-q", w.tracking()); err != nil {
 		if w.rebasing() {
-			_, _ = git(w.Dir, "rebase", "--abort")
+			_, _ = Git(w.Dir, "rebase", "--abort")
 		}
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
@@ -132,10 +132,10 @@ func (w *Worktree) SetAside() (string, error) {
 		return "", err
 	}
 	ref := "refs/sprintdown/unpushed/" + time.Now().UTC().Format("20060102T150405Z") + "-" + head[:min(7, len(head))]
-	if _, err := git(w.Dir, "update-ref", ref, head); err != nil {
+	if _, err := Git(w.Dir, "update-ref", ref, head); err != nil {
 		return "", err
 	}
-	if _, err := git(w.Dir, "reset", "-q", "--hard", w.tracking()); err != nil {
+	if _, err := Git(w.Dir, "reset", "-q", "--hard", w.tracking()); err != nil {
 		return "", err
 	}
 	return ref, nil
@@ -144,7 +144,7 @@ func (w *Worktree) SetAside() (string, error) {
 // Unpushed returns how many commits the worktree has that the remote's
 // branch, as last fetched, doesn't.
 func (w *Worktree) Unpushed() (int, error) {
-	out, err := git(w.Dir, "rev-list", "--count", w.tracking()+"..HEAD")
+	out, err := Git(w.Dir, "rev-list", "--count", w.tracking()+"..HEAD")
 	if err != nil {
 		return 0, err
 	}
@@ -154,13 +154,13 @@ func (w *Worktree) Unpushed() (int, error) {
 // Commit commits the file at path, an absolute path inside the worktree,
 // with msg, as the user's own git identity. Only that file goes in the commit.
 func (w *Worktree) Commit(path, msg string) error {
-	_, err := git(w.Dir, "commit", "-q", "-m", msg, "--", path)
+	_, err := Git(w.Dir, "commit", "-q", "-m", msg, "--", path)
 	return err
 }
 
 // Head returns the hash of the worktree's HEAD.
 func (w *Worktree) Head() (string, error) {
-	return git(w.Dir, "rev-parse", "HEAD")
+	return Git(w.Dir, "rev-parse", "HEAD")
 }
 
 // Push pushes the worktree's HEAD to the branch on the remote.
@@ -169,7 +169,7 @@ func (w *Worktree) Push() error {
 	if err != nil {
 		return err
 	}
-	_, err = git(w.clone, "push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
+	_, err = Git(w.clone, "push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
 	return err
 }
 
@@ -180,7 +180,7 @@ func (w *Worktree) tracking() string {
 
 // fetch updates the remote-tracking ref of the branch, from the user's clone.
 func (w *Worktree) fetch() error {
-	_, err := git(w.clone, "fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())
+	_, err := Git(w.clone, "fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())
 	return err
 }
 
@@ -193,7 +193,7 @@ func locate(repo, remote, branch, cacheDir string) (w *Worktree, common string, 
 	if strings.HasPrefix(branch, "-") {
 		return nil, "", fmt.Errorf("worktree: branch %q isn't a valid name", branch)
 	}
-	if _, err := git(repo, "check-ref-format", "refs/heads/"+branch); err != nil {
+	if _, err := Git(repo, "check-ref-format", "refs/heads/"+branch); err != nil {
 		return nil, "", fmt.Errorf("worktree: branch %q isn't a valid name", branch)
 	}
 
@@ -201,7 +201,7 @@ func locate(repo, remote, branch, cacheDir string) (w *Worktree, common string, 
 	if err != nil {
 		return nil, "", err
 	}
-	prefix, err := git(repo, "rev-parse", "--show-prefix")
+	prefix, err := Git(repo, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, "", err
 	}
@@ -238,11 +238,11 @@ func (w *Worktree) belongsTo(common string) bool {
 // progress, or edits that weren't committed. Commits are kept.
 func (w *Worktree) recover() error {
 	if w.rebasing() {
-		if _, err := git(w.Dir, "rebase", "--abort"); err != nil {
+		if _, err := Git(w.Dir, "rebase", "--abort"); err != nil {
 			return err
 		}
 	}
-	_, err := git(w.Dir, "reset", "-q", "--hard")
+	_, err := Git(w.Dir, "reset", "-q", "--hard")
 	return err
 }
 
@@ -263,7 +263,7 @@ func (w *Worktree) rebasing() bool {
 // gitPath runs git rev-parse for a path and returns it absolute, with symlinks
 // resolved, so paths can be compared.
 func gitPath(dir string, args ...string) (string, error) {
-	out, err := git(dir, append([]string{"rev-parse", "--path-format=absolute"}, args...)...)
+	out, err := Git(dir, append([]string{"rev-parse", "--path-format=absolute"}, args...)...)
 	if err != nil {
 		return "", err
 	}
@@ -281,8 +281,10 @@ func gitPath(dir string, args ...string) (string, error) {
 // prompt nobody answers, fails the step instead of stalling every later move.
 var Timeout = 2 * time.Minute
 
-// git runs the user's own git in dir and returns its trimmed output.
-func git(dir string, args ...string) (string, error) {
+// Git runs the user's own git in dir and returns its trimmed output, with
+// the time limit above. Other packages that read the repo, such as history,
+// use it too.
+func Git(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)

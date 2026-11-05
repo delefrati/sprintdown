@@ -115,7 +115,7 @@ func TestWorksWhileTheUserIsOnTheSameBranch(t *testing.T) {
 	if got := user.Git("rev-parse", "main"); got != mainBefore {
 		t.Error("the user's main branch moved")
 	}
-	if _, err := git(w.Dir, "symbolic-ref", "-q", "HEAD"); err == nil {
+	if _, err := Git(w.Dir, "symbolic-ref", "-q", "HEAD"); err == nil {
 		t.Error("the worktree has a branch checked out, want a detached HEAD")
 	}
 }

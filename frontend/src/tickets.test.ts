@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byID, points, sprintLabel, ticketsByID, uniq, waitingOn } from "./tickets";
+import { byID, fieldValue, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
 import { ticket, testBoard } from "./testdata";
 
 describe("byID", () => {
@@ -43,5 +43,28 @@ describe("waitingOn", () => {
     const all = ticketsByID(b.tickets);
     const t = ticket({ depends_on: ["SPD-1", "SPD-2", "SPD-99"] });
     expect(waitingOn(b, t, all)).toEqual(["SPD-1", "SPD-99"]);
+  });
+});
+
+describe("timeAgo", () => {
+  const now = Date.parse("2026-11-06T12:00:00Z");
+  it.each([
+    ["2026-11-06T11:59:40Z", "just now"],
+    ["2026-11-06T11:55:00Z", "5 minutes ago"],
+    ["2026-11-06T09:00:00Z", "3 hours ago"],
+    ["2026-11-05T12:00:00Z", "yesterday"],
+    ["2026-11-04T10:00:00Z", "2 days ago"],
+    ["2026-10-20T12:00:00Z", "2 weeks ago"],
+  ])("%s is %s", (iso, want) => {
+    expect(timeAgo(iso, now)).toBe(want);
+  });
+});
+
+describe("fieldValue", () => {
+  it.each([
+    [null, "—"], ["", "—"], ["todo", "todo"], [3, "3"], [["SPD-1", "SPD-2"], "SPD-1, SPD-2"], [[], "—"],
+    [{ a: 1 }, '{"a":1}'], [false, "false"], [[{ url: "x" }], '[{"url":"x"}]'],
+  ])("%j is %s", (v, want) => {
+    expect(fieldValue(v)).toBe(want);
   });
 });

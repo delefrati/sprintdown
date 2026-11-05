@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -112,10 +113,10 @@ func Load(root, ticketsDir, sprintsFile string, id *regexp.Regexp) (*Board, erro
 			b.Problems = append(b.Problems, Problem{Path: rel, Msg: err.Error()})
 			continue
 		}
-		if _, _, ok := splitFrontmatter(data); !ok && !id.MatchString(strings.TrimSuffix(filepath.Base(f), ".md")) {
-			continue // not a ticket
+		if !IsTicket(rel, data, id) {
+			continue
 		}
-		t, problems := parseTicket(rel, data)
+		t, problems := Parse(rel, data)
 		b.Problems = append(b.Problems, problems...)
 		if t != nil {
 			b.Tickets = append(b.Tickets, *t)
@@ -219,8 +220,48 @@ func splitFrontmatter(data []byte) (fm, body []byte, ok bool) {
 	return rest[:end+1], rest[end+len("\n---\n"):], true
 }
 
-// parseTicket returns nil when the file can't be read as a ticket at all.
-func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
+// Fields is the ticket's frontmatter as values, one per field that's set:
+// strings, a number for points, a list for depends_on, and the decoded YAML
+// of the fields sprintdown doesn't know.
+func (t *Ticket) Fields() map[string]any {
+	m := map[string]any{}
+	str := func(name, v string) {
+		if v != "" {
+			m[name] = v
+		}
+	}
+	str("id", t.ID)
+	str("title", t.Title)
+	str("status", t.Status)
+	str("sprint", t.Sprint)
+	str("owner", t.Owner)
+	if t.Points != nil {
+		m["points"] = *t.Points
+	}
+	str("epic", t.Epic)
+	if len(t.DependsOn) > 0 {
+		m["depends_on"] = t.DependsOn
+	}
+	for k, v := range t.Extra {
+		m[k] = v
+	}
+	return m
+}
+
+// FieldOrder is the known fields, in the order the design's table has them.
+var FieldOrder = []string{"id", "title", "status", "sprint", "owner", "points", "epic", "depends_on"}
+
+// IsTicket says whether the .md file at rel, with data in it, is a ticket:
+// every one is, except one whose name doesn't match id and that has no
+// frontmatter, such as a README.md.
+func IsTicket(rel string, data []byte, id *regexp.Regexp) bool {
+	_, _, ok := splitFrontmatter(data)
+	return ok || id.MatchString(strings.TrimSuffix(path.Base(rel), ".md"))
+}
+
+// Parse reads one ticket file, at rel in the repo. It returns nil when the
+// file can't be read as a ticket at all.
+func Parse(rel string, data []byte) (*Ticket, []Problem) {
 	fm, body, ok := splitFrontmatter(data)
 	if !ok {
 		return nil, []Problem{{Path: rel, Line: 1, Msg: "no frontmatter: the file must start with a --- line and the frontmatter must end with one"}}

@@ -21,9 +21,24 @@ export interface Ticket {
   body?: string; // on /api/board only, for search
 }
 
-// TicketPage is /api/tickets/{id}: the ticket with its body as HTML.
+// HistoryEvent is one commit that created, changed or deleted a ticket file
+// (internal/history). A value is null when the field wasn't set.
+export interface HistoryEvent {
+  commit: string;
+  time: string;
+  author: string;
+  kind: "created" | "changed" | "deleted";
+  changes?: { field: string; from: unknown; to: unknown }[];
+  // fields is the whole frontmatter after the event, null once deleted.
+  fields: Record<string, unknown> | null;
+}
+
+// TicketPage is /api/tickets/{id}: the ticket with its body as HTML, and its
+// history, oldest first.
 export interface TicketPage extends Ticket {
   body_html: string;
+  history: HistoryEvent[];
+  history_error?: string;
 }
 
 export interface Problem {

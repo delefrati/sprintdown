@@ -20,7 +20,7 @@ export function ticket(fields: Partial<Ticket> = {}): Ticket {
 }
 
 export function ticketPage(fields: Partial<TicketPage> = {}): TicketPage {
-  return { ...ticket(fields), body_html: "<p>Body</p>", ...fields };
+  return { ...ticket(fields), body_html: "<p>Body</p>", history: [], ...fields };
 }
 
 // testBoard is a small repo: sprint 1 has a ticket in each column, one

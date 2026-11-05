@@ -32,6 +32,7 @@ import (
 
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
+	"sprintdown/internal/history"
 	"sprintdown/internal/tickets"
 	"sprintdown/internal/worktree"
 )
@@ -94,6 +95,9 @@ type Server struct {
 	// pullErr is why the last pull failed, nil when it worked. The board
 	// shows it, since the tickets are then as of an older pull.
 	pullErr error
+
+	// hist is the last history walked from git log.
+	hist historyCache
 
 	// polled is when the page last asked for the board, in Unix nanoseconds.
 	// The server pulls in the background only while the page is open.
@@ -225,6 +229,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	}
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
+	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	return headers(guard(addr, s.Token, mux))
 }
@@ -292,6 +297,11 @@ type ticketJSON struct {
 type ticketPageJSON struct {
 	ticketJSON
 	BodyHTML string `json:"body_html"`
+	// History is the ticket's events from git log, oldest first.
+	// HistoryError says why there are none, such as a clone that isn't a git
+	// repo.
+	History      []history.Event `json:"history"`
+	HistoryError string          `json:"history_error,omitempty"`
 }
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +358,7 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	out := ticketPageJSON{ticketJSON: toJSON(*t), BodyHTML: html.String()}
 	out.Body = ""
+	out.History, out.HistoryError = s.ticketHistory(st, t.Path)
 	writeJSON(w, http.StatusOK, out)
 }
 

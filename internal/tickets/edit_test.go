@@ -38,7 +38,7 @@ func TestSetField(t *testing.T) {
 // leaves every other line alone.
 func TestSetFieldAtParsedLines(t *testing.T) {
 	file := "---\nid: SPD-1\ntitle: \"A\"\nstatus: todo  # mine\nsprint: 07\nlabels: [ux]\n---\n\nBody.\n"
-	tk, problems := parseTicket("tickets/SPD-1.md", []byte(file))
+	tk, problems := Parse("tickets/SPD-1.md", []byte(file))
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
@@ -53,7 +53,7 @@ func TestSetFieldAtParsedLines(t *testing.T) {
 	if string(out) != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}
-	tk, _ = parseTicket("tickets/SPD-1.md", out)
+	tk, _ = Parse("tickets/SPD-1.md", out)
 	if tk.Status != "yes" || tk.Sprint != Backlog || tk.Extra["labels"] == nil {
 		t.Errorf("reads back as %+v", tk)
 	}

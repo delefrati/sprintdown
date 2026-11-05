@@ -83,3 +83,27 @@ export function searchText(t: Ticket): string {
   }
   return text;
 }
+
+// fieldValue shows a frontmatter value: "—" for none, a list of plain values
+// as its items, and other structured values as JSON.
+export function fieldValue(v: unknown): string {
+  if (v == null || v === "") return "—";
+  if (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")) return v.length ? v.join(", ") : "—";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+const units: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 24 * 3600], ["month", 30 * 24 * 3600], ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600], ["hour", 3600], ["minute", 60],
+];
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+// timeAgo says how long ago iso was, such as "2 days ago" or "just now".
+export function timeAgo(iso: string, now: number = Date.now()): string {
+  const secs = Math.round((new Date(iso).getTime() - now) / 1000);
+  for (const [unit, size] of units) {
+    if (Math.abs(secs) >= size) return relative.format(Math.trunc(secs / size), unit);
+  }
+  return "just now";
+}

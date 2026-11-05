@@ -6,7 +6,7 @@ import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
-import { ownerText, sprintLabel, sprintPath } from "../tickets";
+import { fieldValue, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const id = String(route.params.id); // App keys views by path, so a new ID is a new view
@@ -51,17 +51,27 @@ const blocks = computed(() => {
 });
 const problems = computed(() => b.value.problems.filter((p) => p.path === t.value?.path));
 
+// history is the ticket's events, newest first, each with a line saying what
+// changed.
+const history = computed(() =>
+  [...(t.value?.history ?? [])].reverse().map((e) => ({
+    ...e,
+    what: e.kind === "created" ? "Created" : e.kind === "deleted" ? "Deleted"
+      : (e.changes ?? []).map((c) => `${c.field} ${fieldValue(c.from)} → ${fieldValue(c.to)}`).join(", "),
+    ago: timeAgo(e.time),
+    when: new Date(e.time).toLocaleString(),
+  })));
+
 // fields are the rows below the title, after Status, which is a tag.
 const fields = computed((): [string, string][] => {
   const tk = t.value;
   if (!tk) return [];
-  const dash = (v: unknown) => (v === "" || v == null ? "—" : String(v));
   return [
     ["Sprint", sprintLabel(tk.sprint)],
-    ["Owner", dash(ownerText(tk.owner))],
-    ["Points", dash(tk.points)],
-    ["Epic", dash(tk.epic)],
-    ...Object.entries(tk.extra).map(([k, v]): [string, string] => [k, dash(typeof v === "object" ? JSON.stringify(v) : v)]),
+    ["Owner", fieldValue(ownerText(tk.owner))],
+    ["Points", fieldValue(tk.points)],
+    ["Epic", fieldValue(tk.epic)],
+    ...Object.entries(tk.extra).map(([k, v]): [string, string] => [k, fieldValue(v)]),
   ];
 });
 </script>
@@ -92,6 +102,15 @@ const fields = computed((): [string, string][] => {
     <DepList :ids="t.depends_on" />
     <h2>Blocks</h2>
     <DepList :ids="blocks" />
+    <h2>History</h2>
+    <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>
+    <ul v-else-if="history.length" class="history">
+      <li v-for="e in history" :key="e.commit">
+        <span class="what">{{ e.what }}</span>
+        <span class="muted">{{ " by " + e.author + ", " }}<time :datetime="e.time" :title="e.when">{{ e.ago }}</time></span>
+      </li>
+    </ul>
+    <p v-else class="muted">Not committed yet.</p>
     <hr>
     <!-- Rendered by the server from markdown, with raw HTML left out. -->
     <div class="markdown" v-html="t.body_html"></div>
