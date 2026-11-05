@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { epicRange, epics, epicSeries } from "./epics";
+import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
+import type { History } from "./types";
+
+const f = (status: string, epic: string, points: number, extra: Record<string, unknown> = {}) =>
+  ({ title: "T", status, sprint: "1", points, ...(epic ? { epic } : {}), ...extra });
+
+function history(): History {
+  return {
+    head: "abc",
+    tickets: [
+      // Done in filters.
+      ticket("SPD-1", [at(2, 9), f("todo", "filters", 2)], [at(3, 9), f("done", "filters", 2)]),
+      // Blocked: waits on SPD-3, which isn't done, and on SPD-99, which doesn't exist.
+      ticket("SPD-2", [at(2, 9), f("todo", "filters", 3, { depends_on: ["SPD-1", "SPD-3", "SPD-99"], sprint: "2" })]),
+      // Moved from search to filters on the 4th.
+      ticket("SPD-3", [at(2, 9), f("todo", "search", 5)], [at(4, 9), f("in-progress", "filters", 5)]),
+      // Deleted: not in any epic now.
+      ticket("SPD-4", [at(2, 9), f("todo", "search", 8)], [at(4, 12), null]),
+      // No epic, in the backlog.
+      ticket("SPD-5", [at(2, 9), f("todo", "", 1, { sprint: "backlog" })]),
+    ],
+  };
+}
+
+describe("epics", () => {
+  const all = epics(testBoard(), history());
+  const byName = (n: string) => all.find((e) => e.name === n)!;
+
+  it("lists each epic as pushed now, with the tickets without one last", () => {
+    expect(all.map((e) => [e.name, e.tickets.map((t) => t.id), e.doneTickets, e.donePoints, e.points])).toEqual([
+      ["filters", ["SPD-1", "SPD-2", "SPD-3"], 1, 2, 10],
+      ["", ["SPD-5"], 0, 0, 1],
+    ]);
+  });
+
+  it("counts a ticket that moved in the epic it's in now", () => {
+    expect(byName("search")).toBeUndefined(); // SPD-3 left it, SPD-4 was deleted
+    expect(byName("filters").tickets.find((t) => t.id === "SPD-3")!.status).toBe("in-progress");
+  });
+
+  it("lists the sprints it spans in the sprints file's order, then the backlog", () => {
+    expect(byName("filters").sprints).toEqual(["1", "2"]);
+    expect(byName("").sprints).toEqual(["backlog"]);
+  });
+
+  it("says what a ticket that isn't done waits on", () => {
+    expect(byName("filters").tickets.map((t) => [t.id, t.waitsOn])).toEqual([
+      ["SPD-1", []], ["SPD-2", ["SPD-3", "SPD-99"]], ["SPD-3", []],
+    ]);
+  });
+});
+
+describe("epicSeries", () => {
+  it("burns up from the first time a ticket was in the epic, following tickets that move", () => {
+    const h = history();
+    const r = epicRange(h, "filters", at(5))!;
+    expect(r).toEqual({ from: at(2, 9), to: at(5) });
+    const steps = epicSeries(testBoard(), h, "filters", r).map((p) => [p.time, p.scope, p.done, p.changed]);
+    expect(steps).toEqual([
+      [at(2, 9), 5, 0, []],
+      [at(3, 9), 5, 2, ["SPD-1"]],
+      [at(4, 9), 10, 2, ["SPD-3"]],
+      [at(5), 10, 2, []],
+    ]);
+    // In search, SPD-3 counts until it moved.
+    const search = epicSeries(testBoard(), h, "search", epicRange(h, "search", at(5))!).map((p) => [p.time, p.scope]);
+    expect(search).toEqual([[at(2, 9), 13], [at(4, 9), 8], [at(4, 12), 0], [at(5), 0]]);
+  });
+
+  it("has no range for an epic no ticket was ever in", () => {
+    expect(epicRange(history(), "nothing", at(5))).toBeNull();
+  });
+});

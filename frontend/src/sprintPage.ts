@@ -6,11 +6,20 @@ import { useRoute, useRouter } from "vue-router";
 import { sprintRange, type Range } from "./history";
 import { loadedBoard as b, useHistory } from "./store";
 import { sprintLabel } from "./tickets";
+import type { History } from "./types";
 
 // Blocker says why a page has nothing to show; muted for a wait.
 export interface Blocker {
   text: string;
   muted?: boolean;
+}
+
+// historyBlocker says why a page built on the history has nothing to show
+// while the history isn't loaded: it's loading, or it failed. A failed
+// refresh keeps the history already loaded.
+export function historyBlocker(history: History | null, error: string): Blocker | null {
+  if (history) return null;
+  return error ? { text: "Couldn't load the history. " + error } : { text: "Loading the history…", muted: true };
 }
 
 // pathOf is the page's route for a sprint, such as chartsPath.
@@ -52,10 +61,8 @@ export function useSprintHistory(pathOf: (sprint: string) => string) {
   });
 
   const blocker = computed((): Blocker | null => {
-    // A failed refresh keeps the history already loaded.
-    if (!history.value) {
-      return error.value ? { text: "Couldn't load the history. " + error.value } : { text: "Loading the history…", muted: true };
-    }
+    const waiting = historyBlocker(history.value, error.value);
+    if (waiting) return waiting;
     if (!sprint.value) return { text: "No sprint has started yet." };
     const s = sp.value, label = sprintLabel(sprint.value);
     if (!s) return { text: `There's no ${label} in the sprints file.` };

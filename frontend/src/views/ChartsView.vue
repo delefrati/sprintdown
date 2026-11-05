@@ -6,7 +6,7 @@ import BarChart from "../components/BarChart.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
-import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity } from "../charts";
+import { burnupLines, cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity } from "../charts";
 import { useSprintHistory } from "../sprintPage";
 import { loadedBoard as b } from "../store";
 import { chartsPath, formatTime, isDone, sprintLabel, ticketCount, ticketPath } from "../tickets";
@@ -20,10 +20,7 @@ const last = computed(() => series.value[series.value.length - 1]);
 const burndown = computed(() => [
   { name: "Remaining", cls: "remaining", points: series.value.map((p) => ({ time: p.time, value: p.remaining })) },
 ]);
-const burnup = computed(() => [
-  { name: "Scope", cls: "scope", points: series.value.map((p) => ({ time: p.time, value: p.scope })) },
-  { name: "Done", cls: "done", points: series.value.map((p) => ({ time: p.time, value: p.done })) },
-]);
+const burnup = computed(() => burnupLines(series.value));
 
 // The cumulative flow chart counts tickets or points, as chosen.
 const flowBy = ref<"tickets" | "points">("tickets");

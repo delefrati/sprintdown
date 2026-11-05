@@ -22,6 +22,11 @@ export function reportPath(sprint: string): string {
   return "/reports/sprint/" + encodeURIComponent(sprint);
 }
 
+// epicPath is an epic's report, or the list of epics for "".
+export function epicPath(epic: string): string {
+  return "/reports/epic" + (epic ? "/" + encodeURIComponent(epic) : "");
+}
+
 // sprintPath is where a sprint's tickets are listed: the backlog page for the
 // backlog, else the sprint's board.
 export function sprintPath(sprint: string): string {
@@ -103,11 +108,13 @@ export function ticketsByID(tickets: Ticket[]): Map<string, Ticket> {
   return m;
 }
 
-// waitingOn lists the tickets t depends on that don't exist or aren't done.
-export function waitingOn(b: Board, t: Ticket, all: Map<string, Ticket>): string[] {
-  return t.depends_on.filter((d) => {
-    const dep = all.get(d);
-    return !dep || !isDone(b, dep.status);
+// waitingOn lists the tickets in deps that don't exist or aren't done.
+// statusOf gives a ticket's status by ID, undefined when there's none, such
+// as the first ticket with that ID's (see ticketsByID).
+export function waitingOn(b: Board, deps: string[], statusOf: (id: string) => string | undefined): string[] {
+  return deps.filter((d) => {
+    const status = statusOf(d);
+    return status === undefined || !isDone(b, status);
   });
 }
 

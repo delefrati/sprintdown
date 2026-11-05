@@ -42,7 +42,7 @@ describe("waitingOn", () => {
     const b = testBoard();
     const all = ticketsByID(b.tickets);
     const t = ticket({ depends_on: ["SPD-1", "SPD-2", "SPD-99"] });
-    expect(waitingOn(b, t, all)).toEqual(["SPD-1", "SPD-99"]);
+    expect(waitingOn(b, t.depends_on, (id) => all.get(id)?.status)).toEqual(["SPD-1", "SPD-99"]);
   });
 });
 

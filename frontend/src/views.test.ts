@@ -64,12 +64,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report"]);
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -77,7 +77,8 @@ describe("shell", () => {
     const cases: [string, string][] = [
       ["/", ".columns"], ["/board", ".columns"], ["/board/2", ".columns"], ["/board/backlog", ".columns"],
       ["/backlog", "table.tickets"], ["/backlog?sprint=all&q=x", "table.tickets"],
-      ["/ticket/SPD-1", "article.ticket"], ["/no/such/page", ".columns"],
+      ["/ticket/SPD-1", "article.ticket"], ["/reports/epic", ".toolbar"], ["/reports/epic/x", ".toolbar"],
+      ["/no/such/page", ".columns"],
     ];
     for (const [path, view] of cases) {
       const { wrapper } = await show(path);
@@ -90,14 +91,14 @@ describe("shell", () => {
     addPage(router, {
       name: "reports", path: "/reports",
       component: defineComponent({ render: () => h("p", { class: "reports" }, "Reports page") }),
-      nav: { label: "Reports", order: 50 },
+      nav: { label: "Reports", order: 60 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Reports"]);
-    await wrapper.findAll("nav a")[4]!.trigger("click");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "Reports"]);
+    await wrapper.findAll("nav a")[5]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -654,5 +655,72 @@ describe("banners", () => {
     board.value = null;
     const { wrapper } = await show("/board");
     expect(wrapper.find("main").text()).toBe("Loading…");
+  });
+});
+
+describe("epic report page", () => {
+  // SPD-1 in filters, done; SPD-2 in filters, waiting on SPD-3, which is in
+  // search and open; SPD-4 moved from search to filters.
+  const history = (): History => ({
+    head: "h1",
+    tickets: [
+      historyTicket("SPD-1", [at(2, 9), { title: "One", status: "todo", sprint: "1", points: 2, epic: "filters" }],
+        [at(3, 9), { title: "One", status: "done", sprint: "1", points: 2, epic: "filters" }]),
+      historyTicket("SPD-2", [at(2, 9), { title: "Two", status: "todo", sprint: "2", points: 3, epic: "filters", depends_on: ["SPD-3"] }]),
+      historyTicket("SPD-3", [at(2, 9), { title: "Three", status: "in-progress", sprint: "1", points: 1, epic: "search" }]),
+      historyTicket("SPD-4", [at(2, 9), { title: "Four", status: "todo", sprint: "backlog", points: 5, epic: "search" }],
+        [at(4, 9), { title: "Four", status: "todo", sprint: "backlog", points: 5, epic: "filters" }]),
+      historyTicket("SPD-5", [at(2, 9), { title: "Five", status: "todo", sprint: "1" }]),
+    ],
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(at(5));
+    vi.mocked(api).mockImplementation(async (path) =>
+      (path === "/api/history" ? answer(200, history(), { ETag: '"h1"' }) : answer(304)));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const rows = (w: VueWrapper, sel: string) =>
+    w.findAll(sel + " tbody tr").map((r) => r.findAll("td").map((td) => td.text()));
+
+  it("lists every epic with its tickets, points and sprints", async () => {
+    const { wrapper } = await show("/reports/epic");
+    expect(rows(wrapper, "table.epics")).toEqual([
+      ["filters", "1 of 3", "2 of 10", "Sprint 1, Sprint 2, Backlog"],
+      ["search", "0 of 1", "0 of 1", "Sprint 1"],
+      ["No epic", "0 of 1", "0 of 0", "Sprint 1"],
+    ]);
+    expect(wrapper.find("table.epics a").attributes("href")).toBe("/reports/epic/filters");
+  });
+
+  it("shows an epic's burn-up, open tickets and blocked ones", async () => {
+    const { wrapper } = await show("/reports/epic/filters");
+    expect(wrapper.find(".sprint-info").text()).toContain("1 of 3 tickets · 2 of 10 points done");
+    expect(wrapper.find("svg[aria-label='Burn-up of the epic filters']").exists()).toBe(true);
+    expect(rows(wrapper, ".report .open")).toEqual([["SPD-4 Four", "todo", "Backlog", "5"]]);
+    expect(rows(wrapper, ".report .blocked")).toEqual([["SPD-2 Two", "todo", "Sprint 2", "3", "SPD-3"]]);
+    expect(wrapper.find(".report .blocked p").text()).toBe("Open tickets that depend on something that isn't done, 3 points.");
+  });
+
+  it("says so for an epic no ticket is in", async () => {
+    const { wrapper } = await show("/reports/epic/nothing");
+    expect(wrapper.text()).toContain("No ticket has been in the epic nothing.");
+  });
+
+  it("shows the burn-up of an epic every ticket has left", async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path !== "/api/history") return answer(304);
+      const h = history();
+      h.tickets[2] = historyTicket("SPD-3",
+        [at(2, 9), { title: "Three", status: "in-progress", sprint: "1", points: 1, epic: "search" }],
+        [at(4, 10), { title: "Three", status: "in-progress", sprint: "1", points: 1, epic: "filters" }]);
+      return answer(200, h, { ETag: '"h2"' });
+    });
+    const { wrapper } = await show("/reports/epic/search");
+    expect(wrapper.find("svg[aria-label='Burn-up of the epic search']").exists()).toBe(true);
+    expect(wrapper.find(".sprint-info").text()).toContain("0 of 0 tickets · 0 of 0 points done");
+    expect(wrapper.find(".report .open p").text()).toBe("No open tickets that can start.");
   });
 });

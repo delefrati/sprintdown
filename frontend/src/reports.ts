@@ -3,7 +3,7 @@
 // what it didn't finish, and who completed what. The sprint's time is its
 // chart range (see sprintRange): committed means in the sprint at its start,
 // completed means done at its end.
-import { doneFields, eventAt, fieldsAt, inSprint, pointsOf, timelines, type Fields, type Range, type Timeline } from "./history";
+import { doneFields, eventAt, fieldsAt, inSprint, latestFields, pointsOf, timelines, type Fields, type Range, type Timeline } from "./history";
 import { byID, roundPoints } from "./tickets";
 import type { Board, History } from "./types";
 
@@ -65,7 +65,7 @@ export function sprintReport(b: Board, h: History, sprint: string, r: Range): Sp
       const t = ticketOf(tl, end!);
       if (doneFields(b, end)) report.completed.push(t);
       else {
-        const latest = tl.events[tl.events.length - 1]?.fields ?? null;
+        const latest = latestFields(tl);
         report.unfinished.push({ ticket: t, status: String(end!.status ?? ""), now: latest ? String(latest.sprint ?? "") : null });
       }
     }

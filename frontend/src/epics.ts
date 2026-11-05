@@ -1,0 +1,97 @@
+// The epic report, from the tickets' history (/api/history) like the sprint
+// report and the charts, so it shows only what's pushed: every epic with its
+// tickets and points, done and total, and the sprints it spans; and for one
+// epic, its burn-up over time, its open tickets, and those blocked by
+// something in depends_on that isn't done. Tickets are in the epic their
+// frontmatter says at each time, so one that moved to another epic counts in
+// the old one until it moved, and in the new one after.
+import { series, type Point } from "./charts";
+import { doneFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
+import { byID, points, waitingOn } from "./tickets";
+import type { Board, History } from "./types";
+
+// EpicTicket is a ticket in an epic now.
+export interface EpicTicket {
+  id: string;
+  path: string;
+  title: string;
+  status: string;
+  sprint: string;
+  points: number;
+  done: boolean;
+  // waitsOn is what it depends on that doesn't exist or isn't done, for a
+  // ticket that isn't done itself.
+  waitsOn: string[];
+}
+
+// Epic is one epic's totals now. Its name is "" for the tickets without one.
+export interface Epic {
+  name: string;
+  tickets: EpicTicket[]; // by ID
+  points: number;
+  donePoints: number;
+  doneTickets: number;
+  // sprints are the sprints its tickets are in, in the sprints file's order,
+  // then any others, and then the backlog.
+  sprints: string[];
+}
+
+// epics is every epic, by name, with the tickets without one last. Tickets
+// are as last committed, and deleted ones are left out.
+export function epics(b: Board, h: History): Epic[] {
+  const now = timelines(h).flatMap((tl) => {
+    const f = latestFields(tl);
+    return f ? [{ id: tl.id, path: tl.path, f }] : [];
+  });
+  // The status by ID is the first ticket's with it by path, as on the board,
+  // whose tickets are in path order (see ticketsByID).
+  const statusOf = new Map<string, string>();
+  for (const t of [...now].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))) {
+    if (!statusOf.has(t.id)) statusOf.set(t.id, String(t.f.status ?? ""));
+  }
+
+  const groups = new Map<string, EpicTicket[]>();
+  for (const { id, path, f } of now.sort(byID)) {
+    const done = doneFields(b, f);
+    const deps = Array.isArray(f.depends_on) ? f.depends_on.map(String) : [];
+    const name = String(f.epic ?? "");
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name)!.push({
+      id, path, done,
+      title: String(f.title ?? ""),
+      status: String(f.status ?? ""),
+      sprint: String(f.sprint ?? ""),
+      points: pointsOf(f),
+      waitsOn: done ? [] : waitingOn(b, deps, (d) => statusOf.get(d)),
+    });
+  }
+
+  const order = new Map(b.sprints.map((s, i) => [String(s.number), i]));
+  const rank = (s: string) => (s === "backlog" ? Infinity : order.get(s) ?? order.size);
+  return [...groups].map(([name, tickets]): Epic => {
+    const done = tickets.filter((t) => t.done);
+    return {
+      name, tickets,
+      points: points(tickets),
+      donePoints: points(done),
+      doneTickets: done.length,
+      sprints: [...new Set(tickets.map((t) => t.sprint))].filter((s) => s !== "")
+        .sort((x, y) => rank(x) - rank(y) || x.localeCompare(y, undefined, { numeric: true })),
+    };
+  }).sort((x, y) => (x.name === "" ? 1 : y.name === "" ? -1 : x.name.localeCompare(y.name, undefined, { numeric: true })));
+}
+
+// epicRange is the time an epic's burn-up covers: from the first time a
+// ticket was in it to now. It's null for an epic no ticket was ever in.
+export function epicRange(h: History, epic: string, now: number): Range | null {
+  let from = Infinity;
+  for (const tl of timelines(h)) {
+    for (const e of tl.events) if (inEpic(e.fields, epic) && e.time < from) from = e.time;
+  }
+  return from === Infinity ? null : { from: Math.min(from, now), to: now };
+}
+
+// epicSeries is the epic's points and points done over r, for its burn-up.
+export function epicSeries(b: Board, h: History, epic: string, r: Range): Point[] {
+  return series(b, h, (f) => inEpic(f, epic), r);
+}

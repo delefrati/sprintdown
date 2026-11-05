@@ -13,14 +13,21 @@ interface Part {
   done: boolean;
 }
 
-function partOf(b: Board, f: Fields | null, sprint: string): Part | null {
-  if (!inSprint(f, sprint)) return null;
+// Member says whether a ticket, as of some time, counts in a series, such as
+// one sprint's.
+export type Member = (f: Fields | null) => boolean;
+
+const sprintMember = (sprint: string): Member => (f) => inSprint(f, sprint);
+
+function partOf(b: Board, f: Fields | null, member: Member): Part | null {
+  if (!member(f)) return null;
   return { points: pointsOf(f), done: doneFields(b, f) };
 }
 
 const samePart = (a: Part | null, b: Part | null) => a === b || (!!a && !!b && a.points === b.points && a.done === b.done);
 
-// Totals are a sprint's points and tickets, and how many of them are done.
+// Totals are the points and tickets in a sprint, or another series, and how
+// many of them are done.
 export interface Totals {
   scope: number; // points of the tickets in the sprint
   done: number; // points of those with a done status
@@ -48,7 +55,13 @@ export interface Point extends Totals {
 // burn-up is scope and done. At each time, only the tickets with an event
 // then are looked at again.
 export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Point[] {
-  const tls = timelines(h).filter((tl) => tl.events.some((e) => inSprint(e.fields, sprint)));
+  return series(b, h, sprintMember(sprint), r);
+}
+
+// series is sprintSeries for the tickets member picks at each time, such as
+// an epic's.
+export function series(b: Board, h: History, member: Member, r: Range): Point[] {
+  const tls = timelines(h).filter((tl) => tl.events.some((e) => member(e.fields)));
   const at = new Map<number, Set<number>>(); // time → the tickets with an event then
   tls.forEach((tl, i) => {
     for (const e of tl.events) {
@@ -56,12 +69,12 @@ export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Po
     }
   });
 
-  const parts = tls.map((tl) => partOf(b, fieldsAt(tl, r.from), sprint));
+  const parts = tls.map((tl) => partOf(b, fieldsAt(tl, r.from), member));
   const series: Point[] = [{ time: r.from, changed: [], ...totals(parts) }];
   for (const time of [...at.keys()].sort((x, y) => x - y)) {
     const changed: string[] = [];
     for (const i of at.get(time)!) {
-      const part = partOf(b, fieldsAt(tls[i]!, time), sprint);
+      const part = partOf(b, fieldsAt(tls[i]!, time), member);
       if (samePart(parts[i]!, part)) continue;
       parts[i] = part;
       changed.push(tls[i]!.id);
@@ -71,6 +84,15 @@ export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Po
   const last = series[series.length - 1]!;
   if (last.time < r.to) series.push({ ...last, time: r.to, changed: [] });
   return series;
+}
+
+// burnupLines are a burn-up chart's lines over a series: its points, and
+// points done.
+export function burnupLines(series: Point[]) {
+  return [
+    { name: "Scope", cls: "scope", points: series.map((p) => ({ time: p.time, value: p.scope })) },
+    { name: "Done", cls: "done", points: series.map((p) => ({ time: p.time, value: p.done })) },
+  ];
 }
 
 // Flow is the tickets and points in each status from time on, until the
@@ -133,7 +155,8 @@ export function velocity(b: Board, h: History, now: number): Velocity[] {
   return b.sprints.flatMap((s) => {
     const r = sprintRange(s, now);
     if (!r) return [];
-    const t = totals(tls.map((tl) => partOf(b, fieldsAt(tl, r.to), String(s.number))));
+    const member = sprintMember(String(s.number));
+    const t = totals(tls.map((tl) => partOf(b, fieldsAt(tl, r.to), member)));
     return [{ sprint: s, points: t.done, tickets: t.doneTickets }];
   });
 }
@@ -152,10 +175,11 @@ export interface Cycle {
 // status, with nothing tracked before, has none: it's in createdDone.
 export function cycleTimes(b: Board, h: History, sprint: string, r: Range): { cycles: Cycle[]; createdDone: string[] } {
   const first = b.statuses[0] ?? "";
+  const member = sprintMember(sprint);
   const cycles: Cycle[] = [];
   const createdDone: string[] = [];
   for (const tl of timelines(h)) {
-    if (!partOf(b, fieldsAt(tl, r.to), sprint)?.done) continue;
+    if (!partOf(b, fieldsAt(tl, r.to), member)?.done) continue;
     let start: number | null = null;
     let done = 0;
     let before: Fields | null = null;

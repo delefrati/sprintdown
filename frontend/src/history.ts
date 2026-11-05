@@ -81,6 +81,12 @@ export function fieldsAt(tl: Timeline, at: number): Fields | null {
   return eventAt(tl, at)?.fields ?? null;
 }
 
+// latestFields is the ticket's frontmatter as last committed, null once
+// deleted.
+export function latestFields(tl: Timeline): Fields | null {
+  return tl.events[tl.events.length - 1]?.fields ?? null;
+}
+
 // eventAt is the event that gives the ticket's state as of time at: the last
 // one, in branch order, that had landed by then.
 export function eventAt(tl: Timeline, at: number): Timeline["events"][number] | null {
@@ -90,5 +96,6 @@ export function eventAt(tl: Timeline, at: number): Timeline["events"][number] | 
 }
 
 export const inSprint = (f: Fields | null, sprint: string) => !!f && String(f.sprint ?? "") === sprint;
+export const inEpic = (f: Fields | null, epic: string) => !!f && String(f.epic ?? "") === epic;
 export const doneFields = (b: Board, f: Fields | null) => !!f && isDone(b, String(f.status ?? ""));
 export const pointsOf = (f: Fields | null) => (f && typeof f.points === "number" ? f.points : 0);

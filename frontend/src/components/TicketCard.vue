@@ -10,7 +10,7 @@ const { ticket } = defineProps<{ ticket: Ticket }>();
 
 const unknownStatus = computed(() => ticket.status !== "" && !loadedBoard.value.statuses.includes(ticket.status));
 const waiting = computed(() =>
-  isDone(loadedBoard.value, ticket.status) ? [] : waitingOn(loadedBoard.value, ticket, ticketIndex.value));
+  isDone(loadedBoard.value, ticket.status) ? [] : waitingOn(loadedBoard.value, ticket.depends_on, (id) => ticketIndex.value.get(id)?.status));
 
 // A ticket with no ID can't move, and one with a move in flight can't move
 // again until it's answered. One the user's clone changed can't move either,
