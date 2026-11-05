@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yuin/goldmark"
@@ -90,6 +91,13 @@ type Server struct {
 	// while moves are off; movesErr then says why, if OpenWorktree failed.
 	wt       *worktree.Worktree
 	movesErr error
+	// pullErr is why the last pull failed, nil when it worked. The board
+	// shows it, since the tickets are then as of an older pull.
+	pullErr error
+
+	// polled is when the page last asked for the board, in Unix nanoseconds.
+	// The server pulls in the background only while the page is open.
+	polled atomic.Int64
 }
 
 type state struct {
@@ -132,6 +140,9 @@ func (s *Server) current() (*state, string, error) {
 	tag := s.print
 	if s.err != nil {
 		tag += "\x00" + s.err.Error()
+	}
+	if s.pullErr != nil {
+		tag += "\x00pull: " + s.pullErr.Error()
 	}
 	sum := sha256.Sum256([]byte(tag))
 	return s.state, `"` + hex.EncodeToString(sum[:8]) + `"`, s.err
@@ -250,6 +261,9 @@ type boardJSON struct {
 	// Error is set when the files changed and could not be reloaded. The rest
 	// of the response is then the last good load.
 	Error string `json:"error,omitempty"`
+	// PullError is set when the last pull from the remote failed. The tickets
+	// are then as of the last pull that worked.
+	PullError string `json:"pull_error,omitempty"`
 }
 
 type sprintJSON struct {
@@ -281,6 +295,7 @@ type ticketPageJSON struct {
 }
 
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
+	s.polled.Store(time.Now().UnixNano())
 	st, etag, err := s.current()
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
@@ -301,6 +316,11 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		out.Error = err.Error()
 	}
+	s.mu.Lock()
+	if s.pullErr != nil {
+		out.PullError = s.pullErr.Error()
+	}
+	s.mu.Unlock()
 	for _, sp := range st.board.Sprints {
 		out.Sprints = append(out.Sprints, sprintJSON{
 			Number: sp.Number, Goal: sp.Goal,

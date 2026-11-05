@@ -43,6 +43,9 @@ export interface Board {
   // Set when the files changed and couldn't be reloaded. The rest is then
   // the last good load.
   error?: string;
+  // Set when the last pull from the remote failed. The tickets are then as
+  // of the last pull that worked.
+  pull_error?: string;
 }
 
 // A move changes a ticket's status or sprint (POST /api/tickets/{id}/move).

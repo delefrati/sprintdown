@@ -94,6 +94,29 @@ func warnIfNoPage(stderr io.Writer, built bool) {
 	}
 }
 
+// pullReporter says what the background pulls did: commits set aside, and
+// each time pulling stops or starts working again, not on every pull.
+func pullReporter(stderr io.Writer, branch string) func(aside string, err error) {
+	failing := ""
+	return func(aside string, err error) {
+		if aside != "" {
+			fmt.Fprintf(stderr, "serve: moves not pushed yet conflict with %s; they are kept at %s\n", branch, aside)
+		}
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		switch {
+		case msg == failing:
+		case msg != "":
+			fmt.Fprintf(stderr, "serve: can't pull %s, so the board shows it as of the last pull: %s\n", branch, msg)
+		default:
+			fmt.Fprintf(stderr, "serve: pulling %s works again\n", branch)
+		}
+		failing = msg
+	}
+}
+
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
@@ -127,6 +150,9 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if wt := srv.Worktree(); wt != nil {
+		go srv.PullWhileWatched(ctx, server.PullEvery, pullReporter(stderr, wt.Remote+"/"+wt.Branch))
+	}
 	hs := &http.Server{Handler: srv.Handler(addr), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()

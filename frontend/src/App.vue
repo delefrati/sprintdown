@@ -27,6 +27,10 @@ watchEffect(() => {
       <div v-if="board.error" class="banner error">
         The files changed but couldn't be reloaded: {{ board.error }}. Showing the last good load.
       </div>
+      <div v-if="board.pull_error" class="banner warn">
+        Can't pull the latest changes, so the board shows the branch as of the last pull that worked:
+        {{ board.pull_error.replace(/\.$/, "") }}. Retrying…
+      </div>
       <details v-if="board.problems.length" class="banner warn">
         <summary>
           {{ board.problems.length === 1 ? "1 problem in the tickets" : board.problems.length + " problems in the tickets" }}

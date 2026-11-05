@@ -258,6 +258,14 @@ describe("banners", () => {
     expect(wrapper.find(".banner.error").text()).toBe(NO_TOKEN);
   });
 
+  it("says when the server can't pull, so the board may be behind", async () => {
+    board.value = { ...testBoard(), pull_error: "can't fetch origin: could not read from remote." };
+    const { wrapper } = await show("/board");
+    expect(wrapper.find("#banners .banner.warn").text()).toBe(
+      "Can't pull the latest changes, so the board shows the branch as of the last pull that worked: " +
+      "can't fetch origin: could not read from remote. Retrying…");
+  });
+
   it("shows Loading until the first board arrives", async () => {
     board.value = null;
     const { wrapper } = await show("/board");

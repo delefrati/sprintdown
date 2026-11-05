@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -75,5 +76,21 @@ func TestWarnIfNoPage(t *testing.T) {
 	warnIfNoPage(&out, false)
 	if !strings.Contains(out.String(), "built without its page") || !strings.Contains(out.String(), "./build.sh") {
 		t.Errorf("without the page: %q", out.String())
+	}
+}
+
+func TestPullReporterSaysOnlyWhatChanged(t *testing.T) {
+	var out strings.Builder
+	report := pullReporter(&out, "origin/main")
+	report("", nil)
+	report("", errors.New("fetch: could not read from remote"))
+	report("", errors.New("fetch: could not read from remote"))
+	report("", nil)
+	report("refs/sprintdown/unpushed/1-abc", nil)
+	want := "serve: can't pull origin/main, so the board shows it as of the last pull: fetch: could not read from remote\n" +
+		"serve: pulling origin/main works again\n" +
+		"serve: moves not pushed yet conflict with origin/main; they are kept at refs/sprintdown/unpushed/1-abc\n"
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }

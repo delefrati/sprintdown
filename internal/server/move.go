@@ -145,9 +145,13 @@ func (req *moveRequest) normalize() error {
 func (s *Server) move(wt *worktree.Worktree, id string, req moveRequest) (int, moveResponse) {
 	// 1. Pull. Earlier commits that couldn't be pushed and now conflict are
 	// set aside, and the page has to look again.
-	if err := wt.Pull(); errors.Is(err, worktree.ErrConflict) {
+	err := wt.Pull()
+	if errors.Is(err, worktree.ErrConflict) {
+		s.notePull(nil) // setting them aside brings the worktree up to date
 		return s.setAside(wt, id, http.StatusConflict, "moves that weren't pushed earlier conflict with the remote", nil)
-	} else if err != nil {
+	}
+	s.notePull(err)
+	if err != nil {
 		return fail(http.StatusBadGateway, "can't pull: %v", err)
 	}
 	st, err := s.refresh()

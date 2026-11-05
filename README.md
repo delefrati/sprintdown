@@ -45,8 +45,10 @@ A binary built without the page still serves the API, and its page says to build
 ./bin/sprintdown serve --repo ../sprintdown-docs     # then open the URL it prints
 ```
 
-It shows the sprint board, a backlog with filters and search, and ticket pages. It picks up
-edits to the files without a restart. `--port` changes the port.
+It shows the sprint board, a backlog with filters and search, and ticket pages. The board
+shows the branch as it is on the remote: while the page is open, `serve` pulls every 30
+seconds, so changes pushed by anyone, including agents, show up on their own. Edits you
+haven't pushed yet don't show. `--port` changes the port.
 
 Drag a card to another column to change its status, or onto a sprint above the columns,
 including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.
