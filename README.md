@@ -80,6 +80,11 @@ tickets are in sprintdown's format:
 - `/next-sprint`: start the next sprint. It either starts one already planned in the sprints
   file or creates one. It proposes dates, a goal and tickets, and changes nothing until you
   agree. `/next-sprint <goal>` sets the goal.
+- `/plan-sprints`: plan the sprints after the current one without starting any. It adds
+  them to the sprints file, or reviews the ones already planned, and fills them with
+  backlog tickets in dependency order, up to the points recent sprints finished.
+  `/plan-sprints 3` plans three. Text after the number is the goal of a single sprint, or a
+  theme for several. It changes nothing until you agree.
 - `/whats-next`: show the current sprint, the ticket candidates in order (in progress, ready,
   blocked, and ready backlog tickets), and loose ends like uncommitted or unpushed work. It
   ends with the next step and the command to run for it, and changes nothing.
@@ -91,6 +96,7 @@ your user commands folder:
 ```sh
 ln -s "$PWD/.claude/commands/next.md" ~/.claude/commands/next.md
 ln -s "$PWD/.claude/commands/next-sprint.md" ~/.claude/commands/next-sprint.md
+ln -s "$PWD/.claude/commands/plan-sprints.md" ~/.claude/commands/plan-sprints.md
 ln -s "$PWD/.claude/commands/whats-next.md" ~/.claude/commands/whats-next.md
 ```
 

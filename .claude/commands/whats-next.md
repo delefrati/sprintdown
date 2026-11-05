@@ -89,5 +89,6 @@ End with the single next step that fits best, and the command to run for it:
 5. **New sprint:** `/next-sprint` when the current sprint is done, no sprint covers today,
    or there are no sprints yet.
 
-Add up to two other steps that would also make sense, each in one line. Keep the whole
+Add up to two other steps that would also make sense, each in one line. When no sprint is
+planned and the backlog has ready tickets, one of them is `/plan-sprints` to plan ahead. Keep the whole
 report short enough to read at a glance. Don't start any of the work.
