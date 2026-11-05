@@ -159,7 +159,7 @@ func (s *Server) reload() error {
 
 // loadState reads the tickets and sprints for cfg and runs the checker.
 func loadState(cfg *config.Config) (*state, error) {
-	b, err := tickets.Load(cfg.Repo, cfg.TicketsDir, cfg.SprintsFile)
+	b, err := tickets.Load(cfg.Repo, cfg.TicketsDir, cfg.SprintsFile, cfg.IDRegexp)
 	if err != nil {
 		return nil, err
 	}

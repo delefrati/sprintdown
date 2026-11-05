@@ -12,8 +12,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -83,11 +85,16 @@ type Board struct {
 	Problems []Problem
 }
 
-// Load reads every *.md file directly inside ticketsDir, and the sprints file.
+// Load reads the tickets directly inside ticketsDir, and the sprints file.
 // Both paths are relative to root. A missing sprints file means no sprints.
 // Problems with single files are collected in Board.Problems; the error is only
 // for failures that stop loading altogether, such as an unreadable tickets dir.
-func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
+//
+// Every *.md file is a ticket except one whose name doesn't match id and that
+// has no frontmatter, such as a README.md: that's skipped. A misnamed file that
+// has frontmatter is still loaded, so the checker reports it instead of it
+// dropping off the board.
+func Load(root, ticketsDir, sprintsFile string, id *regexp.Regexp) (*Board, error) {
 	b := &Board{}
 
 	dir := filepath.Join(root, filepath.FromSlash(ticketsDir))
@@ -104,6 +111,9 @@ func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
 		if err != nil {
 			b.Problems = append(b.Problems, Problem{Path: rel, Msg: err.Error()})
 			continue
+		}
+		if _, _, ok := splitFrontmatter(data); !ok && !id.MatchString(strings.TrimSuffix(filepath.Base(f), ".md")) {
+			continue // not a ticket
 		}
 		t, problems := parseTicket(rel, data)
 		b.Problems = append(b.Problems, problems...)
@@ -125,8 +135,8 @@ func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
 	return b, nil
 }
 
-// Files returns the ticket files in dir: every *.md file directly inside it,
-// sorted. The server watches the same list that Load reads.
+// Files returns the files in dir that may be tickets: every *.md file directly
+// inside it, sorted. The server watches the same list that Load reads.
 func Files(dir string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
 	if err != nil {

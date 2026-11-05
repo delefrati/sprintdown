@@ -155,7 +155,7 @@ func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "check: %v\n", err)
 		return 2
 	}
-	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile)
+	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile, c.IDRegexp)
 	if err != nil {
 		fmt.Fprintf(stderr, "check: %v\n", err)
 		return 2

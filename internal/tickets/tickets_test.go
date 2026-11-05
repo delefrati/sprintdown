@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +21,12 @@ const sprintsYAML = `- number: 1
   end: 2026-12-01
 `
 
+// spdID is the ID pattern for the SPD prefix, as config builds it.
+var spdID = regexp.MustCompile(`^SPD-\d+$`)
+
 func load(t *testing.T, r *testrepo.Repo) *Board {
 	t.Helper()
-	b, err := Load(r.Dir, "tickets", "tickets/sprints.yml")
+	b, err := Load(r.Dir, "tickets", "tickets/sprints.yml", spdID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +62,7 @@ func wantProblem(t *testing.T, b *Board, path string, line int, text string) {
 
 func TestLoadsSprintdownDocs(t *testing.T) {
 	root := testrepo.SprintdownDocs(t)
-	b, err := Load(root, "tickets", "tickets/sprints.yml")
+	b, err := Load(root, "tickets", "tickets/sprints.yml", spdID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +184,31 @@ func TestNoFrontmatter(t *testing.T) {
 	}
 }
 
+func TestOtherMarkdownFilesAreSkipped(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "One", Status: "todo", Sprint: "1"})
+	r.WriteFile("tickets/README.md", "# Tickets\n\nOne file per ticket.\n")
+	r.WriteFile("tickets/TEMPLATE.md", "")
+	b := load(t, r)
+	noProblems(t, b)
+	if tk := only(t, b); tk.ID != "SPD-1" {
+		t.Errorf("loaded %s, want SPD-1", tk.Path)
+	}
+}
+
+// A file named like a ticket is one, so broken frontmatter is reported; and
+// any file with frontmatter is one, so a misnamed ticket still loads.
+func TestFilesThatLookLikeTicketsLoad(t *testing.T) {
+	r := testrepo.New(t)
+	r.WriteFile("tickets/SPD-2.md", "id: SPD-2\n")
+	r.WriteFile("tickets/spd-3.md", "---\nid: SPD-3\n---\n")
+	b := load(t, r)
+	wantProblem(t, b, "tickets/SPD-2.md", 1, "no frontmatter")
+	if tk := only(t, b); tk.Path != "tickets/spd-3.md" {
+		t.Errorf("loaded %s, want tickets/spd-3.md", tk.Path)
+	}
+}
+
 func TestFrontmatterThatIsNotFields(t *testing.T) {
 	b := load(t, testrepo.New(t).WriteFile("tickets/SPD-1.md", "---\n- a\n- b\n---\n"))
 	wantProblem(t, b, "tickets/SPD-1.md", 2, "key: value")
@@ -256,7 +285,7 @@ func TestTicketsAreSortedByPath(t *testing.T) {
 }
 
 func TestMissingTicketsDirIsAnError(t *testing.T) {
-	if _, err := Load(testrepo.New(t).Dir, "tickets", "tickets/sprints.yml"); err == nil {
+	if _, err := Load(testrepo.New(t).Dir, "tickets", "tickets/sprints.yml", spdID); err == nil {
 		t.Error("want an error for a missing tickets dir")
 	}
 }

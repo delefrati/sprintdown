@@ -30,7 +30,7 @@ func run(t *testing.T, dir string) []tickets.Problem {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile)
+	b, err := tickets.Load(c.Repo, c.TicketsDir, c.SprintsFile, c.IDRegexp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,6 +233,19 @@ func TestChainIsNotALoop(t *testing.T) {
 	r.Ticket(dependsOn("SPD-2", "SPD-3", "SPD-99"))
 	r.Ticket(ok("SPD-3"))
 	want(t, run(t, r.Dir), "tickets/SPD-2.md: depends_on: SPD-99 doesn't exist")
+}
+
+func TestReadmeInTicketsDirPasses(t *testing.T) {
+	r := newRepo(t)
+	r.Ticket(ok("SPD-1"))
+	r.WriteFile("tickets/README.md", "# Tickets\n\nOne file per ticket, named after its ID.\n")
+	want(t, run(t, r.Dir))
+}
+
+func TestMisnamedTicketStillFails(t *testing.T) {
+	r := newRepo(t)
+	r.WriteFile("tickets/spd-3.md", ok("SPD-3").Render())
+	want(t, run(t, r.Dir), "tickets/spd-3.md: id is SPD-3 but the file is named spd-3.md")
 }
 
 func TestIDUsedTwice(t *testing.T) {
