@@ -1,0 +1,93 @@
+---
+description: Show the next candidate sprintdown tickets and next steps, without changing anything
+argument-hint: "[how many candidates, default 5]"
+---
+
+Show what's next on the board. Arguments: $ARGUMENTS
+
+This works with any project whose tickets are in sprintdown's format. It only reads and
+reports: it never edits a file, commits or pushes. If the arguments are a number, show that
+many candidates in each list instead of 5.
+
+## 1. Find the repos
+
+- **Tickets repo:** the folder with a `.board.yml`.
+  1. Try the current folder first.
+  2. Then look in its direct subfolders and in its sibling folders.
+  3. If more than one has a `.board.yml`, list them and ask which one.
+  4. If none does, say so and stop.
+- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
+  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
+  folder. If there's still none, skip the code repo checks in step 4. Tickets and code may
+  also share one repo.
+
+## 2. Load the board
+
+Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+files. Never trust a ticket list from memory or from earlier in the conversation.
+
+- **Current sprint:** the sprint whose `start` ≤ today ≤ `end`.
+- **Planned sprint:** the first sprint whose `start` is after today.
+- **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
+- **Ready ticket:** a `todo` ticket whose `depends_on` tickets are all done.
+- **Blocked ticket:** a `todo` ticket with a `depends_on` ticket that isn't done.
+- **Order:** rank tickets by how many open tickets depend on them, directly or through
+  others, most first. Break ties by the lowest number.
+- **The user's handle:** owners are git host handles. Get the user's from
+  `gh api user -q .login` if that works. If it doesn't, don't ask: show owners as they are.
+
+If the sprints file has no sprints, report that and skip to step 5.
+
+## 3. Sprint and tickets
+
+**Sprint.** Show the sprint number, dates, goal and days left, counting today. Show the
+points done against the sprint's total, and the tickets done against its count. If no sprint
+covers today, say so, and show the planned sprint instead if there is one.
+
+**Tickets.** List these groups for the current sprint, in this order. Leave out an empty
+group.
+
+1. **In progress:** tickets with status `in-progress`. Each one is a candidate to resume.
+2. **Waiting on another step:** tickets in any other open status that isn't `todo`, such as
+   `review`. Say what each one waits on.
+3. **Ready:** in the order above. Mark tickets owned by someone other than the user, and
+   say how many open tickets each one unblocks.
+4. **Blocked:** with each one, the tickets it waits on and their status.
+
+**Backlog.** When the current sprint has no ready tickets, or is close to its end, also
+list the ready backlog tickets in the same order, with their points.
+
+**Planned sprint.** If there's a planned sprint, give its number, start date and goal, and
+how many tickets are in it.
+
+For each ticket, show its ID, title, points, status and owner, in a table.
+
+## 4. Loose ends
+
+Check the tickets repo and the code repo with read-only git commands, such as `git status
+--short` and `git log @{upstream}..HEAD --oneline`. Report:
+- uncommitted changes, and which ticket they look like they're for;
+- commits that haven't been pushed;
+- tickets set to a done status that haven't been committed;
+- tickets set to `in-progress` with no related change in the code repo.
+
+If a `sprintdown` binary is available, run `sprintdown check --repo <tickets repo>` and
+report what it finds.
+
+Leave out anything that's clean.
+
+## 5. Recommend
+
+End with the single next step that fits best, and the command to run for it:
+
+1. **Loose ends first:** finish, commit or push the work that's already there.
+2. **Resume:** `/next <ID>` for a ticket in progress.
+3. **Start:** `/next` for the top ready ticket in the current sprint, or `/next <ID>` when
+   another one is a better fit, with why.
+4. **Fill the sprint:** `/next` again, which offers to add a ready backlog ticket, when the
+   current sprint has nothing ready but isn't done.
+5. **New sprint:** `/next-sprint` when the current sprint is done, no sprint covers today,
+   or there are no sprints yet.
+
+Add up to two other steps that would also make sense, each in one line. Keep the whole
+report short enough to read at a glance. Don't start any of the work.
