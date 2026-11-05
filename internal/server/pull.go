@@ -97,11 +97,13 @@ func (s *Server) handlePull(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// notePull keeps the result of the last pull, for the board.
+// notePull keeps the result of the last pull, for the board, and wakes the
+// requests waiting for the board to change, since the pull may have changed it.
 func (s *Server) notePull(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pullErr = err
+	s.wakeLocked()
 }
 
 // PullWhileWatched pulls every interval while the page is open, which is

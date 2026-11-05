@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { board, boardFetcher, NO_TOKEN, offline } from "./store";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { board, boardFetcher, NO_TOKEN, offline, RETRY_MS, startPolling } from "./store";
 import { answer, boardWith, deferred, testBoard } from "./testdata";
 
 describe("boardFetcher", () => {
@@ -78,5 +78,55 @@ describe("boardFetcher", () => {
     slow.resolve(answer(500, { error: "disk full" }));
     await first;
     expect(offline.value).toBe("");
+  });
+});
+
+describe("startPolling", () => {
+  beforeEach(() => {
+    board.value = null;
+    offline.value = "";
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // never is an answer that doesn't come, so the polling stops there.
+  const never = () => new Promise<Response>(() => {});
+
+  it("asks the server to hold each request until the board changes, and asks again as soon as it's answered", async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce(answer(200, testBoard(), { ETag: '"v1"' }))
+      .mockResolvedValueOnce(answer(304))
+      .mockImplementation(never);
+    startPolling(boardFetcher(get));
+    // Each request goes out once the last one is answered, with no wait:
+    // a few milliseconds, where a failed one waits RETRY_MS.
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1);
+    expect(get.mock.calls.map((c) => c[1])).toEqual([
+      { headers: {} },
+      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" } },
+      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" } },
+    ]);
+  });
+
+  it("waits before it asks again after a failed request", async () => {
+    const get = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockImplementation(never);
+    startPolling(boardFetcher(get));
+    await vi.advanceTimersByTimeAsync(RETRY_MS - 1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(offline.value).toBe("Can't reach the sprintdown server.");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers a one-off request at once: only the poll asks to be held", async () => {
+    const get = vi.fn()
+      .mockResolvedValueOnce(answer(200, testBoard(), { ETag: '"v1"' }))
+      .mockResolvedValueOnce(answer(304));
+    const fetchBoard = boardFetcher(get);
+    await fetchBoard();
+    await fetchBoard();
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' } });
   });
 });

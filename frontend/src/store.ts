@@ -3,7 +3,14 @@ import { api, post } from "./api";
 import { byID, ticketsByID } from "./tickets";
 import type { Board, History, Move, Ticket } from "./types";
 
-const POLL_MS = 2000;
+// WAIT_S is how long, in seconds, the page asks the server to hold its
+// request for the board until the board changes (Prefer: wait). The server
+// answers at once on a change, so an idle page asks a few times a minute.
+const WAIT_S = 25;
+
+// RETRY_MS is how long the page waits before it asks again after a request
+// failed.
+export const RETRY_MS = 2000;
 
 export const NO_TOKEN =
   "This page doesn't have the server's current token. Open the URL that sprintdown serve printed.";
@@ -63,16 +70,20 @@ export type Got<T> = { body: T } | { same: true } | { error: string } | { stale:
 
 // conditionalGet returns a function that asks for the JSON at path. It sends
 // the ETag of the last body it returned, so an unchanged answer is a 304.
-// When calls overlap, an answer that comes after a newer call's is stale, so
+// Given wait, in seconds, it asks the server to hold the request until the
+// answer changes, for at most that long (see design.md, Reading). When calls
+// overlap, an answer that comes after a newer call's is stale, so
 // a slow poll can't bring back data from before a move, or an error.
-export function conditionalGet<T>(path: string, get: typeof api = api): () => Promise<Got<T>> {
+export function conditionalGet<T>(path: string, get: typeof api = api): (wait?: number) => Promise<Got<T>> {
   let etag = "";
   let started = 0;
   let finished = 0;
-  async function ask(): Promise<[Got<T>, string]> {
+  async function ask(wait: number): Promise<[Got<T>, string]> {
     let res: Response;
+    const headers: Record<string, string> = etag ? { "If-None-Match": etag } : {};
+    if (etag && wait > 0) headers.Prefer = "wait=" + wait;
     try {
-      res = await get(path, { headers: etag ? { "If-None-Match": etag } : {} });
+      res = await get(path, { headers });
     } catch {
       return [{ error: "Can't reach the sprintdown server." }, ""];
     }
@@ -84,9 +95,9 @@ export function conditionalGet<T>(path: string, get: typeof api = api): () => Pr
     }
     return [{ body }, res.headers.get("ETag") || ""];
   }
-  return async () => {
+  return async (wait = 0) => {
     const call = ++started;
-    const [got, tag] = await ask();
+    const [got, tag] = await ask(wait);
     if (call < finished) return { stale: true };
     finished = call;
     if ("body" in got) etag = tag;
@@ -95,11 +106,12 @@ export function conditionalGet<T>(path: string, get: typeof api = api): () => Pr
 }
 
 // boardFetcher returns a function that asks for /api/board once and updates
-// board and offline.
-export function boardFetcher(get: typeof api = api): () => Promise<void> {
+// board and offline. Given wait, the server holds the request until the board
+// changes, for at most that many seconds.
+export function boardFetcher(get: typeof api = api): (wait?: number) => Promise<void> {
   const getBoard = conditionalGet<Board>("/api/board", get);
-  return async function fetchBoard() {
-    const got = await getBoard();
+  return async function fetchBoard(wait = 0) {
+    const got = await getBoard(wait);
     if ("stale" in got) return;
     if ("error" in got) {
       offline.value = got.error;
@@ -126,15 +138,16 @@ export async function pullNow(): Promise<void> {
   await refreshBoard();
 }
 
-// startPolling asks for the board now and every POLL_MS after each answer. A
-// hidden tab stops polling. When it's shown again, it asks for a pull, and
-// catches up.
-export function startPolling(): void {
+// startPolling asks for the board now, then again as soon as each answer
+// comes. The server holds each request until the board changes, so a change
+// shows at once. After a failed request it waits RETRY_MS. A hidden tab stops
+// asking. When it's shown again, it asks for a pull, and catches up.
+export function startPolling(fetchBoard: (wait?: number) => Promise<void> = refreshBoard): void {
   let paused = false;
   const loop = async () => {
-    await refreshBoard();
+    await fetchBoard(WAIT_S);
     if (document.hidden) paused = true;
-    else setTimeout(loop, POLL_MS);
+    else setTimeout(loop, offline.value ? RETRY_MS : 0);
   };
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;

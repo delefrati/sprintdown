@@ -92,8 +92,11 @@ type Server struct {
 	// that got that far, even if the rest failed.
 	watch *config.Config
 	print string // fingerprint of the watched files at the last load attempt
-	state *state
-	err   error // the last reload error; state is then the last good load
+	// changed is closed, and replaced, when the board may have changed, to
+	// wake the requests waiting for that (see longpoll.go).
+	changed chan struct{}
+	state   *state
+	err     error // the last reload error; state is then the last good load
 	// wt is where moves are made, and where tickets are read from. nil
 	// while moves are off; movesErr then says why, if OpenWorktree failed.
 	wt       *worktree.Worktree
@@ -128,7 +131,7 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token, page: builtPage()}
+	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token, page: builtPage(), changed: make(chan struct{})}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
@@ -169,9 +172,10 @@ func etagOf(tag string) string {
 	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }
 
-// reload loads everything. On failure the previous state is kept. Callers hold mu,
-// except New.
+// reload loads everything, and wakes the requests waiting for the board to
+// change. On failure the previous state is kept. Callers hold mu, except New.
 func (s *Server) reload() error {
+	defer s.wakeLocked()
 	cfg, err := config.Load(s.flags, s.getenv)
 	if err != nil {
 		s.print = fingerprint(s.watch)
@@ -354,16 +358,17 @@ type ticketPageJSON struct {
 	HistoryError string          `json:"history_error,omitempty"`
 }
 
+// handleBoard is GET /api/board. With the ETag the page has and Prefer:
+// wait=<seconds>, it's held until the board changes (see longpoll.go).
 func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
-	s.polled.Store(time.Now().UnixNano())
-	st, tag, err := s.current()
-	loc := s.local(st.cfg)
-	if loc != nil {
-		tag += "\x00local: " + loc.print
+	b := s.boardNow()
+	has := r.Header.Get("If-None-Match")
+	if wait := preferWait(r.Header.Get("Prefer")); has == b.etag && wait > 0 {
+		b = s.waitForChange(r.Context(), b, wait)
 	}
-	etag := etagOf(tag)
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
+	st, loc, err := b.st, b.loc, b.err
+	w.Header().Set("ETag", b.etag)
+	if has == b.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
@@ -177,19 +175,11 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		// Pushes from the user's clone show within a second, with no fetch.
 		go srv.FollowWhileWatched(ctx, server.FollowEvery, c.PullEvery, pullReporter(stderr, branch))
 	}
-	hs := &http.Server{Handler: srv.Handler(addr), ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 1)
-	go func() { errc <- hs.Serve(ln) }()
-	select {
-	case err := <-errc:
+	if err := srv.Serve(ctx, ln); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(shutdown)
-		return 0
 	}
+	return 0
 }
 
 // runCheck prints one line per problem and returns 1 if there are any.
