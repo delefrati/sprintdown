@@ -139,6 +139,13 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
 .owner-filter .clear { padding: 0 8px; font-size: 12px; }
 
+/* The ticket body's editor. */
+.body-editor textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace; }
+.body-tabs, .body-actions { display: flex; gap: 6px; margin: 6px 0; }
+.body-tabs button.on { background: var(--pill); font-weight: 600; }
+.body-editor .theirs pre { white-space: pre-wrap; padding: 8px; border: 1px solid var(--warn-line); border-radius: 6px; }
+.body-editor button.edit { margin-top: 8px; padding: 0 8px; font-size: 12px; }
+
 /* The New ticket form. */
 .new-ticket { display: grid; gap: 10px; max-width: 640px; }
 .new-ticket label { display: grid; gap: 4px; color: var(--muted); }

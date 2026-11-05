@@ -254,6 +254,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
+	mux.HandleFunc("POST /api/preview", s.handlePreview)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }
@@ -435,15 +436,41 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no ticket " + id})
 		return
 	}
-	var html bytes.Buffer
-	if err := markdown.Convert([]byte(t.Body), &html); err != nil {
+	html, err := renderBody(t.Body)
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	out := ticketPageJSON{ticketJSON: t.json(), BodyHTML: html.String()}
-	out.Body = ""
+	// The body comes too, as markdown, for the page to edit.
+	out := ticketPageJSON{ticketJSON: t.json(), BodyHTML: html}
 	out.History, out.HistoryError = s.ticketHistory(st, t.Path)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handlePreview is POST /api/preview: {"body": markdown} is answered with
+// {"html": ...}, rendered as the ticket page renders a body, for the body's
+// editor.
+func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Body string `json:"body"`
+	}
+	if err := decode(w, r, 1<<20, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad preview: " + err.Error()})
+		return
+	}
+	html, err := renderBody(req.Body)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"html": html})
+}
+
+// renderBody renders a ticket's markdown body as the ticket page shows it.
+func renderBody(body string) (string, error) {
+	var html bytes.Buffer
+	err := markdown.Convert([]byte(body), &html)
+	return html.String(), err
 }
 
 // markdown renders ticket bodies. Raw HTML in a body is left out and unsafe

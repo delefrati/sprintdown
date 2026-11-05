@@ -21,7 +21,7 @@ export interface Ticket {
   epic: string;
   depends_on: string[];
   extra: Record<string, unknown>;
-  body?: string; // on /api/board only, for search
+  body?: string; // on /api/board, for search, and the ticket page, to edit
   // local is set when the ticket shows as the user's clone has it, which
   // isn't pushed yet. Such a ticket can't move.
   local?: TicketLocal;

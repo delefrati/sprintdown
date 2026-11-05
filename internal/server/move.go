@@ -85,7 +85,20 @@ var moves = map[string]bool{"status": true, "sprint": true}
 // editable maps each field the page can change to how its JSON value reads.
 var editable = map[string]func(json.RawMessage) (any, error){
 	"status": text, "sprint": text, "title": text, "owner": text, "epic": text,
-	"points": number, "depends_on": ids,
+	"points": number, "depends_on": ids, "body": markdownText,
+}
+
+// markdownText reads a body: markdown on any number of lines, written the
+// way a ticket file reads it back (see tickets.NormalBody). null is no body.
+func markdownText(raw json.RawMessage) (any, error) {
+	if isNull(raw) {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("want a string, not %s", raw)
+	}
+	return s, nil // tickets.Normalize writes it one way
 }
 
 // isNull says whether raw is JSON null.
@@ -178,7 +191,7 @@ func (s *Server) handleChange(w http.ResponseWriter, r *http.Request, noun strin
 		return
 	}
 	var req editRequest
-	err := decode(w, r, 64<<10, &req)
+	err := decode(w, r, 1<<20, &req) // a body can be long, and comes twice
 	var c change
 	if err == nil {
 		c, err = req.check(noun)
@@ -251,6 +264,9 @@ func (req editRequest) check(noun string) (change, error) {
 		return change{}, fmt.Errorf("to must be set: every ticket has a %s", c.field)
 	}
 	if reflect.DeepEqual(c.from, c.to) {
+		if c.field == "body" {
+			return change{}, fmt.Errorf("the body is the same")
+		}
 		return change{}, fmt.Errorf("from and to are both %s", show(c.to))
 	}
 	return c, nil
@@ -278,8 +294,11 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 	}
 
 	// 2. The value must still be what the page showed.
-	if now := t.Fields()[c.field]; !reflect.DeepEqual(now, c.from) {
+	if now := t.Value(c.field); !reflect.DeepEqual(now, c.from) {
 		code, res := fail(http.StatusConflict, "%s changed: its %s is %s now, not %s", id, c.field, show(now), show(c.from))
+		if c.field == "body" {
+			code, res = fail(http.StatusConflict, "%s changed: its body was edited since the page read it", id)
+		}
 		res.Ticket = ticketPtr(t)
 		return code, res
 	}
@@ -314,7 +333,11 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 	}
 
 	// 5. Commit as the user.
-	if err := wt.Commit(path, fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))); err != nil {
+	msg := fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))
+	if c.field == "body" {
+		msg = id + ": edit the body"
+	}
+	if err := wt.Commit(path, msg); err != nil {
 		undo()
 		return fail(http.StatusBadGateway, "can't commit: %v", err)
 	}
@@ -382,7 +405,7 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, 
 		if err != nil {
 			return s.unpushed(wt, id, err)
 		}
-		if t, ok := st.byID[id]; !ok || !reflect.DeepEqual(t.Fields()[c.field], c.to) {
+		if t, ok := st.byID[id]; !ok || !reflect.DeepEqual(t.Value(c.field), c.to) {
 			return s.setAside(wt, id, http.StatusConflict, changed, nil)
 		}
 		if added := newProblems(before.problem, st.problem, path); len(added) > 0 {

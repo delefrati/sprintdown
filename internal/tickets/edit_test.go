@@ -160,3 +160,19 @@ func TestEditFieldKeepsOnlyTheRealComment(t *testing.T) {
 		}
 	}
 }
+
+func TestEditFieldSetsTheBody(t *testing.T) {
+	for _, tc := range []struct{ name, in, body, want string }{
+		{"replace", "---\nid: SPD-1  # mine\n---\n\nOld.\n", "New *body*.", "---\nid: SPD-1  # mine\n---\n\nNew *body*.\n"},
+		{"add", "---\nid: SPD-1\n---\n", "First.\n\nSecond.\n\n\n", "---\nid: SPD-1\n---\n\nFirst.\n\nSecond.\n"},
+		{"remove", "---\nid: SPD-1\n---\n\nOld.\n", "  \n", "---\nid: SPD-1\n---\n"},
+		{"no newline after ---", "---\nid: SPD-1\n---", "New.", "---\nid: SPD-1\n---\n\nNew.\n"},
+		{"CRLF", "---\r\nid: SPD-1\r\n---\r\n\r\nOld.\r\n", "a\nb", "---\r\nid: SPD-1\r\n---\r\n\r\na\r\nb\r\n"},
+		{"a body with ---", "---\nid: SPD-1\n---\n", "a\n---\nb", "---\nid: SPD-1\n---\n\na\n---\nb\n"},
+	} {
+		got, err := EditField([]byte(tc.in), "body", tc.body)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}

@@ -2,6 +2,7 @@
 import { computed, shallowRef, watch, watchEffect } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import Avatar from "../components/Avatar.vue";
+import BodyEditor from "../components/BodyEditor.vue";
 import DepList from "../components/DepList.vue";
 import FieldEditor from "../components/FieldEditor.vue";
 import StatusTag from "../components/StatusTag.vue";
@@ -144,7 +145,9 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld
     </ul>
     <p v-else class="muted">Not committed yet.</p>
     <hr>
-    <!-- Rendered by the server from markdown, with raw HTML left out. -->
-    <div class="markdown" v-html="t.body_html"></div>
+    <BodyEditor :ticket="t" :locked="locked">
+      <!-- Rendered by the server from markdown, with raw HTML left out. -->
+      <div class="markdown" v-html="t.body_html"></div>
+    </BodyEditor>
   </article>
 </template>

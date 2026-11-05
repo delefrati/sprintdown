@@ -267,8 +267,5 @@ func render(id string, req createRequest) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if body := strings.TrimSpace(req.Body); body != "" {
-		data = append(data, []byte("\n"+body+"\n")...)
-	}
-	return data, nil
+	return tickets.EditField(data, "body", req.Body)
 }

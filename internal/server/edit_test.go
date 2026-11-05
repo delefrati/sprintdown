@@ -236,3 +236,75 @@ func TestEditsAValueWithSpacesAround(t *testing.T) {
 		t.Errorf("status %d: %+v", code, res)
 	}
 }
+
+func TestEditTheBody(t *testing.T) {
+	e := setupEdit(t)
+	code, res := e.edit(t, "SPD-3", "body", "Body.\n", "New *body*.\n\nWith two paragraphs.")
+	if code != 200 || !res.Pushed {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	want := strings.Replace(rich, "Body.\n", "New *body*.\n\nWith two paragraphs.\n", 1)
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != want {
+		t.Errorf("the remote has:\n%s\nwant:\n%s", got, want)
+	}
+	if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != "SPD-3: edit the body" {
+		t.Errorf("commit %q", got)
+	}
+}
+
+func TestBodyEditedElsewhereIsAConflict(t *testing.T) {
+	e := setupEdit(t)
+	theirs := strings.Replace(rich, "Body.\n", "Their body.\n", 1)
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", theirs, "elsewhere: SPD-3 body")
+	code, res := e.edit(t, "SPD-3", "body", "Body.\n", "Mine.")
+	if code != 409 || !strings.Contains(res.Error, "its body was edited") {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	if res.Ticket == nil || res.Ticket.Body != "Their body.\n" {
+		t.Errorf("the answer's ticket %+v, want their body to show", res.Ticket)
+	}
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != theirs {
+		t.Errorf("their body was overwritten:\n%s", got)
+	}
+}
+
+func TestTicketPageHasTheBodyToEdit(t *testing.T) {
+	e := setupEdit(t)
+	_, data := get(t, e.ts.URL+"/api/tickets/SPD-3")
+	var page ticketPageJSON
+	if err := json.Unmarshal(data, &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Body != "Body.\n" || !strings.Contains(page.BodyHTML, "<p>Body.</p>") {
+		t.Errorf("body %q, html %q", page.Body, page.BodyHTML)
+	}
+}
+
+func TestPreviewLeavesOutRawHTML(t *testing.T) {
+	e := setupEdit(t)
+	res, data := doBody(t, "POST", e.ts.URL+"/api/preview",
+		strings.NewReader(`{"body":"# Title\n\n<script>alert(1)</script>\n\n<b>bold</b> and **bold**\n\n[x](javascript:alert(1))"}`))
+	var out struct{ HTML string }
+	if err := json.Unmarshal(data, &out); err != nil || res.StatusCode != 200 {
+		t.Fatalf("status %d: %s", res.StatusCode, data)
+	}
+	if !strings.Contains(out.HTML, "<h1>Title</h1>") || !strings.Contains(out.HTML, "<strong>bold</strong>") {
+		t.Errorf("html %q", out.HTML)
+	}
+	for _, bad := range []string{"<script", "<b>", "javascript:"} {
+		if strings.Contains(out.HTML, bad) {
+			t.Errorf("html has %s: %q", bad, out.HTML)
+		}
+	}
+}
+
+func TestEditABodyWithoutANewlineAtTheEnd(t *testing.T) {
+	e := setupEdit(t)
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", strings.TrimSuffix(rich, "\n"), "elsewhere: SPD-3 no newline")
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	if code, res := e.edit(t, "SPD-3", "body", "Body.", "New."); code != 200 {
+		t.Errorf("status %d: %+v", code, res)
+	}
+}

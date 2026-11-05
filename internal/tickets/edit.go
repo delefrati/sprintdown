@@ -77,6 +77,9 @@ func EditField(data []byte, key string, value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if key == "body" {
+		return setBody(before, data, value.(string))
+	}
 	lines := bytes.SplitAfter(data, []byte("\n"))
 	n := before.Lines[key]
 	var m [][]byte
@@ -95,11 +98,7 @@ func EditField(data []byte, key string, value any) ([]byte, error) {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
 		end := before.CloseLine
-		eol := "\n"
-		if bytes.HasSuffix(lines[end-1], []byte("\r\n")) {
-			eol = "\r\n"
-		}
-		added := []byte(key + ": " + text + eol)
+		added := []byte(key + ": " + text + eolOf(lines[end-1]))
 		lines = append(lines[:end-1], append([][]byte{added}, lines[end-1:]...)...)
 	case value == nil:
 		lines = append(lines[:n-1], lines[n:]...)
@@ -123,8 +122,13 @@ func EditField(data []byte, key string, value any) ([]byte, error) {
 // Fields has it, which EditField takes: nil for a field that isn't set, as
 // "" or an empty list is, and a sprint number written one way, so "07" and
 // "7" compare equal. A sprint must be a number or backlog, which is how YAML
-// reads it back when it's written as is.
+// reads it back when it's written as is. The body, key "body", is a string
+// as Value has it (see NormalBody).
 func Normalize(key string, value any) (any, error) {
+	if key == "body" {
+		s, _ := value.(string)
+		return NormalBody(s), nil
+	}
 	switch v := value.(type) {
 	case string:
 		if v == "" {
@@ -191,6 +195,15 @@ func yamlValue(key string, value any, old string) (string, error) {
 	return text, nil
 }
 
+// Value is t's field key as EditField takes it: as Fields has it, or the
+// body, for key "body", written as NormalBody writes it.
+func (t *Ticket) Value(key string) any {
+	if key == "body" {
+		return NormalBody(t.Body)
+	}
+	return t.Fields()[key]
+}
+
 // onlyChanged checks that out reads back as before with only key changed, to
 // value.
 func onlyChanged(before *Ticket, out []byte, key string, value any) error {
@@ -198,14 +211,58 @@ func onlyChanged(before *Ticket, out []byte, key string, value any) error {
 	if after == nil {
 		return fmt.Errorf("the file wouldn't read back")
 	}
-	was, now := before.Fields(), after.Fields()
-	if got := now[key]; !reflect.DeepEqual(got, value) {
+	if got := after.Value(key); !reflect.DeepEqual(got, value) {
 		return fmt.Errorf("it would read back as %v, not %v", got, value)
 	}
+	was, now := before.Fields(), after.Fields()
 	delete(was, key)
 	delete(now, key)
-	if !reflect.DeepEqual(was, now) || after.Body != before.Body {
+	if !reflect.DeepEqual(was, now) || (key != "body" && after.Body != before.Body) {
 		return fmt.Errorf("other fields would change too")
 	}
 	return nil
+}
+
+// eolOf is the line ending of line: \r\n or \n.
+func eolOf(line []byte) string {
+	if bytes.HasSuffix(line, []byte("\r\n")) {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// setBody replaces the markdown body of before, read from data, after the
+// frontmatter, with body, which NormalBody has written. The frontmatter stays
+// as it was, byte for byte, and so do the file's line endings. EditField
+// does this for key "body".
+func setBody(before *Ticket, data []byte, body string) ([]byte, error) {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	end := before.CloseLine
+	if end > len(lines) {
+		return nil, fmt.Errorf("the frontmatter has no closing --- line")
+	}
+	eol := eolOf(lines[end-1])
+	head := bytes.Join(lines[:end], nil)
+	if !bytes.HasSuffix(head, []byte("\n")) {
+		head = append(head, eol...) // a closing --- at the end of the file
+	}
+	out := head
+	if body != "" {
+		out = append(append(head, eol...), strings.ReplaceAll(body, "\n", eol)...)
+	}
+	if err := onlyChanged(before, out, "body", body); err != nil {
+		return nil, fmt.Errorf("the body can't be changed safely: %w", err)
+	}
+	return out, nil
+}
+
+// NormalBody writes a body as a ticket file reads back: no blank lines at the
+// start, one line ending at the end, and "" when there's nothing in it.
+func NormalBody(body string) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	body = strings.Trim(body, "\n")
+	if strings.TrimSpace(body) == "" {
+		return ""
+	}
+	return body + "\n"
 }

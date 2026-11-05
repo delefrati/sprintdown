@@ -996,3 +996,77 @@ describe("new ticket", () => {
     expect(wrapper.find('.new-ticket button[type="submit"]').attributes("disabled")).toBeDefined();
   });
 });
+
+describe("editing the body", () => {
+  beforeEach(() => {
+    board.value = boardWith("SPD-1", { body: "Old body.\n" }); // as the ticket page has it
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1", body: "Old body.\n" })));
+  });
+
+  it("saves the body with the one the page saw, and previews it as the server renders it", async () => {
+    vi.mocked(post).mockImplementation(async (path: string) => path === "/api/preview"
+      ? answer(200, { html: "<p>New <em>body</em>.</p>" })
+      : answer(200, { pushed: true }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await wrapper.find('textarea[aria-label="body"]').setValue("New *body*.");
+    await wrapper.findAll(".body-tabs button")[1]!.trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/preview", { body: "New *body*." });
+    expect(wrapper.find(".preview").html()).toContain("<em>body</em>");
+    await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenLastCalledWith("/api/tickets/SPD-1/edit", { field: "body", from: "Old body.\n", to: "New *body*." });
+    expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
+  });
+
+  it("shows both versions when the file's body changed since", async () => {
+    vi.mocked(post).mockResolvedValueOnce(answer(409, {
+      error: "SPD-1 changed: its body was edited since the page read it",
+      ticket: { ...board.value!.tickets[1]!, body: "Their body.\n" },
+    })).mockResolvedValueOnce(answer(200, { pushed: true }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await wrapper.find('textarea[aria-label="body"]').setValue("Mine.");
+    await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".theirs pre").text()).toBe("Their body.");
+    expect((wrapper.find('textarea[aria-label="body"]').element as HTMLTextAreaElement).value).toBe("Mine.");
+    expect(wrapper.find(".body-editor .banner.error").text()).toContain("its body was edited");
+    await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenLastCalledWith("/api/tickets/SPD-1/edit", { field: "body", from: "Their body.\n", to: "Mine." });
+  });
+});
+
+describe("editing the body, edge cases", () => {
+  beforeEach(() => {
+    board.value = boardWith("SPD-1", { body: "Old body.\n" });
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1", body: "Old body.\n" })));
+  });
+
+  it("closes without saving when the body is the same, and Cancel clears the message", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await wrapper.find('textarea[aria-label="body"]').setValue("Old body.\n\n");
+    await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
+  });
+
+  it("shows an emptied body as the file's version on a conflict", async () => {
+    vi.mocked(post).mockResolvedValueOnce(answer(409, { error: "SPD-1 changed: its body was edited", ticket: { ...board.value!.tickets[1]!, body: undefined } }));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await wrapper.find('textarea[aria-label="body"]').setValue("Mine.");
+    await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".theirs pre").exists()).toBe(true);
+    expect(wrapper.find(".theirs pre").text()).toBe("");
+    await wrapper.findAll(".body-actions button")[1]!.trigger("click");
+    expect(wrapper.find(".body-editor .banner").exists()).toBe(false);
+  });
+});
