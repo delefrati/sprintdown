@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import TicketCard from "../components/TicketCard.vue";
 import { dragging, moveTicket, notices } from "../moves";
 import { loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
-import { boardPath, isDone, points, sprintLabel } from "../tickets";
+import { boardPath, isDone, points, reportPath, sprintLabel, ticketCount } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -111,7 +111,8 @@ function drop(e: DragEvent, target: Target | null) {
     <div class="sprint-info">
       <span v-if="sp">{{ sp.start }} → {{ sp.end }}</span>
       <span v-if="sp?.goal" class="goal">{{ sp.goal }}</span>
-      <span class="muted">{{ tickets.length }} tickets · {{ points(done) }} of {{ points(tickets) }} points done</span>
+      <span class="muted">{{ ticketCount(tickets.length) }} · {{ points(done) }} of {{ points(tickets) }} points done</span>
+      <RouterLink v-if="sp && sp.state !== 'planned'" class="report-link" :to="reportPath(sprint)">Sprint report</RouterLink>
     </div>
   </div>
   <div v-if="sprintTargets.length" class="sprint-targets" :class="{ dragging }">

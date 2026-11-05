@@ -17,6 +17,11 @@ export function chartsPath(sprint: string): string {
   return "/charts/" + encodeURIComponent(sprint);
 }
 
+// reportPath is a sprint's report.
+export function reportPath(sprint: string): string {
+  return "/reports/sprint/" + encodeURIComponent(sprint);
+}
+
 // sprintPath is where a sprint's tickets are listed: the backlog page for the
 // backlog, else the sprint's board.
 export function sprintPath(sprint: string): string {
@@ -43,7 +48,7 @@ function idNumber(id: string): number {
 }
 
 // byID sorts by ID prefix, then by number, so SPD-2 comes before SPD-10.
-export function byID(a: Ticket, b: Ticket): number {
+export function byID(a: Pick<Ticket, "id" | "path">, b: Pick<Ticket, "id" | "path">): number {
   const pa = a.id.replace(/\d+$/, ""), pb = b.id.replace(/\d+$/, "");
   if (pa !== pb) return pa < pb ? -1 : 1;
   const na = idNumber(a.id), nb = idNumber(b.id);
@@ -60,6 +65,18 @@ export function points(ts: { points?: number | null }[]): number {
 
 export function roundPoints(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+// ticketCount is "1 ticket" or "n tickets".
+export function ticketCount(n: number): string {
+  return n + (n === 1 ? " ticket" : " tickets");
+}
+
+// formatTime shows a time to the second in the viewer's locale, such as in a
+// list of changes, where commits can be seconds apart.
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+export function formatTime(t: number): string {
+  return dateTime.format(t);
 }
 
 // ticketsByID maps each ID to its first ticket. A duplicate ID is a problem

@@ -1,7 +1,7 @@
-import { computed, reactive, ref, shallowRef } from "vue";
+import { computed, effectScope, onScopeDispose, onUnmounted, reactive, ref, shallowRef, watch, type EffectScope } from "vue";
 import { api, post } from "./api";
 import { byID, ticketsByID } from "./tickets";
-import type { Board, Move, Ticket } from "./types";
+import type { Board, History, Move, Ticket } from "./types";
 
 const POLL_MS = 2000;
 
@@ -145,4 +145,57 @@ export function startPolling(): void {
     }
   });
   loop();
+}
+
+// history is the last good /api/history response, shared by the pages built
+// on it, such as the charts and the reports. Moving between them asks for it
+// again, but that's a 304, and the timelines built on it are reused.
+// historyError says why the last request failed. now is
+// the time, moved each minute while one of those pages is open, so the
+// active sprint runs up to it.
+export const history = shallowRef<History | null>(null);
+export const historyError = ref("");
+export const now = ref(Date.now());
+
+let getHistory = conditionalGet<History>("/api/history");
+
+// forgetHistory drops the history and its ETag, for tests.
+export function forgetHistory(): void {
+  history.value = null;
+  historyError.value = "";
+  getHistory = conditionalGet<History>("/api/history");
+}
+
+async function refreshHistory(): Promise<void> {
+  const got = await getHistory();
+  if ("stale" in got) return;
+  historyError.value = "error" in got ? got.error : "";
+  if ("body" in got) history.value = got.body;
+}
+
+let users = 0;
+let keeping: EffectScope | null = null;
+
+// useHistory keeps history and now up to date while the calling page is
+// open. Pages call it in setup. The history changes when the branch moves,
+// which mostly brings a new board too, but not always, as when commits
+// change files and change them back, so it's also asked for each minute. An
+// unchanged one is a 304, which only costs the server a look at HEAD.
+export function useHistory() {
+  if (users++ === 0) {
+    now.value = Date.now();
+    keeping = effectScope(true);
+    keeping.run(() => {
+      const timer = setInterval(() => { now.value = Date.now(); }, 60 * 1000);
+      onScopeDispose(() => clearInterval(timer));
+      watch([board, now], refreshHistory, { immediate: true });
+    });
+  }
+  onUnmounted(() => {
+    if (--users === 0) {
+      keeping?.stop();
+      keeping = null;
+    }
+  });
+  return { history, error: historyError, now };
 }

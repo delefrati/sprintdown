@@ -1,70 +1,17 @@
 <script setup lang="ts">
 // ChartsView is one sprint's burndown, burn-up and cycle time, and the
 // velocity of every sprint so far, from the tickets' history.
-import { computed, onUnmounted, ref, shallowRef, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, ref } from "vue";
 import BarChart from "../components/BarChart.vue";
+import SprintToolbar from "../components/SprintToolbar.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
-import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintRange, sprintSeries, velocity, type Range } from "../charts";
-import { board, conditionalGet, loadedBoard as b } from "../store";
-import { chartsPath, isDone, sprintLabel, ticketPath } from "../tickets";
-import type { History } from "../types";
+import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity } from "../charts";
+import { useSprintHistory } from "../sprintPage";
+import { loadedBoard as b } from "../store";
+import { chartsPath, formatTime, isDone, sprintLabel, ticketCount, ticketPath } from "../tickets";
 
-const route = useRoute();
-const router = useRouter();
-
-const history = shallowRef<History | null>(null);
-const error = shallowRef("");
-const getHistory = conditionalGet<History>("/api/history");
-
-// now moves every minute, so the active sprint's charts run up to it.
-const now = ref(Date.now());
-const timer = setInterval(() => { now.value = Date.now(); }, 60 * 1000);
-onUnmounted(() => clearInterval(timer));
-
-// The history changes when the branch moves. That mostly brings a new board
-// too, but not always, as when commits change files and change them back,
-// so it's also asked for each minute. An unchanged one is a 304, which only
-// costs the server a look at HEAD. Leaving the page drops a fetch in flight.
-let left = false;
-onUnmounted(() => { left = true; });
-watch([board, now], async () => {
-  const got = await getHistory();
-  if (left || "stale" in got) return;
-  error.value = "error" in got ? got.error : "";
-  if ("body" in got) history.value = got.body;
-}, { immediate: true });
-
-// started is the sprints that have started, which have charts.
-const started = computed(() => b.value.sprints.filter((s) => sprintRange(s, now.value)));
-
-// sprint is the one in the URL, or else the current one, or else the last one
-// that started.
-const sprint = computed({
-  get: () => {
-    const arg = route.params.sprint;
-    if (typeof arg === "string" && arg) return arg;
-    if (b.value.current_sprint != null) return String(b.value.current_sprint);
-    const last = started.value[started.value.length - 1];
-    return last ? String(last.number) : "";
-  },
-  set: (v: string) => router.push(chartsPath(v)),
-});
-const sp = computed(() => b.value.sprints.find((s) => String(s.number) === sprint.value));
-// range keeps the same object while it doesn't move, as for a closed sprint
-// when now ticks, so the charts aren't worked out again.
-const range = computed((old: Range | null | undefined) => {
-  const r = sp.value ? sprintRange(sp.value, now.value) : null;
-  return old && r && old.from === r.from && old.to === r.to ? old : r;
-});
-
-const options = computed(() => {
-  const opts = started.value.map((s): [string, string] => [String(s.number),
-    sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)" : "")]);
-  if (sprint.value && !opts.some(([v]) => v === sprint.value)) opts.unshift([sprint.value, sprintLabel(sprint.value)]);
-  return opts;
-});
+const { history, now, sprint, sp, range, options, blocker } = useSprintHistory(chartsPath);
 
 const series = computed(() =>
   history.value && range.value ? sprintSeries(b.value, history.value, sprint.value, range.value) : []);
@@ -100,10 +47,9 @@ const flowLines = computed(() => {
 
 // changes is the points where something changed, for the table under the
 // charts.
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const changes = computed(() => series.value.filter((p) => p.changed.length).map((p) => ({
   ...p,
-  when: dateTime.format(p.time),
+  when: formatTime(p.time),
   iso: new Date(p.time).toISOString(),
 })));
 
@@ -111,7 +57,7 @@ const velocityBars = computed(() => (history.value ? velocity(b.value, history.v
   key: String(v.sprint.number),
   label: sprintLabel(String(v.sprint.number)),
   value: v.points,
-  text: `${v.points} pts · ${v.tickets} ${v.tickets === 1 ? "ticket" : "tickets"}`,
+  text: `${v.points} pts · ${ticketCount(v.tickets)}`,
   to: chartsPath(String(v.sprint.number)),
   current: String(v.sprint.number) === sprint.value,
 })));
@@ -125,27 +71,15 @@ const cycleMedian = computed(() => median(cycleBars.value.map((c) => c.value)));
 </script>
 
 <template>
-  <div class="toolbar">
-    <select v-if="options.length" v-model="sprint" aria-label="Sprint">
-      <option v-for="[v, label] in options" :key="v" :value="v">{{ label }}</option>
-    </select>
-    <div class="sprint-info">
-      <span v-if="sp">{{ sp.start }} → {{ sp.end }}</span>
-      <span v-if="sp?.goal" class="goal">{{ sp.goal }}</span>
+  <SprintToolbar v-model="sprint" :options="options" :sp="sp">
+    <template #info>
       <span v-if="last" class="muted">
         {{ last.doneTickets }} of {{ last.tickets }} tickets · {{ last.done }} of {{ last.scope }} points done
       </span>
-    </div>
-  </div>
-  <p v-if="error">Couldn't load the history. {{ error }}</p>
-  <p v-else-if="!history" class="muted">Loading the history…</p>
-  <p v-else-if="!sprint">No sprint has started yet.</p>
-  <p v-else-if="!sp">There's no {{ sprintLabel(sprint) }} in the sprints file.</p>
-  <p v-else-if="!range && sp.state === 'closed'">
-    {{ sprintLabel(sprint) }} has no charts: its dates, {{ sp.start }} → {{ sp.end }}, aren't a range.
-  </p>
-  <p v-else-if="!range">{{ sprintLabel(sprint) }} starts on {{ sp.start }}.</p>
-  <div v-else class="charts">
+    </template>
+  </SprintToolbar>
+  <p v-if="blocker" :class="{ muted: blocker.muted }">{{ blocker.text }}</p>
+  <div v-else-if="range" class="charts">
     <section>
       <h2>Burndown</h2>
       <p class="muted">Points not done yet, out of the points in the sprint. Tickets without points count as 0.</p>

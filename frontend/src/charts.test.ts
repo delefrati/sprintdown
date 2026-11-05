@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, localDay, median, sprintRange, sprintSeries, timeTicks, valueTicks, velocity } from "./charts";
+import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, timeTicks, valueTicks, velocity } from "./charts";
+import { localDay, sprintRange } from "./history";
 import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
 import type { Board, History, Sprint } from "./types";
 

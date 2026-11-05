@@ -5,7 +5,8 @@
 // so lines of running totals draw a stacked chart. Colours come from each
 // line's class in style.css, so nothing sets a style attribute.
 import { computed } from "vue";
-import { timeTicks, valueTicks, type Range } from "../charts";
+import { timeTicks, valueTicks } from "../charts";
+import type { Range } from "../history";
 
 const props = defineProps<{
   label: string; // what the chart shows, for screen readers

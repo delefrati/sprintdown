@@ -7,7 +7,7 @@ import App from "./App.vue";
 import { api, post } from "./api";
 import { moveTicket, notices } from "./moves";
 import { createAppRouter } from "./router";
-import { board, NO_TOKEN, offline, pending, pullNow } from "./store";
+import { board, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
 import type { History } from "./types";
 
@@ -40,6 +40,7 @@ async function poll(change: (b: ReturnType<typeof testBoard>) => void = () => {}
 
 beforeEach(() => {
   board.value = testBoard();
+  forgetHistory();
   offline.value = "";
   notices.clear();
   pending.clear();
@@ -63,12 +64,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts"]);
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -89,14 +90,14 @@ describe("shell", () => {
     addPage(router, {
       name: "reports", path: "/reports",
       component: defineComponent({ render: () => h("p", { class: "reports" }, "Reports page") }),
-      nav: { label: "Reports", order: 40 },
+      nav: { label: "Reports", order: 50 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Reports"]);
-    await wrapper.findAll("nav a")[3]!.trigger("click");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Reports"]);
+    await wrapper.findAll("nav a")[4]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -123,7 +124,7 @@ describe("board", () => {
     expect(columns[1]!.text()).toContain("No tickets");
     expect(columns[3]!.classes()).toContain("other");
     expect(columns[3]!.find(".card-id").text()).toBe("SPD-3 · blocked");
-    expect(wrapper.find(".sprint-info").text()).toBe("2026-11-02 → 2026-11-13First goal4 tickets · 3 of 6 points done");
+    expect(wrapper.find(".sprint-info").text()).toBe("2026-11-02 → 2026-11-13First goal4 tickets · 3 of 6 points doneSprint report");
   });
 
   it("marks tickets that wait on others", async () => {
@@ -461,7 +462,7 @@ describe("charts page", () => {
     expect(wrapper.text()).toContain("There's no Sprint 7 in the sprints file.");
     board.value = { ...board.value!, sprints: [{ number: 1, start: "2026-11-20", end: "2026-11-10", goal: "", state: "closed" }] };
     ({ wrapper } = await show("/charts/1"));
-    expect(wrapper.text()).toContain("Sprint 1 has no charts: its dates, 2026-11-20 → 2026-11-10, aren't a range.");
+    expect(wrapper.text()).toContain("Sprint 1 has no history to show: its dates, 2026-11-20 → 2026-11-10, aren't a range.");
   });
 
   it("says why it couldn't load the history", async () => {
@@ -493,6 +494,73 @@ describe("charts page", () => {
     vi.advanceTimersByTime(60 * 1000);
     await flushPromises();
     expect(historyCalls()).toHaveLength(2);
+  });
+});
+
+describe("sprint report page", () => {
+  // Sprint 1: SPD-1 committed and done by ana, SPD-2 committed and carried
+  // over to sprint 2, SPD-3 added on the 6th.
+  const history = (): History => ({
+    head: "h1",
+    tickets: [
+      historyTicket("SPD-1", [at(1, 9), { title: "One", status: "todo", sprint: "1", points: 2, owner: "ana" }],
+        [at(3, 12), { title: "One", status: "done", sprint: "1", points: 2, owner: "ana" }]),
+      historyTicket("SPD-2", [at(1, 9), { title: "Two", status: "todo", sprint: "1", points: 3 }],
+        [at(14, 9), { title: "Two", status: "todo", sprint: "2", points: 3 }]),
+      historyTicket("SPD-3", [at(6, 10), { title: "Three", status: "in-progress", sprint: "1", points: 1 }]),
+    ],
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(at(15));
+    const b = testBoard();
+    b.current_sprint = 2;
+    b.sprints[0]!.state = "closed";
+    b.sprints[1]!.state = "active";
+    board.value = b;
+    vi.mocked(api).mockImplementation(async (path) =>
+      (path === "/api/history" ? answer(200, history(), { ETag: '"h1"' }) : answer(304)));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const rows = (w: VueWrapper, section: number) =>
+    w.findAll(".report section")[section]!.findAll("tbody tr").map((r) => r.findAll("td").map((td) => td.text()));
+
+  it("reports what the sprint committed to, its scope changes, what it didn't finish, and owners", async () => {
+    const { wrapper } = await show("/reports/sprint/1");
+    expect(wrapper.find(".report .fields").text()).toBe(
+      "Committed2 tickets, 5 points, in the sprint at its start" +
+      "Completed of those1 ticket, 2 points" +
+      "Completed in all1 ticket, 2 points, with the ones added during the sprint");
+    expect(rows(wrapper, 1).map((r) => r.slice(1))).toEqual([["Added", "SPD-3 Three", "1", "Ana"]]);
+    expect(rows(wrapper, 2)).toEqual([["SPD-2 Two", "todo", "3", "Sprint 2"], ["SPD-3 Three", "in-progress", "1", "Sprint 1"]]);
+    expect(rows(wrapper, 3)).toEqual([["@ana", "2", "1"]]);
+  });
+
+  it("links a finished sprint to the ones around it", async () => {
+    let { wrapper } = await show("/reports/sprint/1");
+    expect(wrapper.findAll(".pager a").map((a) => [a.text(), a.attributes("href")])).toEqual([["Sprint 2 →", "/reports/sprint/2"]]);
+    ({ wrapper } = await show("/reports/sprint/2")); // active, so not finished
+    expect(wrapper.find(".pager").exists()).toBe(false);
+  });
+
+  it("is linked from the board for the sprint it shows", async () => {
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".report-link").attributes("href")).toBe("/reports/sprint/1");
+    expect((await show("/board/backlog")).wrapper.find(".report-link").exists()).toBe(false);
+    board.value!.sprints[1]!.state = "planned";
+    expect((await show("/board/2")).wrapper.find(".report-link").exists()).toBe(false);
+  });
+
+  it("keeps a loaded report when a refresh fails", async () => {
+    const { wrapper } = await show("/reports/sprint/1");
+    vi.mocked(api).mockImplementation(async (path) =>
+      (path === "/api/history" ? answer(500, { error: "disk full" }) : answer(304)));
+    vi.advanceTimersByTime(60 * 1000);
+    await flushPromises();
+    expect(wrapper.find(".report").exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("disk full");
   });
 });
 
