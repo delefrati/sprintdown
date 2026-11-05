@@ -55,6 +55,20 @@ describe("boardFetcher", () => {
     expect(board.value?.tickets.find((t) => t.id === "SPD-1")?.status).toBe("done");
   });
 
+  it("keeps the ETag of the answer it used, not of one it dropped", async () => {
+    const slow = deferred<Response>();
+    const get = vi.fn().mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(answer(200, testBoard(), { ETag: '"v2"' }))
+      .mockResolvedValueOnce(answer(304));
+    const fetchBoard = boardFetcher(get);
+    const first = fetchBoard();
+    await fetchBoard();
+    slow.resolve(answer(200, testBoard(), { ETag: '"v1"' }));
+    await first;
+    await fetchBoard();
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v2"' } });
+  });
+
   it("drops an error that comes after a newer answer", async () => {
     const slow = deferred<Response>();
     const get = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(answer(200, testBoard()));

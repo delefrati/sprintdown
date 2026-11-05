@@ -3,9 +3,10 @@ import "./pages"; // the routes' meta.nav type
 import BoardView from "./views/BoardView.vue";
 import BacklogView from "./views/BacklogView.vue";
 import TicketView from "./views/TicketView.vue";
+import ChartsView from "./views/ChartsView.vue";
 
 // Routes live in the URL's hash, so the server only serves one page:
-// #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>. A route with
+// #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>, #/charts/<sprint>. A route with
 // meta.nav has a link in the navigation (see pages.ts).
 export function createAppRouter(history: RouterHistory = createWebHashHistory()) {
   return createRouter({
@@ -16,6 +17,10 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         meta: { nav: { label: "Board", to: "/board", order: 10 } },
       },
       { path: "/backlog", name: "backlog", component: BacklogView, meta: { nav: { label: "Backlog", order: 20 } } },
+      {
+        path: "/charts/:sprint?", name: "charts", component: ChartsView,
+        meta: { nav: { label: "Charts", to: "/charts", order: 30 } },
+      },
       { path: "/ticket/:id", name: "ticket", component: TicketView },
       // Anything else shows the current sprint's board.
       { path: "/:rest(.*)*", component: BoardView },

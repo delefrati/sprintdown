@@ -56,46 +56,57 @@ export function setTicket(t: Ticket): void {
   if (b) board.value = { ...b, tickets: b.tickets.map((x) => (x.path === t.path ? t : x)) };
 }
 
-// boardFetcher returns a function that asks for /api/board once and updates
-// board and offline. It sends the last ETag, so an unchanged board is a 304.
-// When calls overlap, an answer that comes after a newer call's is dropped,
-// so a slow poll can't bring back a board from before a move, or a banner.
-export function boardFetcher(get: typeof api = api): () => Promise<void> {
+// Got is one conditional GET's answer: a new body, the same as last time (a
+// 304), a sentence saying why it failed, or stale: a newer call has already
+// answered, so this one is dropped.
+export type Got<T> = { body: T } | { same: true } | { error: string } | { stale: true };
+
+// conditionalGet returns a function that asks for the JSON at path. It sends
+// the ETag of the last body it returned, so an unchanged answer is a 304.
+// When calls overlap, an answer that comes after a newer call's is stale, so
+// a slow poll can't bring back data from before a move, or an error.
+export function conditionalGet<T>(path: string, get: typeof api = api): () => Promise<Got<T>> {
   let etag = "";
   let started = 0;
   let finished = 0;
-  return async function fetchBoard() {
-    const call = ++started;
+  async function ask(): Promise<[Got<T>, string]> {
     let res: Response;
     try {
-      res = await get("/api/board", { headers: etag ? { "If-None-Match": etag } : {} });
+      res = await get(path, { headers: etag ? { "If-None-Match": etag } : {} });
     } catch {
-      if (call < finished) return;
-      finished = call;
-      offline.value = "Can't reach the sprintdown server.";
+      return [{ error: "Can't reach the sprintdown server." }, ""];
+    }
+    if (res.status === 304) return [{ same: true }, ""];
+    if (res.status === 401) return [{ error: NO_TOKEN }, ""];
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) {
+      return [{ error: "The sprintdown server failed: " + (body?.error || "unexpected response, " + res.status + " " + res.statusText) + "." }, ""];
+    }
+    return [{ body }, res.headers.get("ETag") || ""];
+  }
+  return async () => {
+    const call = ++started;
+    const [got, tag] = await ask();
+    if (call < finished) return { stale: true };
+    finished = call;
+    if ("body" in got) etag = tag;
+    return got;
+  };
+}
+
+// boardFetcher returns a function that asks for /api/board once and updates
+// board and offline.
+export function boardFetcher(get: typeof api = api): () => Promise<void> {
+  const getBoard = conditionalGet<Board>("/api/board", get);
+  return async function fetchBoard() {
+    const got = await getBoard();
+    if ("stale" in got) return;
+    if ("error" in got) {
+      offline.value = got.error;
       return;
     }
-    if (call < finished) return;
-    finished = call;
-    try {
-      if (res.status === 304) {
-        offline.value = "";
-        return;
-      }
-      if (res.status === 401) {
-        offline.value = NO_TOKEN;
-        return;
-      }
-      const fresh = await res.json().catch(() => null);
-      if (!res.ok || !fresh) {
-        throw new Error(fresh?.error || "unexpected response, " + res.status + " " + res.statusText);
-      }
-      offline.value = "";
-      etag = res.headers.get("ETag") || "";
-      board.value = fresh;
-    } catch (err) {
-      offline.value = "The sprintdown server failed: " + (err as Error).message + ".";
-    }
+    offline.value = "";
+    if ("body" in got) board.value = got.body;
   };
 }
 

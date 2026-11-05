@@ -1,5 +1,5 @@
 // Test data for the page's tests.
-import type { Board, Ticket, TicketPage } from "./types";
+import type { Board, HistoryEvent, HistoryTicket, Ticket, TicketPage } from "./types";
 
 export function ticket(fields: Partial<Ticket> = {}): Ticket {
   const id = fields.id ?? "SPD-1";
@@ -65,4 +65,22 @@ export function boardWith(id: string, fields: Partial<Ticket>): Board {
   const b = testBoard();
   b.tickets = b.tickets.map((t) => (t.id === id ? { ...t, ...fields } : t));
   return b;
+}
+
+// historyTicket is one ticket's history, from [time, fields] steps. null
+// fields are a delete.
+export function historyTicket(id: string, ...steps: [number, Record<string, unknown> | null][]): HistoryTicket {
+  let before: Record<string, unknown> | null = null;
+  const events: HistoryEvent[] = steps.map(([time, fields], i) => {
+    const kind = fields === null ? "deleted" : before === null ? "created" : "changed";
+    before = fields;
+    return { commit: id + "-" + i, time: new Date(time).toISOString(), author: "Ana", kind, fields };
+  });
+  return { path: "tickets/" + id + ".md", id, events };
+}
+
+// localTime is a time in November 2026, local time, as the sprints file's
+// dates are, so tests pass in any time zone.
+export function localTime(day: number, hour = 0, min = 0): number {
+  return new Date(2026, 10, day, hour, min).getTime();
 }

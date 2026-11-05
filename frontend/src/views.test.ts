@@ -8,7 +8,8 @@ import { api, post } from "./api";
 import { moveTicket, notices } from "./moves";
 import { createAppRouter } from "./router";
 import { board, NO_TOKEN, offline, pending } from "./store";
-import { answer, boardWith, deferred, testBoard, ticketPage } from "./testdata";
+import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
+import type { History } from "./types";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
@@ -62,12 +63,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog"]);
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -88,14 +89,14 @@ describe("shell", () => {
     addPage(router, {
       name: "reports", path: "/reports",
       component: defineComponent({ render: () => h("p", { class: "reports" }, "Reports page") }),
-      nav: { label: "Reports", order: 30 },
+      nav: { label: "Reports", order: 40 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Reports"]);
-    await wrapper.findAll("nav a")[2]!.trigger("click");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Reports"]);
+    await wrapper.findAll("nav a")[3]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -360,6 +361,107 @@ describe("ticket page", () => {
     const { wrapper } = await show("/ticket/SPD-77");
     expect(wrapper.find("main").text()).toBe("Couldn't load SPD-77: no ticket SPD-77Back to the backlog");
     expect(document.title).toBe("SPD-77 · sprintdown");
+  });
+});
+
+describe("charts page", () => {
+  // Sprint 1, 2026-11-02 to 2026-11-13: SPD-1 goes from todo to done on the
+  // 3rd, SPD-2 stays todo, and SPD-3 was created done.
+  const history = (): History => ({
+    head: "h1",
+    tickets: [
+      historyTicket("SPD-1", [at(1, 9), { status: "todo", sprint: "1", points: 2 }], [at(3, 12), { status: "done", sprint: "1", points: 2 }]),
+      historyTicket("SPD-2", [at(1, 9), { status: "todo", sprint: "1", points: 3 }]),
+      historyTicket("SPD-3", [at(1, 9), { status: "done", sprint: "1", points: 1 }]),
+    ],
+  });
+
+  // answering makes /api/history answer with the history, or with reply.
+  function answering(reply: () => Response = () => answer(200, history(), { ETag: '"h1"' })) {
+    vi.mocked(api).mockImplementation(async (path) => (path === "/api/history" ? reply() : answer(304)));
+  }
+  const historyCalls = () => vi.mocked(api).mock.calls.filter(([p]) => p === "/api/history");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(at(15));
+    const b = testBoard();
+    b.current_sprint = null;
+    b.sprints[0]!.state = "closed";
+    b.sprints[1]!.state = "planned";
+    board.value = b;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("draws a sprint's charts from the history", async () => {
+    answering();
+    const { wrapper } = await show("/charts/1");
+    expect(wrapper.find(".sprint-info").text()).toContain("2 of 3 tickets · 3 of 6 points done");
+    expect(wrapper.findAll("figure.chart")).toHaveLength(2);
+    expect(wrapper.findAll("path.line").map((p) => p.classes().filter((c) => c !== "line"))).toEqual([["remaining"], ["scope"], ["done"]]);
+    expect(wrapper.findAll(".chart-data tbody tr").map((r) => r.findAll("td").slice(1).map((td) => td.text()))).toEqual([
+      ["SPD-1", "6", "3", "3"],
+    ]);
+    const bars = wrapper.findAll("table.bars");
+    expect(bars[0]!.findAll("tr").map((r) => r.text())).toEqual(["Sprint 13 pts · 2 tickets"]);
+    expect(bars[0]!.find("tr").classes()).toContain("current");
+    expect(bars[1]!.findAll("tr").map((r) => r.text())).toEqual(["SPD-10 min"]);
+    expect(wrapper.text()).toContain("Created done, so with no cycle time: SPD-3");
+  });
+
+  it("opens on the current sprint, and lists only sprints that have started", async () => {
+    answering();
+    const b = structuredClone(board.value!);
+    b.current_sprint = 1;
+    b.sprints[0]!.state = "active";
+    board.value = b;
+    const { wrapper } = await show("/charts");
+    const select = wrapper.find("select");
+    expect((select.element as HTMLSelectElement).value).toBe("1");
+    expect(select.findAll("option").map((o) => o.text())).toEqual(["Sprint 1 (current)"]);
+  });
+
+  it("says when a sprint hasn't started or doesn't exist", async () => {
+    answering();
+    let { wrapper } = await show("/charts/2");
+    expect(wrapper.text()).toContain("Sprint 2 starts on 2026-11-16.");
+    expect(wrapper.find("figure.chart").exists()).toBe(false);
+    ({ wrapper } = await show("/charts/7"));
+    expect(wrapper.text()).toContain("There's no Sprint 7 in the sprints file.");
+    board.value = { ...board.value!, sprints: [{ number: 1, start: "2026-11-20", end: "2026-11-10", goal: "", state: "closed" }] };
+    ({ wrapper } = await show("/charts/1"));
+    expect(wrapper.text()).toContain("Sprint 1 has no charts: its dates, 2026-11-20 → 2026-11-10, aren't a range.");
+  });
+
+  it("says why it couldn't load the history", async () => {
+    answering(() => answer(503, { error: "no history: not a git repository" }));
+    const { wrapper } = await show("/charts/1");
+    expect(wrapper.text()).toContain("Couldn't load the history. The sprintdown server failed: no history: not a git repository.");
+  });
+
+  it("asks for the new URL on a wrong token", async () => {
+    answering(() => answer(401, { error: "wrong token" }));
+    const { wrapper } = await show("/charts/1");
+    expect(wrapper.text()).toContain(NO_TOKEN);
+  });
+
+  it("asks again on a new board, with the last ETag", async () => {
+    answering();
+    const { wrapper } = await show("/charts/1");
+    answering(() => answer(304));
+    await poll((b) => { b.name = "renamed"; });
+    expect(historyCalls()).toHaveLength(2);
+    expect(historyCalls()[1]![1]).toEqual({ headers: { "If-None-Match": '"h1"' } });
+    expect(wrapper.findAll("figure.chart")).toHaveLength(2);
+  });
+
+  it("asks again each minute, as commits can change the history but not the board", async () => {
+    answering();
+    await show("/charts/1");
+    expect(historyCalls()).toHaveLength(1);
+    vi.advanceTimersByTime(60 * 1000);
+    await flushPromises();
+    expect(historyCalls()).toHaveLength(2);
   });
 });
 

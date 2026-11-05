@@ -12,6 +12,11 @@ export function boardPath(sprint: string): string {
   return "/board/" + encodeURIComponent(sprint);
 }
 
+// chartsPath is a sprint's charts.
+export function chartsPath(sprint: string): string {
+  return "/charts/" + encodeURIComponent(sprint);
+}
+
 // sprintPath is where a sprint's tickets are listed: the backlog page for the
 // backlog, else the sprint's board.
 export function sprintPath(sprint: string): string {
@@ -46,9 +51,15 @@ export function byID(a: Ticket, b: Ticket): number {
   return a.path < b.path ? -1 : 1;
 }
 
-export function points(ts: Ticket[]): number {
-  const sum = ts.reduce((s, t) => s + (t.points || 0), 0);
-  return Math.round(sum * 100) / 100;
+// points adds up the points of tickets, or of anything else with points,
+// such as a ticket's part in a sprint's chart. Sums are rounded to hundredths,
+// so 0.1 + 0.2 shows as 0.3.
+export function points(ts: { points?: number | null }[]): number {
+  return roundPoints(ts.reduce((s, t) => s + (t.points || 0), 0));
+}
+
+export function roundPoints(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 // ticketsByID maps each ID to its first ticket. A duplicate ID is a problem

@@ -5,7 +5,8 @@ export interface Sprint {
   start: string;
   end: string;
   goal: string;
-  // state is planned, active or closed, when the sprints file gives one.
+  // state is planned, active or closed as of today. The server works it out
+  // from the dates when the sprints file doesn't give one.
   state?: "planned" | "active" | "closed";
 }
 
@@ -33,6 +34,20 @@ export interface HistoryEvent {
   changes?: { field: string; from: unknown; to: unknown }[];
   // fields is the whole frontmatter after the event, null once deleted.
   fields: Record<string, unknown> | null;
+}
+
+// HistoryTicket is one ticket file's events, oldest first. id is the last ID
+// the file had.
+export interface HistoryTicket {
+  path: string;
+  id: string;
+  events: HistoryEvent[];
+}
+
+// History is /api/history: every ticket file's history as of the commit head.
+export interface History {
+  head: string;
+  tickets: HistoryTicket[];
 }
 
 // TicketPage is /api/tickets/{id}: the ticket with its body as HTML, and its
