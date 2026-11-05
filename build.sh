@@ -3,8 +3,8 @@
 # Output: bin/sprintdown (bin/sprintdown.exe on Windows hosts).
 set -euo pipefail
 
-GO_IMAGE="golang:1.27"
 cd "$(dirname "$0")"
+source scripts/go-docker.sh
 
 case "$(uname -s)" in
   Linux)                goos=linux ;;
@@ -24,16 +24,8 @@ ext=""
 
 version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
 
-mkdir -p bin .cache/go-build .cache/go-mod
-
-# Run as the host user so files in bin/ and .cache/ aren't owned by root.
-docker run --rm \
-  -u "$(id -u):$(id -g)" \
-  -v "$PWD":/src -w /src \
-  -e GOCACHE=/src/.cache/go-build \
-  -e GOMODCACHE=/src/.cache/go-mod \
-  -e GOOS="$goos" -e GOARCH="$goarch" -e CGO_ENABLED=0 \
-  "$GO_IMAGE" \
+mkdir -p bin
+go_docker -e GOOS="$goos" -e GOARCH="$goarch" -e CGO_ENABLED=0 -- \
   go build -trimpath -ldflags "-s -w -X main.version=$version" \
     -o "bin/sprintdown$ext" ./cmd/sprintdown
 

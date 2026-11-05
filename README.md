@@ -21,9 +21,16 @@ You need Docker. You don't need Go.
 
 ```sh
 ./build.sh            # native binary for this machine -> bin/sprintdown
+./test.sh             # run all the tests
+./test.sh -run TestX -v ./internal/...   # arguments go to go test; name the packages too
 ```
 
-If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` works too.
+Both run in the same `golang` Docker image and share its settings, in
+[scripts/go-docker.sh](scripts/go-docker.sh). If `sprintdown-docs` is checked out next to this
+repo, `test.sh` mounts it read-only, so the tests that run against it don't skip.
+
+If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` and
+`go test ./...` work too.
 
 ## Show the board
 
