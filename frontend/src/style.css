@@ -53,6 +53,7 @@ header {
 nav { margin-left: auto; display: flex; gap: 4px; }
 nav a { padding: 4px 10px; border-radius: 6px; color: var(--text); }
 nav a.active { background: var(--pill); font-weight: 600; }
+.nav-group { display: flex; gap: 4px; padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--line); }
 
 main { padding: 16px 20px 40px; }
 

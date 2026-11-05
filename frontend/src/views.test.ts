@@ -1,6 +1,8 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
+import { defineComponent, h } from "vue";
+import { addPage } from "./pages";
 import App from "./App.vue";
 import { api, post } from "./api";
 import { moveTicket, notices } from "./moves";
@@ -54,6 +56,60 @@ async function drag(wrapper: VueWrapper, id: string, target: ReturnType<VueWrapp
 
 const columnTitles = (wrapper: VueWrapper) =>
   wrapper.findAll(".column").map((c) => c.find("h2").text() + ": " + c.findAll(".card-id").map((x) => x.text()).join(" "));
+
+describe("shell", () => {
+  const navText = (w: VueWrapper) => w.findAll("nav a").map((a) => a.text() + (a.classes("active") ? "*" : ""));
+
+  it("lists the pages in the navigation, marking the one shown", async () => {
+    let { wrapper, router } = await show("/board/2");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog"]);
+    await router.push("/backlog?sprint=all");
+    await flushPromises();
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*"]);
+    ({ wrapper } = await show("/ticket/SPD-1"));
+    expect(navText(wrapper)).toEqual(["Board", "Backlog"]);
+  });
+
+  it("keeps every existing URL", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    const cases: [string, string][] = [
+      ["/", ".columns"], ["/board", ".columns"], ["/board/2", ".columns"], ["/board/backlog", ".columns"],
+      ["/backlog", "table.tickets"], ["/backlog?sprint=all&q=x", "table.tickets"],
+      ["/ticket/SPD-1", "article.ticket"], ["/no/such/page", ".columns"],
+    ];
+    for (const [path, view] of cases) {
+      const { wrapper } = await show(path);
+      expect(wrapper.find(view).exists(), path).toBe(true);
+    }
+  });
+
+  it("adds a page and its link with one addPage call", async () => {
+    const { wrapper, router } = await show("/board");
+    addPage(router, {
+      name: "reports", path: "/reports",
+      component: defineComponent({ render: () => h("p", { class: "reports" }, "Reports page") }),
+      nav: { label: "Reports", order: 30 },
+    });
+    await flushPromises();
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Reports"]);
+    await wrapper.findAll("nav a")[2]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find("main .reports").text()).toBe("Reports page");
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Reports*"]);
+  });
+
+  it("shows plugin pages in their own group, only when there are any", async () => {
+    const { wrapper, router } = await show("/board");
+    expect(wrapper.find(".nav-group.plugins").exists()).toBe(false);
+    addPage(router, {
+      name: "plugin:points", path: "/plugins/points",
+      component: defineComponent({ render: () => h("p", "Points by owner") }),
+      nav: { label: "Points by owner", group: "plugins", order: 10 },
+    });
+    await flushPromises();
+    expect(wrapper.find(".nav-group.plugins").text()).toBe("Points by owner");
+  });
+});
 
 describe("board", () => {
   it("shows the current sprint's tickets in status columns", async () => {

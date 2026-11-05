@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { watchEffect } from "vue";
-import { RouterLink, RouterView, useRoute } from "vue-router";
-import { board, offline, NO_TOKEN } from "./store";
+// App is the shell every page shows in: the header with the project and the
+// navigation, the server's messages, and the page.
+import { computed, watchEffect } from "vue";
+import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
+import ProjectName from "./components/ProjectName.vue";
+import ServerMessages from "./components/ServerMessages.vue";
+import { navLinks } from "./pages";
+import { board } from "./store";
 
 const route = useRoute();
+const links = navLinks(useRouter());
+const mainLinks = computed(() => links.value.filter((l) => l.group === "main"));
+const pluginLinks = computed(() => links.value.filter((l) => l.group === "plugins"));
 
 // The page is named after the repo, except ticket pages, which use the
 // ticket's title.
@@ -15,34 +23,15 @@ watchEffect(() => {
 <template>
   <header>
     <RouterLink class="brand" to="/board">sprintdown</RouterLink>
-    <span id="repo-name">{{ board?.name }}</span>
+    <ProjectName />
     <nav>
-      <RouterLink to="/board" active-class="active">Board</RouterLink>
-      <RouterLink to="/backlog" active-class="active">Backlog</RouterLink>
+      <RouterLink v-for="l in mainLinks" :key="l.name" :to="l.to" active-class="active">{{ l.label }}</RouterLink>
+      <span v-if="pluginLinks.length" class="nav-group plugins">
+        <RouterLink v-for="l in pluginLinks" :key="l.name" :to="l.to" active-class="active">{{ l.label }}</RouterLink>
+      </span>
     </nav>
   </header>
-  <div id="banners">
-    <div v-if="offline" class="banner error">{{ offline === NO_TOKEN ? offline : offline + " Retrying…" }}</div>
-    <template v-if="board">
-      <div v-if="board.error" class="banner error">
-        The files changed but couldn't be reloaded: {{ board.error }}. Showing the last good load.
-      </div>
-      <div v-if="board.pull_error" class="banner warn">
-        Can't pull the latest changes, so the board shows the branch as of the last pull that worked:
-        {{ board.pull_error.replace(/\.$/, "") }}. Retrying…
-      </div>
-      <details v-if="board.problems.length" class="banner warn">
-        <summary>
-          {{ board.problems.length === 1 ? "1 problem in the tickets" : board.problems.length + " problems in the tickets" }}
-        </summary>
-        <ul>
-          <li v-for="(p, i) in board.problems" :key="i">
-            <code>{{ p.path + (p.line ? ":" + p.line : "") }}</code> {{ p.msg }}
-          </li>
-        </ul>
-      </details>
-    </template>
-  </div>
+  <ServerMessages />
   <main>
     <!-- Views render only once the board has loaded, so they can rely on it.
          Keyed by path: a new sprint or ticket starts a fresh view, while the
