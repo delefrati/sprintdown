@@ -1,0 +1,313 @@
+// Package tickets loads ticket files and the sprints file from a tickets repo.
+//
+// Loading only reports problems that stop a file from being read: no frontmatter,
+// bad YAML, a field of the wrong type. Rules such as required fields or known
+// statuses belong to the checker, so a ticket with a missing field still loads,
+// with that field empty.
+package tickets
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Backlog is the sprint value of a ticket that isn't in any sprint.
+const Backlog = "backlog"
+
+// Ticket is one ticket file.
+type Ticket struct {
+	// Path is the file path relative to the repo root, with forward slashes.
+	Path string
+
+	ID     string
+	Title  string
+	Status string
+	// Sprint is a sprint number in decimal, or Backlog. It is kept as written
+	// otherwise, so the checker can report it.
+	Sprint    string
+	Owner     string
+	Points    *float64 // nil when not set
+	Epic      string
+	DependsOn []string
+	// Extra holds frontmatter fields sprintdown doesn't know, as decoded YAML.
+	Extra map[string]any
+
+	// StatusLine and SprintLine are the 1-based file lines of the status: and
+	// sprint: keys, for one-line edits. 0 when the key is missing.
+	StatusLine int
+	SprintLine int
+
+	// Body is the markdown after the frontmatter.
+	Body string
+}
+
+// Sprint is one entry of the sprints file.
+type Sprint struct {
+	Number int
+	Start  time.Time
+	End    time.Time
+	Goal   string
+}
+
+// Problem is something that stopped a file, or part of it, from loading.
+type Problem struct {
+	Path string // relative to the repo root
+	Line int    // 1-based, 0 when unknown
+	Msg  string
+}
+
+func (p Problem) String() string {
+	if p.Line > 0 {
+		return fmt.Sprintf("%s:%d: %s", p.Path, p.Line, p.Msg)
+	}
+	return fmt.Sprintf("%s: %s", p.Path, p.Msg)
+}
+
+// Board is everything loaded from a tickets repo.
+type Board struct {
+	Tickets  []Ticket // sorted by Path
+	Sprints  []Sprint // in file order
+	Problems []Problem
+}
+
+// Load reads every *.md file directly inside ticketsDir, and the sprints file.
+// Both paths are relative to root. A missing sprints file means no sprints.
+// Problems with single files are collected in Board.Problems; the error is only
+// for failures that stop loading altogether, such as an unreadable tickets dir.
+func Load(root, ticketsDir, sprintsFile string) (*Board, error) {
+	b := &Board{}
+
+	dir := filepath.Join(root, filepath.FromSlash(ticketsDir))
+	if _, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("tickets dir: %w", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		rel := relPath(root, f)
+		data, err := os.ReadFile(f)
+		if err != nil {
+			b.Problems = append(b.Problems, Problem{Path: rel, Msg: err.Error()})
+			continue
+		}
+		t, problems := parseTicket(rel, data)
+		b.Problems = append(b.Problems, problems...)
+		if t != nil {
+			b.Tickets = append(b.Tickets, *t)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(sprintsFile)))
+	switch {
+	case os.IsNotExist(err):
+	case err != nil:
+		b.Problems = append(b.Problems, Problem{Path: sprintsFile, Msg: err.Error()})
+	default:
+		sprints, problems := parseSprints(sprintsFile, data)
+		b.Sprints = sprints
+		b.Problems = append(b.Problems, problems...)
+	}
+	return b, nil
+}
+
+func relPath(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
+}
+
+// splitFrontmatter returns the YAML between the opening and closing --- lines,
+// and the body after them. ok is false when the file has no frontmatter.
+func splitFrontmatter(data []byte) (fm, body []byte, ok bool) {
+	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if !bytes.HasPrefix(data, []byte("---\n")) {
+		return nil, nil, false
+	}
+	rest := data[len("---\n"):]
+	if bytes.HasPrefix(rest, []byte("---\n")) || bytes.Equal(rest, []byte("---")) {
+		return nil, bytes.TrimPrefix(bytes.TrimPrefix(rest, []byte("---")), []byte("\n")), true
+	}
+	end := bytes.Index(rest, []byte("\n---\n"))
+	if end < 0 {
+		if bytes.HasSuffix(rest, []byte("\n---")) {
+			return rest[:len(rest)-len("\n---")], nil, true
+		}
+		return nil, nil, false
+	}
+	return rest[:end+1], rest[end+len("\n---\n"):], true
+}
+
+// parseTicket returns nil when the file can't be read as a ticket at all.
+func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
+	fm, body, ok := splitFrontmatter(data)
+	if !ok {
+		return nil, []Problem{{Path: rel, Line: 1, Msg: "no frontmatter: the file must start with a --- line and the frontmatter must end with one"}}
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(fm, &doc); err != nil {
+		return nil, []Problem{{Path: rel, Msg: "bad YAML in frontmatter: " + err.Error()}}
+	}
+	t := &Ticket{Path: rel, Body: string(bytes.TrimLeft(body, "\n"))}
+	if len(doc.Content) == 0 {
+		return t, nil // empty frontmatter: every field missing
+	}
+	m := doc.Content[0]
+	if m.Kind != yaml.MappingNode {
+		return nil, []Problem{{Path: rel, Line: m.Line + 1, Msg: "frontmatter must be a list of key: value fields"}}
+	}
+
+	var problems []Problem
+	bad := func(n *yaml.Node, format string, args ...any) {
+		problems = append(problems, Problem{Path: rel, Line: n.Line + 1, Msg: fmt.Sprintf(format, args...)})
+	}
+	scalar := func(key, val *yaml.Node) (string, bool) {
+		if val.Kind != yaml.ScalarNode {
+			bad(val, "%s must be a single value", key.Value)
+			return "", false
+		}
+		return val.Value, true
+	}
+
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		key, val := m.Content[i], m.Content[i+1]
+		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
+			// "owner:" with no value counts as not set.
+			switch key.Value {
+			case "status":
+				t.StatusLine = key.Line + 1
+			case "sprint":
+				t.SprintLine = key.Line + 1
+			}
+			continue
+		}
+		switch key.Value {
+		case "id":
+			t.ID, _ = scalar(key, val)
+		case "title":
+			t.Title, _ = scalar(key, val)
+		case "status":
+			t.StatusLine = key.Line + 1
+			t.Status, _ = scalar(key, val)
+		case "sprint":
+			t.SprintLine = key.Line + 1
+			if s, ok := scalar(key, val); ok {
+				t.Sprint = normalizeSprint(s)
+			}
+		case "owner":
+			t.Owner, _ = scalar(key, val)
+		case "epic":
+			t.Epic, _ = scalar(key, val)
+		case "points":
+			if s, ok := scalar(key, val); ok {
+				p, err := strconv.ParseFloat(s, 64)
+				if err != nil {
+					bad(val, "points must be a number, got %q", s)
+				} else {
+					t.Points = &p
+				}
+			}
+		case "depends_on":
+			if val.Kind != yaml.SequenceNode {
+				bad(val, "depends_on must be a list, e.g. [SPD-1, SPD-2]")
+				continue
+			}
+			t.DependsOn = []string{}
+			for _, d := range val.Content {
+				if d.Kind != yaml.ScalarNode {
+					bad(d, "depends_on entries must be ticket IDs")
+					continue
+				}
+				t.DependsOn = append(t.DependsOn, d.Value)
+			}
+		default:
+			var v any
+			if err := val.Decode(&v); err != nil {
+				bad(val, "%s: %v", key.Value, err)
+				continue
+			}
+			if t.Extra == nil {
+				t.Extra = map[string]any{}
+			}
+			t.Extra[key.Value] = v
+		}
+	}
+	return t, problems
+}
+
+// normalizeSprint turns "07" into "7" so sprint numbers compare as numbers.
+// Anything that isn't a whole number is returned as written.
+func normalizeSprint(s string) string {
+	if n, err := strconv.Atoi(s); err == nil {
+		return strconv.Itoa(n)
+	}
+	return s
+}
+
+func parseSprints(rel string, data []byte) ([]Sprint, []Problem) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, []Problem{{Path: rel, Msg: "bad YAML: " + err.Error()}}
+	}
+	if len(doc.Content) == 0 {
+		return nil, nil
+	}
+	list := doc.Content[0]
+	if list.Kind != yaml.SequenceNode {
+		return nil, []Problem{{Path: rel, Line: list.Line, Msg: "the sprints file must be a list of sprints"}}
+	}
+
+	var sprints []Sprint
+	var problems []Problem
+	for _, item := range list.Content {
+		var raw struct {
+			Number *int   `yaml:"number"`
+			Start  string `yaml:"start"`
+			End    string `yaml:"end"`
+			Goal   string `yaml:"goal"`
+		}
+		if err := item.Decode(&raw); err != nil {
+			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: "bad sprint: " + err.Error()})
+			continue
+		}
+		if raw.Number == nil {
+			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: "sprint without a number"})
+			continue
+		}
+		s := Sprint{Number: *raw.Number, Goal: raw.Goal}
+		var err error
+		if s.Start, err = parseDate(raw.Start); err != nil {
+			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: fmt.Sprintf("sprint %d start: %v", s.Number, err)})
+			continue
+		}
+		if s.End, err = parseDate(raw.End); err != nil {
+			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: fmt.Sprintf("sprint %d end: %v", s.Number, err)})
+			continue
+		}
+		sprints = append(sprints, s)
+	}
+	return sprints, problems
+}
+
+func parseDate(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, fmt.Errorf("missing, want a date like 2026-11-04")
+	}
+	t, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%q is not a date like 2026-11-04", s)
+	}
+	return t, nil
+}

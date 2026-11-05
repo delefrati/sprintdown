@@ -1,0 +1,316 @@
+package tickets
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"sprintdown/internal/testrepo"
+)
+
+const sprintsYAML = `- number: 1
+  start: 2026-11-04
+  end: 2026-11-17
+  goal: First
+- number: 2
+  start: 2026-11-18
+  end: 2026-12-01
+`
+
+func load(t *testing.T, r *testrepo.Repo) *Board {
+	t.Helper()
+	b, err := Load(r.Dir, "tickets", "tickets/sprints.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func only(t *testing.T, b *Board) Ticket {
+	t.Helper()
+	if len(b.Tickets) != 1 {
+		t.Fatalf("got %d tickets, want 1 (problems: %v)", len(b.Tickets), b.Problems)
+	}
+	return b.Tickets[0]
+}
+
+func noProblems(t *testing.T, b *Board) {
+	t.Helper()
+	for _, p := range b.Problems {
+		t.Errorf("unexpected problem: %s", p)
+	}
+}
+
+// wantProblem fails unless exactly one problem mentions path, line and text.
+func wantProblem(t *testing.T, b *Board, path string, line int, text string) {
+	t.Helper()
+	if len(b.Problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %v", len(b.Problems), b.Problems)
+	}
+	p := b.Problems[0]
+	if p.Path != path || p.Line != line || !strings.Contains(p.Msg, text) {
+		t.Errorf("problem = %s, want %s:%d containing %q", p, path, line, text)
+	}
+}
+
+func TestLoadsSprintdownDocs(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "sprintdown-docs")
+	if _, err := os.Stat(filepath.Join(root, ".board.yml")); err != nil {
+		t.Skip("sprintdown-docs is not checked out next to sprintdown")
+	}
+	b, err := Load(root, "tickets", "tickets/sprints.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noProblems(t, b)
+	if len(b.Tickets) == 0 || len(b.Sprints) == 0 {
+		t.Fatalf("got %d tickets and %d sprints, want some of each", len(b.Tickets), len(b.Sprints))
+	}
+	for _, tk := range b.Tickets {
+		if want := strings.TrimSuffix(path.Base(tk.Path), ".md"); tk.ID != want {
+			t.Errorf("%s: id %q", tk.Path, tk.ID)
+		}
+		if tk.StatusLine == 0 || tk.SprintLine == 0 {
+			t.Errorf("%s: status line %d, sprint line %d", tk.ID, tk.StatusLine, tk.SprintLine)
+		}
+	}
+}
+
+func TestLoadsEveryField(t *testing.T) {
+	r := testrepo.New(t).Sprints(sprintsYAML).Ticket(testrepo.Ticket{
+		ID: "SPD-1", Title: "Parse: the files", Status: "todo", Sprint: "1",
+		Owner: "sam", Points: "0.5", Epic: "read", DependsOn: []string{"SPD-2", "SPD-3"},
+		Body: "Some *markdown*.",
+	})
+	b := load(t, r)
+	noProblems(t, b)
+	got := only(t, b)
+
+	half := 0.5
+	want := Ticket{
+		Path: "tickets/SPD-1.md", ID: "SPD-1", Title: "Parse: the files", Status: "todo",
+		Sprint: "1", Owner: "sam", Points: &half, Epic: "read",
+		DependsOn: []string{"SPD-2", "SPD-3"},
+		// Render writes: --- / id / title / status / sprint / ...
+		StatusLine: 4, SprintLine: 5,
+		Body: "Some *markdown*.\n",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+func TestMissingFieldsStillLoad(t *testing.T) {
+	r := testrepo.New(t).Ticket(testrepo.Ticket{ID: "SPD-1"})
+	b := load(t, r)
+	noProblems(t, b)
+	got := only(t, b)
+	if got.Title != "" || got.Status != "" || got.Sprint != "" || got.Points != nil || got.DependsOn != nil {
+		t.Errorf("missing fields should be empty: %+v", got)
+	}
+	if got.StatusLine != 0 || got.SprintLine != 0 {
+		t.Errorf("missing keys should have line 0, got %d and %d", got.StatusLine, got.SprintLine)
+	}
+}
+
+func TestEmptyFrontmatterLoads(t *testing.T) {
+	r := testrepo.New(t).WriteFile("tickets/SPD-1.md", "---\n---\n\nJust a body.\n")
+	b := load(t, r)
+	noProblems(t, b)
+	if got := only(t, b); got.ID != "" || got.Body != "Just a body.\n" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestEmptyValuesCountAsNotSet(t *testing.T) {
+	r := testrepo.New(t).WriteFile("tickets/SPD-1.md",
+		"---\nid: SPD-1\nstatus:\nsprint:\nowner:\npoints:\ndepends_on:\n---\n")
+	b := load(t, r)
+	noProblems(t, b)
+	got := only(t, b)
+	if got.Status != "" || got.Owner != "" || got.Points != nil || got.DependsOn != nil {
+		t.Errorf("empty values should be unset: %+v", got)
+	}
+	if got.StatusLine != 3 || got.SprintLine != 4 {
+		t.Errorf("lines = %d, %d; want 3, 4 so a move can fill them in", got.StatusLine, got.SprintLine)
+	}
+}
+
+func TestUnknownFieldsAreKept(t *testing.T) {
+	r := testrepo.New(t).Ticket(testrepo.Ticket{
+		ID: "SPD-1", Status: "todo",
+		Extra: []string{"labels: [ux, a11y]", "reviewer: kim", "estimate:", "  low: 1", "  high: 3"},
+	})
+	b := load(t, r)
+	noProblems(t, b)
+	want := map[string]any{
+		"labels":   []any{"ux", "a11y"},
+		"reviewer": "kim",
+		"estimate": map[string]any{"low": 1, "high": 3},
+	}
+	if got := only(t, b).Extra; !reflect.DeepEqual(got, want) {
+		t.Errorf("Extra = %#v\nwant    %#v", got, want)
+	}
+}
+
+func TestBadYAMLSkipsOnlyThatFile(t *testing.T) {
+	r := testrepo.New(t).
+		WriteFile("tickets/SPD-1.md", "---\nid: SPD-1\ntitle: \"unclosed\n---\n").
+		Ticket(testrepo.Ticket{ID: "SPD-2", Title: "Fine"})
+	b := load(t, r)
+	wantProblem(t, b, "tickets/SPD-1.md", 0, "bad YAML")
+	if got := only(t, b); got.ID != "SPD-2" {
+		t.Errorf("loaded %s, want SPD-2", got.ID)
+	}
+}
+
+func TestNoFrontmatter(t *testing.T) {
+	for name, content := range map[string]string{
+		"no opening line": "id: SPD-1\n",
+		"never closed":    "---\nid: SPD-1\n",
+		"empty file":      "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := load(t, testrepo.New(t).WriteFile("tickets/SPD-1.md", content))
+			wantProblem(t, b, "tickets/SPD-1.md", 1, "no frontmatter")
+			if len(b.Tickets) != 0 {
+				t.Errorf("got %d tickets, want 0", len(b.Tickets))
+			}
+		})
+	}
+}
+
+func TestFrontmatterThatIsNotFields(t *testing.T) {
+	b := load(t, testrepo.New(t).WriteFile("tickets/SPD-1.md", "---\n- a\n- b\n---\n"))
+	wantProblem(t, b, "tickets/SPD-1.md", 2, "key: value")
+}
+
+func TestWrongTypesAreReportedAndTheRestLoads(t *testing.T) {
+	r := testrepo.New(t).WriteFile("tickets/SPD-1.md", `---
+id: SPD-1
+title: [not, a, title]
+status: todo
+points: lots
+depends_on: SPD-2
+---
+`)
+	b := load(t, r)
+	got := only(t, b)
+	if got.ID != "SPD-1" || got.Status != "todo" {
+		t.Errorf("good fields should still load: %+v", got)
+	}
+	var lines []int
+	for _, p := range b.Problems {
+		lines = append(lines, p.Line)
+	}
+	if want := []int{3, 5, 6}; !reflect.DeepEqual(lines, want) {
+		t.Errorf("problem lines = %v, want %v: %v", lines, want, b.Problems)
+	}
+}
+
+func TestSprintValues(t *testing.T) {
+	for in, want := range map[string]string{"1": "1", "07": "7", "backlog": "backlog", "next": "next"} {
+		r := testrepo.New(t).Ticket(testrepo.Ticket{ID: "SPD-1", Sprint: in})
+		if got := only(t, load(t, r)).Sprint; got != want {
+			t.Errorf("sprint %q loaded as %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWindowsLineEndings(t *testing.T) {
+	r := testrepo.New(t).WriteFile("tickets/SPD-1.md",
+		"---\r\nid: SPD-1\r\nstatus: todo\r\nsprint: 1\r\n---\r\n\r\nBody\r\n")
+	b := load(t, r)
+	noProblems(t, b)
+	got := only(t, b)
+	if got.Status != "todo" || got.StatusLine != 3 || got.SprintLine != 4 || got.Body != "Body\n" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestOnlyMarkdownDirectlyInTicketsDir(t *testing.T) {
+	r := testrepo.New(t).
+		Sprints(sprintsYAML).
+		Ticket(testrepo.Ticket{ID: "SPD-1"}).
+		WriteFile("tickets/notes.txt", "not a ticket").
+		WriteFile("tickets/old/SPD-9.md", "---\nid: SPD-9\n---\n")
+	b := load(t, r)
+	noProblems(t, b)
+	if got := only(t, b); got.ID != "SPD-1" {
+		t.Errorf("loaded %s", got.ID)
+	}
+}
+
+func TestTicketsAreSortedByPath(t *testing.T) {
+	r := testrepo.New(t)
+	for _, id := range []string{"SPD-3", "SPD-1", "SPD-2"} {
+		r.Ticket(testrepo.Ticket{ID: id})
+	}
+	var ids []string
+	for _, tk := range load(t, r).Tickets {
+		ids = append(ids, tk.ID)
+	}
+	if want := []string{"SPD-1", "SPD-2", "SPD-3"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("order = %v, want %v", ids, want)
+	}
+}
+
+func TestMissingTicketsDirIsAnError(t *testing.T) {
+	if _, err := Load(testrepo.New(t).Dir, "tickets", "tickets/sprints.yml"); err == nil {
+		t.Error("want an error for a missing tickets dir")
+	}
+}
+
+func TestSprints(t *testing.T) {
+	b := load(t, testrepo.New(t).Sprints(sprintsYAML).Ticket(testrepo.Ticket{ID: "SPD-1"}))
+	noProblems(t, b)
+	day := func(s string) time.Time { d, _ := time.Parse(time.DateOnly, s); return d }
+	want := []Sprint{
+		{Number: 1, Start: day("2026-11-04"), End: day("2026-11-17"), Goal: "First"},
+		{Number: 2, Start: day("2026-11-18"), End: day("2026-12-01")},
+	}
+	if !reflect.DeepEqual(b.Sprints, want) {
+		t.Errorf("got  %+v\nwant %+v", b.Sprints, want)
+	}
+}
+
+func TestMissingSprintsFileMeansNoSprints(t *testing.T) {
+	b := load(t, testrepo.New(t).Ticket(testrepo.Ticket{ID: "SPD-1", Sprint: "backlog"}))
+	noProblems(t, b)
+	if len(b.Sprints) != 0 {
+		t.Errorf("got %d sprints", len(b.Sprints))
+	}
+}
+
+func TestBadSprints(t *testing.T) {
+	for name, tc := range map[string]struct {
+		yaml, text string
+		line       int
+	}{
+		"bad YAML":     {"- number: [1\n", "bad YAML", 0},
+		"not a list":   {"number: 1\n", "must be a list", 1},
+		"no number":    {"- start: 2026-11-04\n  end: 2026-11-17\n", "without a number", 1},
+		"bad number":   {"- number: one\n  start: 2026-11-04\n  end: 2026-11-17\n", "bad sprint", 1},
+		"bad start":    {"- number: 1\n  start: soon\n  end: 2026-11-17\n", "sprint 1 start", 1},
+		"missing end":  {"- number: 1\n  start: 2026-11-04\n", "sprint 1 end: missing", 1},
+		"second entry": {"- number: 1\n  start: 2026-11-04\n  end: 2026-11-17\n- number: 2\n  start: x\n  end: y\n", "sprint 2 start", 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := load(t, testrepo.New(t).Sprints(tc.yaml).Ticket(testrepo.Ticket{ID: "SPD-1"}))
+			wantProblem(t, b, "tickets/sprints.yml", tc.line, tc.text)
+		})
+	}
+}
+
+func TestProblemString(t *testing.T) {
+	if got := (Problem{Path: "tickets/SPD-1.md", Line: 3, Msg: "bad"}).String(); got != "tickets/SPD-1.md:3: bad" {
+		t.Errorf("got %q", got)
+	}
+	if got := (Problem{Path: "tickets/SPD-1.md", Msg: "bad"}).String(); got != "tickets/SPD-1.md: bad" {
+		t.Errorf("got %q", got)
+	}
+}
