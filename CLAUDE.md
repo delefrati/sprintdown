@@ -24,8 +24,10 @@ A change, and the ticket it's for, is done only when all of these hold:
    ```sh
    gofmt -l .        # must print nothing
    go vet ./...
-   go test ./...
+   ./test.sh         # in frontend/: npm run typecheck, npm test, the build; then go test ./...
    ```
+
+   Page changes have tests in `frontend/src/*.test.ts`, with the data they need built in code.
 
 3. **Review, scaled to the ticket's `points`:**
    - **3 points or more:** run `/simplify` and put its fixes in, then run `/code-review`

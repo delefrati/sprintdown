@@ -3,6 +3,8 @@
 #
 #   go_docker [docker run options...] -- <command> [args...]
 
+source scripts/docker.sh
+
 GO_IMAGE="golang:1.27"
 
 go_docker() {
@@ -19,12 +21,7 @@ go_docker() {
 
   mkdir -p .cache/go-build .cache/go-mod
 
-  # Run as the host user so files in bin/ and .cache/ aren't owned by root.
-  # HOME points somewhere writable, since that user has no home in the image.
-  docker run --rm \
-    -u "$(id -u):$(id -g)" \
-    -v "$PWD":/src -w /src \
-    -e HOME=/tmp \
+  docker_as_me -w /src \
     -e GOCACHE=/src/.cache/go-build \
     -e GOMODCACHE=/src/.cache/go-mod \
     ${opts[@]+"${opts[@]}"} \

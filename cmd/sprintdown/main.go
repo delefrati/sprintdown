@@ -87,6 +87,13 @@ func parseFlags(name, about string, args []string, stderr io.Writer) (flags *con
 	return flags, 0
 }
 
+// warnIfNoPage says so when the binary was built without its page.
+func warnIfNoPage(stderr io.Writer, built bool) {
+	if !built {
+		fmt.Fprintln(stderr, "serve: this binary was built without its page, so the browser shows only a message; build it with ./build.sh")
+	}
+}
+
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr)
@@ -99,6 +106,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 2
 	}
 	c := srv.Config()
+	warnIfNoPage(stderr, srv.PageBuilt())
 	if err := srv.OpenWorktree(""); err != nil {
 		fmt.Fprintf(stderr, "serve: moves are off, showing %s read-only: %v\n", c.Repo, err)
 	}

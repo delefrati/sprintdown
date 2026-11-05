@@ -65,3 +65,15 @@ func TestUnknownCommand(t *testing.T) {
 		t.Errorf("exit %d, want 2", code)
 	}
 }
+
+func TestWarnIfNoPage(t *testing.T) {
+	var out strings.Builder
+	warnIfNoPage(&out, true)
+	if out.Len() != 0 {
+		t.Errorf("with the page: %q, want nothing", out.String())
+	}
+	warnIfNoPage(&out, false)
+	if !strings.Contains(out.String(), "built without its page") || !strings.Contains(out.String(), "./build.sh") {
+		t.Errorf("without the page: %q", out.String())
+	}
+}

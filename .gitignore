@@ -17,3 +17,7 @@ coverage.*
 
 # local Claude Code settings
 .claude/settings.local.json
+
+# the page: packages, and the build the server embeds
+/frontend/node_modules/
+/internal/server/web/dist/

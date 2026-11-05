@@ -1,0 +1,85 @@
+// Helpers for showing tickets, shared by the views.
+import type { Board, Ticket } from "./types";
+
+// ticketPath is a ticket page's route. An empty ID gives a path no route
+// matches, which shows the board.
+export function ticketPath(id: string): string {
+  return "/ticket/" + encodeURIComponent(id);
+}
+
+// boardPath is a sprint's board, including the backlog's.
+export function boardPath(sprint: string): string {
+  return "/board/" + encodeURIComponent(sprint);
+}
+
+// sprintPath is where a sprint's tickets are listed: the backlog page for the
+// backlog, else the sprint's board.
+export function sprintPath(sprint: string): string {
+  return sprint === "backlog" ? "/backlog" : boardPath(sprint);
+}
+
+export function ownerText(owner: string): string {
+  return owner ? "@" + owner : "";
+}
+
+export function sprintLabel(v: string | null | undefined): string {
+  if (v === "backlog") return "Backlog";
+  if (v === "" || v == null) return "—";
+  return /^\d+$/.test(v) ? "Sprint " + v : v;
+}
+
+export function isDone(b: Board, status: string): boolean {
+  return b.done_statuses.includes(status);
+}
+
+function idNumber(id: string): number {
+  const n = parseInt((id.match(/(\d+)$/) || [])[1] ?? "", 10);
+  return isNaN(n) ? Infinity : n;
+}
+
+// byID sorts by ID prefix, then by number, so SPD-2 comes before SPD-10.
+export function byID(a: Ticket, b: Ticket): number {
+  const pa = a.id.replace(/\d+$/, ""), pb = b.id.replace(/\d+$/, "");
+  if (pa !== pb) return pa < pb ? -1 : 1;
+  const na = idNumber(a.id), nb = idNumber(b.id);
+  if (na !== nb) return na - nb;
+  return a.path < b.path ? -1 : 1;
+}
+
+export function points(ts: Ticket[]): number {
+  const sum = ts.reduce((s, t) => s + (t.points || 0), 0);
+  return Math.round(sum * 100) / 100;
+}
+
+// ticketsByID maps each ID to its first ticket. A duplicate ID is a problem
+// the checker reports.
+export function ticketsByID(b: Board): Map<string, Ticket> {
+  const m = new Map<string, Ticket>();
+  for (const t of b.tickets) if (t.id && !m.has(t.id)) m.set(t.id, t);
+  return m;
+}
+
+// waitingOn lists the tickets t depends on that don't exist or aren't done.
+export function waitingOn(b: Board, t: Ticket, all: Map<string, Ticket>): string[] {
+  return t.depends_on.filter((d) => {
+    const dep = all.get(d);
+    return !dep || !isDone(b, dep.status);
+  });
+}
+
+// uniq returns the distinct non-empty values, sorted.
+export function uniq(values: (string | null | undefined)[]): string[] {
+  return [...new Set(values.filter((v): v is string => v !== "" && v != null))].sort();
+}
+
+// searchText is a ticket's lowercased searchable text, built once per load:
+// each /api/board response brings new ticket objects.
+const searchTexts = new WeakMap<Ticket, string>();
+export function searchText(t: Ticket): string {
+  let text = searchTexts.get(t);
+  if (text === undefined) {
+    text = [t.id, t.title, t.owner, t.epic, t.status, t.body].join("\n").toLowerCase();
+    searchTexts.set(t, text);
+  }
+  return text;
+}

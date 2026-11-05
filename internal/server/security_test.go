@@ -38,7 +38,7 @@ func TestAPINeedsTheToken(t *testing.T) {
 
 func TestPageLoadsWithoutTheToken(t *testing.T) {
 	_, _, base := secured(t)
-	for _, path := range []string{"/", "/app.js", "/style.css"} {
+	for _, path := range []string{"/", "/assets/app.js", "/assets/style.css"} {
 		if res, _ := get(t, base+path, TokenHeader, ""); res.StatusCode != http.StatusOK {
 			t.Errorf("%s: status %d, want 200", path, res.StatusCode)
 		}

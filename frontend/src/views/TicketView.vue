@@ -1,0 +1,97 @@
+<script setup lang="ts">
+import { computed, shallowRef, watch, watchEffect } from "vue";
+import { RouterLink, useRoute } from "vue-router";
+import DepList from "../components/DepList.vue";
+import StatusTag from "../components/StatusTag.vue";
+import { api } from "../api";
+import { board, loadedBoard as b, sortedTickets, ticketIndex } from "../store";
+import type { TicketPage } from "../types";
+import { ownerText, sprintLabel, sprintPath } from "../tickets";
+
+const route = useRoute();
+const id = String(route.params.id); // App keys views by path, so a new ID is a new view
+
+const t = shallowRef<TicketPage | null>(null); // last /api/tickets response
+const error = shallowRef("");
+let seen: string | null = null; // this ticket's /api/board entry when t was fetched
+
+// On each new board, fetch the ticket again only when its own /api/board entry
+// changed. Other changes, such as a ticket that now depends on this one, are
+// drawn from the board without a fetch. A newer board, or leaving the page,
+// makes a fetch still in flight stale, so an older answer can't overwrite a
+// newer one.
+watch(board, async (_board, _old, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  const entry = JSON.stringify(ticketIndex.value.get(id) ?? null);
+  if (t.value && entry === seen) return;
+  try {
+    const res = await api("/api/tickets/" + encodeURIComponent(id));
+    const fresh = await res.json();
+    if (!res.ok) throw new Error(fresh.error || res.statusText);
+    if (stale) return;
+    t.value = fresh;
+    seen = entry;
+    error.value = "";
+  } catch (err) {
+    if (!stale) error.value = (err as Error).message;
+  }
+}, { immediate: true });
+
+// The tab shows the ticket, or just its ID while it hasn't loaded.
+watchEffect(() => {
+  document.title = (t.value && !error.value ? t.value.id + " " + t.value.title : id) + " · sprintdown";
+});
+
+const blocks = computed(() => {
+  const tk = t.value;
+  return tk ? sortedTickets.value.filter((x) => x.depends_on.includes(tk.id)).map((x) => x.id) : [];
+});
+const problems = computed(() => b.value.problems.filter((p) => p.path === t.value?.path));
+
+// fields are the rows below the title, after Status, which is a tag.
+const fields = computed((): [string, string][] => {
+  const tk = t.value;
+  if (!tk) return [];
+  const dash = (v: unknown) => (v === "" || v == null ? "—" : String(v));
+  return [
+    ["Sprint", sprintLabel(tk.sprint)],
+    ["Owner", dash(ownerText(tk.owner))],
+    ["Points", dash(tk.points)],
+    ["Epic", dash(tk.epic)],
+    ...Object.entries(tk.extra).map(([k, v]): [string, string] => [k, dash(typeof v === "object" ? JSON.stringify(v) : v)]),
+  ];
+});
+</script>
+
+<template>
+  <template v-if="error">
+    <p>Couldn't load {{ id }}: {{ error }}</p>
+    <p><RouterLink to="/backlog?sprint=all">Back to the backlog</RouterLink></p>
+  </template>
+  <p v-else-if="!t" class="muted">Loading {{ id }}…</p>
+  <article v-else class="ticket">
+    <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
+    <h1>{{ t.title || "(no title)" }}</h1>
+    <div v-if="problems.length" class="banner warn">
+      <ul><li v-for="(p, i) in problems" :key="i">{{ p.msg }}</li></ul>
+    </div>
+    <dl class="fields">
+      <dt>Status</dt>
+      <dd><StatusTag :status="t.status" /></dd>
+      <template v-for="[k, v] in fields" :key="k">
+        <dt>{{ k }}</dt>
+        <dd>{{ v }}</dd>
+      </template>
+      <dt>File</dt>
+      <dd><code>{{ t.path }}</code></dd>
+    </dl>
+    <h2>Depends on</h2>
+    <DepList :ids="t.depends_on" />
+    <h2>Blocks</h2>
+    <DepList :ids="blocks" />
+    <hr>
+    <!-- Rendered by the server from markdown, with raw HTML left out. -->
+    <div class="markdown" v-html="t.body_html"></div>
+  </article>
+</template>

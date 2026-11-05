@@ -3,13 +3,16 @@ package server
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"sprintdown/internal/testrepo"
@@ -35,13 +38,28 @@ func start(t *testing.T, dir, day string) (*Server, *httptest.Server) {
 	return startEnv(t, testrepo.RepoEnv(dir), day)
 }
 
+// testPage stands in for the built page, so the Go tests don't need the page
+// built. TestBuiltPage checks the real one.
+var testPage = fstest.MapFS{
+	"index.html":       {Data: []byte(`<!DOCTYPE html><script type="module" src="/assets/app.js"></script>`)},
+	"assets/app.js":    {Data: []byte("console.log(1)\n")},
+	"assets/style.css": {Data: []byte("body{}\n")},
+}
+
 // startEnv is start with the settings from getenv.
 func startEnv(t *testing.T, getenv func(string) string, day string) (*Server, *httptest.Server) {
+	t.Helper()
+	return startPage(t, getenv, day, testPage)
+}
+
+// startPage is startEnv with page as the page's files.
+func startPage(t *testing.T, getenv func(string) string, day string, page fs.FS) (*Server, *httptest.Server) {
 	t.Helper()
 	s, err := New(nil, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.page = page
 	now, _ := time.Parse(time.DateOnly, day)
 	s.Now = func() time.Time { return now }
 	ts := httptest.NewUnstartedServer(nil) // listens now, so its address is known
@@ -307,7 +325,7 @@ func TestServesThePage(t *testing.T) {
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")
 	for path, ctype := range map[string]string{
-		"/": "text/html", "/app.js": "javascript", "/style.css": "text/css",
+		"/": "text/html", "/assets/app.js": "javascript", "/assets/style.css": "text/css",
 	} {
 		res, body := get(t, ts.URL+path)
 		if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Type"), ctype) || len(body) == 0 {
@@ -319,6 +337,69 @@ func TestServesThePage(t *testing.T) {
 		if cc := res.Header.Get("Cache-Control"); cc != "no-cache" {
 			t.Errorf("%s: Cache-Control %q", path, cc)
 		}
+	}
+}
+
+func TestPageNotBuilt(t *testing.T) {
+	r := testrepo.New(t)
+	r.Ticket(ticket("SPD-1", "todo", "backlog"))
+	s, ts := startPage(t, testrepo.RepoEnv(r.Dir), "2026-11-10", fstest.MapFS{})
+	if s.PageBuilt() {
+		t.Error("PageBuilt with no index.html")
+	}
+	res, body := get(t, ts.URL+"/")
+	if res.StatusCode != http.StatusServiceUnavailable || string(body) != pageNotBuilt+"\n" {
+		t.Errorf("/: status %d, body %q", res.StatusCode, body)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
+		t.Errorf("/: CSP %q", csp)
+	}
+	for _, path := range []string{"/assets/app.js", "/api/nothing"} {
+		if res, _ := get(t, ts.URL+path); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, res.StatusCode)
+		}
+	}
+	if res, body := get(t, ts.URL+"/api/board"); res.StatusCode != http.StatusOK {
+		t.Errorf("/api/board: status %d, body %s", res.StatusCode, body)
+	}
+}
+
+// TestBuiltPage checks that the page build.sh builds is where the server
+// embeds it, that all of it is embedded, and that every file it links to is
+// there. The page build itself
+// fails on anything inline, which the CSP would block. It skips when the page
+// isn't built.
+func TestBuiltPage(t *testing.T) {
+	page := builtPage()
+	html, err := fs.ReadFile(page, "index.html")
+	if err != nil {
+		t.Skip("the page isn't built; ./test.sh builds it")
+	}
+	links := regexp.MustCompile(`\s(?:src|href)="(/[^/"][^"]*)"`).FindAllStringSubmatch(string(html), -1)
+	scripts := 0
+	for _, l := range links {
+		if _, err := fs.Stat(page, l[1][1:]); err != nil {
+			t.Errorf("index.html links to %s, which isn't in the build: %v", l[1], err)
+		}
+		if strings.HasSuffix(l[1], ".js") {
+			scripts++
+		}
+	}
+	if scripts == 0 {
+		t.Errorf("index.html loads no script from this server:\n%s", html)
+	}
+	// Every file the build wrote is embedded, including ones whose names
+	// start with _ or ., which a plain embed pattern leaves out.
+	err = fs.WalkDir(os.DirFS("web/dist"), ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if _, err := fs.Stat(page, path); err != nil {
+				t.Errorf("%s is in web/dist but not embedded", path)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
 	}
 }
 

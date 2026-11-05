@@ -35,8 +35,25 @@ import (
 	"sprintdown/internal/worktree"
 )
 
-//go:embed web
+// webFS holds the page, built from frontend/ into web/dist by build.sh. The
+// pattern is web, not web/dist, so a clone where the page isn't built yet
+// still compiles: web/README.md is always there. all: keeps files whose names
+// start with _ or ., such as the chunks Vite names after _plugin-vue helpers.
+//
+//go:embed all:web
 var webFS embed.FS
+
+// builtPage is the page in web/dist. It has no index.html until it's built.
+func builtPage() fs.FS {
+	page, err := fs.Sub(webFS, "web/dist")
+	if err != nil {
+		panic(err) // only for an invalid path, which "web/dist" isn't
+	}
+	return page
+}
+
+// pageNotBuilt is what / answers when the binary was built without the page.
+const pageNotBuilt = "sprintdown: this binary was built without its page. Build it with ./build.sh, which builds the page first. The API still works."
 
 // Addr is the listen address for a port. The server is local only.
 func Addr(port int) string {
@@ -53,6 +70,8 @@ type Server struct {
 	Token string
 	// name is the user's clone's folder name, shown as the board's name.
 	name string
+	// page is the page's files: the built page, or a fake one in tests.
+	page fs.FS
 
 	// moveMu makes moves one at a time.
 	moveMu sync.Mutex
@@ -87,7 +106,7 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token}
+	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token, page: builtPage()}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
@@ -185,12 +204,25 @@ func fingerprint(cfg *config.Config) string {
 // anything; every other route is GET (and HEAD).
 func (s *Server) Handler(addr string) http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", http.FileServerFS(static))
+	if s.PageBuilt() {
+		mux.Handle("GET /", http.FileServerFS(s.page))
+	} else {
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, pageNotBuilt, http.StatusServiceUnavailable)
+		})
+		mux.HandleFunc("GET /", http.NotFound)
+	}
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	return headers(guard(addr, s.Token, mux))
+}
+
+// PageBuilt says whether the page is in the binary. Without it, the API
+// still works.
+func (s *Server) PageBuilt() bool {
+	_, err := fs.Stat(s.page, "index.html")
+	return err == nil
 }
 
 func headers(h http.Handler) http.Handler {

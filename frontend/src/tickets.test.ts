@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { byID, points, sprintLabel, ticketsByID, uniq, waitingOn } from "./tickets";
+import { ticket, testBoard } from "./testdata";
+
+describe("byID", () => {
+  it("sorts by prefix, then by number", () => {
+    const ids = ["SPD-10", "ABC-3", "SPD-2", "SPD-1"].map((id) => ticket({ id, path: id + ".md" }));
+    expect(ids.sort(byID).map((t) => t.id)).toEqual(["ABC-3", "SPD-1", "SPD-2", "SPD-10"]);
+  });
+
+  it("puts IDs without a number last, then sorts by path", () => {
+    const ts = [ticket({ id: "", path: "b.md" }), ticket({ id: "", path: "a.md" })];
+    expect(ts.sort(byID).map((t) => t.path)).toEqual(["a.md", "b.md"]);
+  });
+});
+
+describe("points", () => {
+  it("adds points, counting missing ones as 0, rounded to 2 places", () => {
+    expect(points([ticket({ points: 0.1 }), ticket({ points: 0.2 }), ticket({ points: null })])).toBe(0.3);
+  });
+});
+
+describe("sprintLabel", () => {
+  it.each([
+    ["backlog", "Backlog"],
+    ["7", "Sprint 7"],
+    ["", "—"],
+    ["someday", "someday"],
+  ])("%s is %s", (v, want) => {
+    expect(sprintLabel(v)).toBe(want);
+  });
+});
+
+describe("uniq", () => {
+  it("drops empty values and sorts", () => {
+    expect(uniq(["b", "", "a", "b", null, undefined])).toEqual(["a", "b"]);
+  });
+});
+
+describe("waitingOn", () => {
+  it("lists dependencies that don't exist or aren't done", () => {
+    const b = testBoard();
+    const all = ticketsByID(b);
+    const t = ticket({ depends_on: ["SPD-1", "SPD-2", "SPD-99"] });
+    expect(waitingOn(b, t, all)).toEqual(["SPD-1", "SPD-99"]);
+  });
+});

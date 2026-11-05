@@ -1,0 +1,42 @@
+# Shared by build.sh and test.sh: build and check the page in frontend/ in Docker, so
+# Node doesn't need to be installed. Source this file from the repo root.
+#
+#   node_docker <command> [args...]   # run a command in frontend/
+#   page_build [--check]              # build the page into internal/server/web/dist;
+#                                     # --check runs its type check and tests first
+
+source scripts/docker.sh
+
+NODE_IMAGE="node:26-alpine"
+
+# PAGE is where the build goes, and what the server embeds.
+PAGE=internal/server/web/dist
+
+node_docker() {
+  mkdir -p .cache/npm .cache/node-modules frontend/node_modules
+
+  # The packages live in .cache/node-modules, mounted over frontend/node_modules,
+  # so they never mix with packages installed on the host for another OS.
+  docker_as_me -w /src/frontend \
+    -v "$PWD/.cache/node-modules":/src/frontend/node_modules \
+    -e npm_config_cache=/src/.cache/npm \
+    -e npm_config_update_notifier=false \
+    "$NODE_IMAGE" \
+    "$@"
+}
+
+page_build() {
+  # npm ci only when the lockfile is newer than the last install.
+  if [ ! .cache/node-modules/.package-lock.json -nt frontend/package-lock.json ]; then
+    node_docker npm ci --no-audit --no-fund || return
+  fi
+  local steps="npm run --silent build"
+  if [ "${1:-}" = --check ]; then
+    steps="npm run --silent typecheck && npm test --silent && $steps"
+  fi
+  node_docker sh -c "$steps" || return
+  if [ ! -f "$PAGE/index.html" ]; then
+    echo "page_build: the build has no $PAGE/index.html, which the server embeds" >&2
+    return 1
+  fi
+}

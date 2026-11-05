@@ -17,20 +17,27 @@ The design, docs and backlog live in [sprintdown-docs](https://github.com/delefr
 
 ## Build
 
-You need Docker. You don't need Go.
+You need Docker. You don't need Node or Go.
 
 ```sh
 ./build.sh            # native binary for this machine -> bin/sprintdown
-./test.sh             # run all the tests
-./test.sh -run TestX -v ./internal/...   # arguments go to go test; name the packages too
+./test.sh             # all the checks: the page's type check and tests, then the Go tests
+./test.sh -run TestX -v ./internal/...   # only the page build, then go test with these; name the packages too
 ```
 
-Both run in the same `golang` Docker image and share its settings, in
-[scripts/go-docker.sh](scripts/go-docker.sh). If `sprintdown-docs` is checked out next to this
-repo, `test.sh` mounts it read-only, so the tests that run against it don't skip.
+The page is a Vue app in [frontend/](frontend). Both scripts build it first, in a `node`
+Docker image, into `internal/server/web/dist`, and the binary embeds it. The build isn't
+committed. The Node settings are in [scripts/node-docker.sh](scripts/node-docker.sh), and the
+Go ones in [scripts/go-docker.sh](scripts/go-docker.sh). Docker's npm packages live in
+`.cache/node-modules`, apart from any you install in `frontend/` yourself. The build fails
+if the page has an inline script or style, which the server's CSP would block.
 
-If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` and
-`go test ./...` work too.
+If `sprintdown-docs` is checked out next to this repo, `test.sh` mounts it read-only, so the
+tests that run against it don't skip.
+
+If you already have Node and Go installed, build the page with `npm ci && npm run build` in
+`frontend/`, then `go build -o bin/sprintdown ./cmd/sprintdown` and `go test ./...` work too.
+A binary built without the page still serves the API, and its page says to build it.
 
 ## Show the board
 
@@ -66,6 +73,10 @@ tickets are in sprintdown's format:
 - `/next-sprint`: start the next sprint. It either starts one already planned in the sprints
   file or creates one. It proposes dates, a goal and tickets, and changes nothing until you
   agree. `/next-sprint <goal>` sets the goal.
+- `/whats-next`: show the current sprint, the ticket candidates in order (in progress, ready,
+  blocked, and ready backlog tickets), and loose ends like uncommitted or unpushed work. It
+  ends with the next step and the command to run for it, and changes nothing.
+  `/whats-next 10` shows up to 10 candidates in each list.
 
 They work in sessions opened in this repo. To have them in every project, link them into
 your user commands folder:
@@ -73,6 +84,7 @@ your user commands folder:
 ```sh
 ln -s "$PWD/.claude/commands/next.md" ~/.claude/commands/next.md
 ln -s "$PWD/.claude/commands/next-sprint.md" ~/.claude/commands/next-sprint.md
+ln -s "$PWD/.claude/commands/whats-next.md" ~/.claude/commands/whats-next.md
 ```
 
 ## License

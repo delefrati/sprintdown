@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Build a native sprintdown binary inside Docker, so Go doesn't need to be installed.
+# Build a native sprintdown binary inside Docker, so neither Node nor Go needs to be
+# installed. The page is built first, from frontend/, and embedded in the binary.
 # Output: bin/sprintdown (bin/sprintdown.exe on Windows hosts).
 set -euo pipefail
 
 cd "$(dirname "$0")"
 source scripts/go-docker.sh
+source scripts/node-docker.sh
 
 case "$(uname -s)" in
   Linux)                goos=linux ;;
@@ -23,6 +25,8 @@ ext=""
 [ "$goos" = windows ] && ext=".exe"
 
 version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+
+page_build
 
 mkdir -p bin
 go_docker -e GOOS="$goos" -e GOARCH="$goarch" -e CGO_ENABLED=0 -- \
