@@ -57,9 +57,11 @@ foreground instead: `./bin/sprintdown serve --repo ../sprintdown-docs`, then ope
 prints.
 
 It shows the sprint board, a backlog with filters and search, and ticket pages. The board
-shows the branch as it is on the remote: while the page is open, `serve` pulls every 30
-seconds, so changes pushed by anyone, including agents, show up on their own. Edits you
-haven't pushed yet don't show. `--port` changes the port.
+shows the branch as it is on the remote: while the page is open, `serve` pulls every 5
+seconds (`--pull-every`), so changes pushed by anyone, including agents, show up on their
+own. Over SSH, its fetches and pushes share one connection, which makes each one about a
+second faster, unless you set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand` yourself.
+Edits you haven't pushed yet don't show. `--port` changes the port.
 
 Drag a card to another column to change its status, or onto a sprint above the columns,
 including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.

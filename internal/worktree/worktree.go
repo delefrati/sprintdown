@@ -46,6 +46,9 @@ type Worktree struct {
 	// the remote as the user set it up, even as a relative path. The worktree
 	// shares its objects and refs, so it sees what they fetch.
 	clone string
+	// ssh is git's arguments that make fetches and pushes share one SSH
+	// connection, or none (see sharedSSH).
+	ssh []string
 
 	// fetching is the fetch in flight, if any (see Fetch).
 	fetchMu  sync.Mutex
@@ -209,7 +212,7 @@ func (w *Worktree) Push() error {
 	if err != nil {
 		return err
 	}
-	_, err = Git(w.clone, "push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
+	_, err = w.remoteGit("push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
 	return err
 }
 
@@ -288,8 +291,14 @@ func (w *Worktree) CloneChanges(c Clone, dir string) ([]string, error) {
 
 // fetch updates the remote-tracking ref of the branch, from the user's clone.
 func (w *Worktree) fetch() error {
-	_, err := Git(w.clone, "fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())
+	_, err := w.remoteGit("fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())
 	return err
+}
+
+// remoteGit runs a git command that talks to the remote, such as a fetch or a
+// push, in the user's clone, sharing the SSH connection when it can.
+func (w *Worktree) remoteGit(args ...string) (string, error) {
+	return Git(w.clone, append(w.ssh[:len(w.ssh):len(w.ssh)], args...)...)
 }
 
 // locate works out where the worktree for repo and branch goes, and returns
@@ -321,6 +330,7 @@ func locate(repo, remote, branch, cacheDir string) (w *Worktree, common string, 
 		Remote: remote,
 		Branch: branch,
 		clone:  repo,
+		ssh:    sharedSSH(repo, cacheDir),
 	}, common, nil
 }
 

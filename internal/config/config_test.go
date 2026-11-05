@@ -234,7 +234,7 @@ func TestPullEvery(t *testing.T) {
 		args []string
 		want time.Duration
 	}{
-		{"default", nil, nil, 10 * time.Second},
+		{"default", nil, nil, 5 * time.Second},
 		{"env", map[string]string{"SPRINTDOWN_PULL_EVERY": "1m"}, nil, time.Minute},
 		{"flag over env", map[string]string{"SPRINTDOWN_PULL_EVERY": "1m"}, []string{"--pull-every", "5s"}, 5 * time.Second},
 	}

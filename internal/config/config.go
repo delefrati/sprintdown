@@ -65,7 +65,7 @@ func Defaults() Config {
 		Branch:       "main",
 		Remote:       "origin",
 		Port:         8787,
-		PullEvery:    10 * time.Second,
+		PullEvery:    5 * time.Second,
 	}
 }
 
@@ -84,7 +84,7 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	fs.Var(&f.branch, "branch", "branch that moves are committed to (default: from "+FileName+")")
 	fs.Var(&f.port, "port", "local port (default 8787)")
 	fs.Var(&f.noPush, "no-push", "commit locally, don't push")
-	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 10s or 1m (default 10s)")
+	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 5s or 1m (default 5s)")
 	return f
 }
 
