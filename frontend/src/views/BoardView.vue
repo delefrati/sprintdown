@@ -24,7 +24,8 @@ const sprint = computed({
 const options = computed(() => {
   const opts: [string, string][] = b.value.sprints.map((s) => [
     String(s.number),
-    sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)" : ""),
+    sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)"
+      : s.state === "closed" ? " (closed)" : s.state === "active" ? " (active)" : ""),
   ]);
   opts.push(["backlog", "Backlog"]);
   if (!opts.some(([v]) => v === sprint.value)) {

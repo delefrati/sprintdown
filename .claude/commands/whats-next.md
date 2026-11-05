@@ -26,8 +26,13 @@ many candidates in each list instead of 5.
 Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
-- **Current sprint:** the sprint whose `start` ≤ today ≤ `end`.
-- **Planned sprint:** the first sprint whose `start` is after today.
+- **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
+  `closed`. A sprint without one gets it from its dates: `closed` once its `end` is before
+  today, `active` while today is between its `start` and `end`, `planned` before its `start`.
+- **Current sprint:** the active sprint, and one the file marks `active` before one that's
+  active by its dates. There may be none, as between sprints.
+- **Planned sprints:** the planned ones, in order of `start`.
+- **Planned sprint:** the first planned sprint.
 - **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
 - **Ready ticket:** a `todo` ticket whose `depends_on` tickets are all done.
 - **Blocked ticket:** a `todo` ticket with a `depends_on` ticket that isn't done.
@@ -42,7 +47,7 @@ If the sprints file has no sprints, report that and skip to step 5.
 
 **Sprint.** Show the sprint number, dates, goal and days left, counting today. Show the
 points done against the sprint's total, and the tickets done against its count. If no sprint
-covers today, say so, and show the planned sprint instead if there is one.
+is current, say so, and show the planned sprint instead if there is one.
 
 **Tickets.** List these groups for the current sprint, in this order. Leave out an empty
 group.
@@ -86,7 +91,7 @@ End with the single next step that fits best, and the command to run for it:
    another one is a better fit, with why.
 4. **Fill the sprint:** `/next` again, which offers to add a ready backlog ticket, when the
    current sprint has nothing ready but isn't done.
-5. **New sprint:** `/next-sprint` when the current sprint is done, no sprint covers today,
+5. **New sprint:** `/next-sprint` when the current sprint is done, no sprint is current,
    or there are no sprints yet.
 
 Add up to two other steps that would also make sense, each in one line. When no sprint is

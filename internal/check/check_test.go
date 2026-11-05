@@ -248,6 +248,38 @@ func TestMisnamedTicketStillFails(t *testing.T) {
 	want(t, run(t, r.Dir), "tickets/spd-3.md: id is SPD-3 but the file is named spd-3.md")
 }
 
+func TestSprintStatesMustBeKnown(t *testing.T) {
+	r := testrepo.New(t).Sprints(`- number: 1
+  start: 2026-11-04
+  end: 2026-11-04
+  state: done
+- number: 2
+  start: 2026-11-05
+  end: 2026-11-05
+  state: active
+`)
+	r.Ticket(ok("SPD-1"))
+	want(t, run(t, r.Dir), `tickets/sprints.yml:4: sprint 1 state "done" is not one of planned, active, closed`)
+}
+
+func TestOnlyOneSprintIsActive(t *testing.T) {
+	r := testrepo.New(t).Sprints(`- number: 1
+  start: 2026-11-04
+  end: 2026-11-04
+  state: active
+- number: 2
+  start: 2026-11-05
+  end: 2026-11-05
+  state: active
+- number: 3
+  start: 2026-11-06
+  end: 2026-11-06
+  state: planned
+`)
+	r.Ticket(ok("SPD-1"))
+	want(t, run(t, r.Dir), "tickets/sprints.yml:8: sprint 2 is active, and so is sprint 1; only one sprint can be active")
+}
+
 func TestIDUsedTwice(t *testing.T) {
 	r := newRepo(t)
 	r.Ticket(ok("SPD-1"))

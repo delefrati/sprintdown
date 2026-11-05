@@ -190,6 +190,16 @@ describe("moves", () => {
     expect(wrapper.findAll(".card-id").map((c) => c.text())).toEqual(["SPD-1", "SPD-4"]);
   });
 
+  it("marks the current sprint and closed ones in the sprint menu", async () => {
+    const sprints = [...testBoard().sprints, { number: 3, start: "2026-11-30", end: "2026-12-11", goal: "" }];
+    const states = ["closed", "active", "active"] as const;
+    board.value = { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
+    const { wrapper } = await show("/board");
+    expect(wrapper.find("select").findAll("option").map((o) => o.text())).toEqual([
+      "Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (active)", "Backlog",
+    ]);
+  });
+
   it("lists every other sprint as a target, including one the sprints file doesn't have", async () => {
     const { wrapper } = await show("/board/9");
     expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 1", "Sprint 2", "Backlog"]);

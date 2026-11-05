@@ -3,6 +3,7 @@
 //   - the ID matches the file name and the ID pattern;
 //   - required fields (id, title, status, sprint) are present;
 //   - status is one of the configured statuses and sprint exists;
+//   - each sprint's state is planned, active or closed, and one at most is active;
 //   - every depends_on target exists;
 //   - no ticket depends on itself, directly or in a loop;
 //   - no ID is used twice.
@@ -109,6 +110,22 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 	for _, t := range b.Tickets {
 		if l, ok := loops[t.ID]; ok {
 			problems = append(problems, tickets.Problem{Path: t.Path, Msg: "depends_on: loop " + strings.Join(l, " → ")})
+		}
+	}
+
+	// Sprint states: one of the known ones, and one active sprint at most.
+	var active []string
+	for _, sp := range b.Sprints {
+		if sp.State != "" && !slices.Contains(tickets.SprintStates, sp.State) {
+			problems = append(problems, tickets.Problem{Path: c.SprintsFile, Line: sp.StateLine,
+				Msg: fmt.Sprintf("sprint %d state %q is not one of %s", sp.Number, sp.State, strings.Join(tickets.SprintStates, ", "))})
+		}
+		if sp.State == tickets.SprintActive {
+			active = append(active, strconv.Itoa(sp.Number))
+			if len(active) > 1 {
+				problems = append(problems, tickets.Problem{Path: c.SprintsFile, Line: sp.StateLine,
+					Msg: fmt.Sprintf("sprint %d is active, and so is sprint %s; only one sprint can be active", sp.Number, active[0])})
+			}
 		}
 	}
 

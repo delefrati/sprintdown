@@ -141,7 +141,9 @@ func (s *Server) current() (*state, string, error) {
 	if fingerprint(s.watch) != s.print {
 		s.err = s.reload()
 	}
-	tag := s.print
+	// The day is part of it: a sprint without a state gets one from its
+	// dates, so the board can change at midnight with no file changed.
+	tag := s.print + "\x00" + s.Now().Format(time.DateOnly)
 	if s.err != nil {
 		tag += "\x00" + s.err.Error()
 	}
@@ -276,6 +278,7 @@ type sprintJSON struct {
 	Start  string `json:"start"`
 	End    string `json:"end"`
 	Goal   string `json:"goal"`
+	State  string `json:"state"` // as of today: see tickets.Sprint.StateOn
 }
 
 type ticketJSON struct {
@@ -318,7 +321,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		Name:          s.name,
 		Statuses:      st.cfg.Statuses,
 		DoneStatuses:  st.cfg.DoneStatuses,
-		CurrentSprint: CurrentSprint(st.board.Sprints, today),
+		CurrentSprint: tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:       []sprintJSON{},
 		Tickets:       []ticketJSON{},
 		Problems:      st.problem,
@@ -333,7 +336,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	for _, sp := range st.board.Sprints {
 		out.Sprints = append(out.Sprints, sprintJSON{
-			Number: sp.Number, Goal: sp.Goal,
+			Number: sp.Number, Goal: sp.Goal, State: sp.StateOn(today),
 			Start: sp.Start.Format(time.DateOnly), End: sp.End.Format(time.DateOnly),
 		})
 	}
@@ -393,31 +396,4 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_, _ = w.Write(append(body, '\n'))
-}
-
-// CurrentSprint is the sprint whose dates include today. If none does, it is
-// the next sprint to start, else the one that ended last. nil when there are
-// no sprints.
-func CurrentSprint(sprints []tickets.Sprint, now time.Time) *int {
-	today, _ := time.Parse(time.DateOnly, now.Format(time.DateOnly))
-	var next, last *tickets.Sprint
-	for i := range sprints {
-		sp := &sprints[i]
-		if !today.Before(sp.Start) && !today.After(sp.End) {
-			return &sp.Number
-		}
-		if sp.Start.After(today) && (next == nil || sp.Start.Before(next.Start)) {
-			next = sp
-		}
-		if sp.End.Before(today) && (last == nil || sp.End.After(last.End)) {
-			last = sp
-		}
-	}
-	if next != nil {
-		return &next.Number
-	}
-	if last != nil {
-		return &last.Number
-	}
-	return nil
 }

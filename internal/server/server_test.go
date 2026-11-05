@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"sprintdown/internal/testrepo"
-	"sprintdown/internal/tickets"
 )
 
 const sprintsYAML = `- number: 1
@@ -162,7 +162,7 @@ func TestBoardJSON(t *testing.T) {
 	if strings.Join(got.Statuses, ",") != "todo,in-progress,review,done" || strings.Join(got.DoneStatuses, ",") != "done" {
 		t.Errorf("statuses %v, done %v", got.Statuses, got.DoneStatuses)
 	}
-	if len(got.Sprints) != 2 || got.Sprints[0] != (sprintJSON{1, "2026-11-04", "2026-11-17", "First"}) {
+	if len(got.Sprints) != 2 || got.Sprints[0] != (sprintJSON{Number: 1, Start: "2026-11-04", End: "2026-11-17", Goal: "First", State: "active"}) {
 		t.Errorf("sprints %+v", got.Sprints)
 	}
 	if len(got.Tickets) != 2 || len(got.Problems) != 0 {
@@ -192,26 +192,55 @@ func TestBoardIncludesCheckProblems(t *testing.T) {
 	}
 }
 
-func TestCurrentSprint(t *testing.T) {
-	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
-	sprints := []tickets.Sprint{
-		{Number: 1, Start: d("2026-11-04"), End: d("2026-11-17")},
-		{Number: 2, Start: d("2026-11-18"), End: d("2026-12-01")},
-		{Number: 3, Start: d("2026-12-10"), End: d("2026-12-20")},
+// The board opens on the active sprint, from the sprints file, whatever the
+// dates say: here today is in sprint 2's dates, but sprint 3 has started.
+func TestBoardOpensOnTheActiveSprint(t *testing.T) {
+	r := testrepo.New(t).Sprints(`- number: 1
+  start: 2026-11-04
+  end: 2026-11-04
+  state: closed
+- number: 2
+  start: 2026-11-05
+  end: 2026-11-05
+  state: closed
+- number: 3
+  start: 2026-11-06
+  end: 2026-11-06
+  state: active
+- number: 4
+  start: 2026-11-07
+  end: 2026-11-07
+`)
+	r.Ticket(ticket("SPD-1", "todo", "3"))
+	_, ts := start(t, r.Dir, "2026-11-05")
+	b := board(t, ts)
+	if b.CurrentSprint == nil || *b.CurrentSprint != 3 {
+		t.Errorf("current sprint %v, want 3", b.CurrentSprint)
 	}
-	for day, want := range map[string]int{
-		"2026-11-04": 1, "2026-11-17": 1, "2026-11-18": 2, // inside, on both ends
-		"2026-10-01": 1, "2026-12-05": 3, // between sprints: the next one
-		"2027-01-01": 3, // after all: the last one
-	} {
-		// A late hour on that day still counts as that day.
-		now := d(day).Add(23 * time.Hour)
-		if got := CurrentSprint(sprints, now); got == nil || *got != want {
-			t.Errorf("%s: got %v, want %d", day, got, want)
-		}
+	var states []string
+	for _, sp := range b.Sprints {
+		states = append(states, fmt.Sprintf("%d:%s", sp.Number, sp.State))
 	}
-	if got := CurrentSprint(nil, time.Now()); got != nil {
-		t.Errorf("no sprints: got %d", *got)
+	if got := strings.Join(states, " "); got != "1:closed 2:closed 3:active 4:planned" {
+		t.Errorf("states %s", got)
+	}
+}
+
+// A sprint without a state gets one from its dates, so the board can change at
+// midnight with no file changed: the ETag has the day in it.
+func TestBoardChangesWithTheDay(t *testing.T) {
+	r := testrepo.New(t).Sprints(sprintsYAML)
+	r.Ticket(ticket("SPD-1", "todo", "1"))
+	s, ts := start(t, r.Dir, "2026-11-17")
+	before, _ := get(t, ts.URL+"/api/board")
+	next, _ := time.Parse(time.DateOnly, "2026-11-18")
+	s.Now = func() time.Time { return next }
+	res, _ := get(t, ts.URL+"/api/board", "If-None-Match", before.Header.Get("ETag"))
+	if res.StatusCode != 200 {
+		t.Fatalf("next day, same ETag: status %d, want 200", res.StatusCode)
+	}
+	if b := board(t, ts); b.CurrentSprint == nil || *b.CurrentSprint != 2 || b.Sprints[0].State != "closed" {
+		t.Errorf("next day: current %v, sprint 1 %s", b.CurrentSprint, b.Sprints[0].State)
 	}
 }
 

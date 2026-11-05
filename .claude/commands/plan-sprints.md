@@ -31,8 +31,12 @@ current sprint or its tickets. Starting a sprint is `/next-sprint`'s job.
 Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
-- **Current sprint:** the sprint whose `start` ≤ today ≤ `end`.
-- **Planned sprints:** the sprints whose `start` is after today, in order of `start`.
+- **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
+  `closed`. A sprint without one gets it from its dates: `closed` once its `end` is before
+  today, `active` while today is between its `start` and `end`, `planned` before its `start`.
+- **Current sprint:** the active sprint, and one the file marks `active` before one that's
+  active by its dates. There may be none, as between sprints.
+- **Planned sprints:** the planned ones, in order of `start`.
 - **Last sprint:** the one with the highest number.
 - **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
 - **Backlog ticket:** an open ticket with `sprint: backlog`.
@@ -40,13 +44,13 @@ files. Never trust a ticket list from memory or from earlier in the conversation
 
 ## 3. Which sprints
 
-Plan the first N sprints after the current one, or after today if no sprint covers today,
+Plan the first N sprints after the current one, or after today if there's no current sprint,
 where N comes from the arguments.
 
 - **Planned sprints already there** count toward N. Review them rather than adding more:
   their tickets stay in unless the user takes them out, and they're filled up to capacity.
 - **Missing ones** are created after the last sprint, numbered on from it.
-- **No sprint covers today and none is planned:** say that `/next-sprint` starts one today,
+- **No current sprint and none is planned:** say that `/next-sprint` starts one today,
   and ask whether to run that instead or to plan sprints that start tomorrow.
 
 ## 4. Dates
@@ -117,8 +121,9 @@ tickets. Redo the plan with their changes and show it again. Change nothing unti
 ## 8. Apply it
 
 - **New sprints:** add an entry for each one to the sprints file with `number`, `start`,
-  `end` and `goal`, in the same format as the entries already there. Don't reformat the
-  others.
+  `end`, `goal` and, when the file uses states, `state: planned`, in the same format as
+  the entries already there. Don't reformat the others. Starting one, which makes it
+  `active`, is `/next-sprint`'s job.
 - **Planned sprints already there:** change only the lines that changed: `start:`, `end:`
   or `goal:`.
 - **Tickets:** change only the `sprint:` line of each ticket moved in or out. A ticket taken

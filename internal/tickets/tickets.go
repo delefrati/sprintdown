@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,42 @@ type Sprint struct {
 	Start  time.Time
 	End    time.Time
 	Goal   string
+	// State is planned, active or closed, or "" when the sprints file doesn't
+	// say. The active sprint is the current one.
+	State string
+	// Line is where the sprint starts in the sprints file, and StateLine the
+	// line of its state, for problems. StateLine is Line when it has none.
+	Line      int
+	StateLine int
+}
+
+// The states a sprint can be in. Exactly one sprint is active at a time.
+const (
+	SprintPlanned = "planned"
+	SprintActive  = "active"
+	SprintClosed  = "closed"
+)
+
+// SprintStates lists the states, in the order a sprint goes through them.
+var SprintStates = []string{SprintPlanned, SprintActive, SprintClosed}
+
+// StateOn is the sprint's state as of today: its State, or, when the sprints
+// file gives it none or one that isn't known, one from its dates: closed once
+// its end is past, active while today is between its start and end, planned
+// before it starts. The checker reports a state that isn't known.
+func (s Sprint) StateOn(today time.Time) string {
+	if slices.Contains(SprintStates, s.State) {
+		return s.State
+	}
+	day, _ := time.Parse(time.DateOnly, today.Format(time.DateOnly))
+	switch {
+	case s.End.Before(day):
+		return SprintClosed
+	case s.Start.After(day):
+		return SprintPlanned
+	default:
+		return SprintActive
+	}
 }
 
 // Problem is something that stopped a file, or part of it, from loading.
@@ -402,6 +439,7 @@ func parseSprints(rel string, data []byte) ([]Sprint, []Problem) {
 			Start  string `yaml:"start"`
 			End    string `yaml:"end"`
 			Goal   string `yaml:"goal"`
+			State  string `yaml:"state"`
 		}
 		if err := item.Decode(&raw); err != nil {
 			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: "bad sprint: " + err.Error()})
@@ -411,7 +449,12 @@ func parseSprints(rel string, data []byte) ([]Sprint, []Problem) {
 			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: "sprint without a number"})
 			continue
 		}
-		s := Sprint{Number: *raw.Number, Goal: raw.Goal}
+		s := Sprint{Number: *raw.Number, Goal: raw.Goal, State: raw.State, Line: item.Line, StateLine: item.Line}
+		for i := 0; i+1 < len(item.Content); i += 2 {
+			if item.Content[i].Value == "state" {
+				s.StateLine = item.Content[i].Line
+			}
+		}
 		var err error
 		if s.Start, err = parseDate(raw.Start); err != nil {
 			problems = append(problems, Problem{Path: rel, Line: item.Line, Msg: fmt.Sprintf("sprint %d start: %v", s.Number, err)})
@@ -435,4 +478,35 @@ func parseDate(s string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("%q is not a date like 2026-11-04", s)
 	}
 	return t, nil
+}
+
+// CurrentSprint is the current sprint's number: the active one (see StateOn),
+// with one marked active in the sprints file before one that's active by its
+// dates. When none is active, as between sprints, it's the first planned
+// sprint by start, else the last sprint, which is where the board opens. nil
+// when there are no sprints.
+func CurrentSprint(sprints []Sprint, now time.Time) *int {
+	var active, planned, last *Sprint
+	for i := range sprints {
+		sp := &sprints[i]
+		switch sp.StateOn(now) {
+		case SprintActive:
+			if active == nil || (sp.State == SprintActive && active.State != SprintActive) {
+				active = sp
+			}
+		case SprintPlanned:
+			if planned == nil || sp.Start.Before(planned.Start) {
+				planned = sp
+			}
+		}
+		if last == nil || sp.Number > last.Number {
+			last = sp
+		}
+	}
+	for _, sp := range []*Sprint{active, planned, last} {
+		if sp != nil {
+			return &sp.Number
+		}
+	}
+	return nil
 }

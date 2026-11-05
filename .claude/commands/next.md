@@ -24,14 +24,15 @@ This works with any project whose tickets are in sprintdown's format.
 Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
-**Current sprint:** the sprint whose `start` ≤ today ≤ `end`. Use the next sprint that
-starts after today instead, and say so, in either of these cases:
-- no sprint covers today;
-- every ticket in the sprint that covers today has a done status, and the next sprint is
-  already in the sprints file.
+- **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
+  `closed`. A sprint without one gets it from its dates: `closed` once its `end` is before
+  today, `active` while today is between its `start` and `end`, `planned` before its `start`.
+- **Current sprint:** the active sprint, and one the file marks `active` before one that's
+  active by its dates. There may be none, as between sprints.
+- **Planned sprints:** the planned ones, in order of `start`.
 
-If there's no sprint to use, say so and ask the user to run `/next-sprint` to create one,
-then stop.
+If there's no current sprint, say so, and ask the user to run `/next-sprint`: it starts the
+first planned sprint, or creates one. Then stop.
 
 ## 3. Choose the ticket
 
@@ -54,8 +55,8 @@ Otherwise, pick in this order:
    - **Add a ticket to this sprint:** list the ready backlog tickets, in the order above.
      When the user picks one, change only its `sprint:` line to the current sprint, then
      carry on from step 4 with it.
-   - **Start the planned sprint:** when a sprint after the current one is already in the
-     sprints file, ask the user to run `/next-sprint` to start it.
+   - **Start the planned sprint:** when there's a planned sprint, ask the user to run
+     `/next-sprint` to start it.
    - **Create a new sprint:** when there's no planned sprint, ask the user to run
      `/next-sprint` to plan one.
 

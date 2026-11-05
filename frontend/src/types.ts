@@ -5,6 +5,8 @@ export interface Sprint {
   start: string;
   end: string;
   goal: string;
+  // state is planned, active or closed, when the sprints file gives one.
+  state?: "planned" | "active" | "closed";
 }
 
 export interface Ticket {

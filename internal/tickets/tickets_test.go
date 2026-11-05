@@ -15,6 +15,7 @@ import (
 const sprintsYAML = `- number: 1
   start: 2026-11-04
   end: 2026-11-17
+  state: active
   goal: First
 - number: 2
   start: 2026-11-18
@@ -295,11 +296,28 @@ func TestSprints(t *testing.T) {
 	noProblems(t, b)
 	day := func(s string) time.Time { d, _ := time.Parse(time.DateOnly, s); return d }
 	want := []Sprint{
-		{Number: 1, Start: day("2026-11-04"), End: day("2026-11-17"), Goal: "First"},
-		{Number: 2, Start: day("2026-11-18"), End: day("2026-12-01")},
+		{Number: 1, Start: day("2026-11-04"), End: day("2026-11-17"), Goal: "First", State: SprintActive, Line: 1, StateLine: 4},
+		{Number: 2, Start: day("2026-11-18"), End: day("2026-12-01"), Line: 6, StateLine: 6},
 	}
 	if !reflect.DeepEqual(b.Sprints, want) {
 		t.Errorf("got  %+v\nwant %+v", b.Sprints, want)
+	}
+}
+
+func TestSprintStateOn(t *testing.T) {
+	day := func(s string) time.Time { d, _ := time.Parse(time.DateOnly, s); return d }
+	sp := Sprint{Number: 2, Start: day("2026-11-05"), End: day("2026-11-07")}
+	for d, want := range map[string]string{
+		"2026-11-04": SprintPlanned, "2026-11-05": SprintActive, "2026-11-07": SprintActive, "2026-11-08": SprintClosed,
+	} {
+		// A late hour on that day still counts as that day.
+		if got := sp.StateOn(day(d).Add(23 * time.Hour)); got != want {
+			t.Errorf("%s: %s, want %s", d, got, want)
+		}
+	}
+	sp.State = SprintClosed
+	if got := sp.StateOn(day("2026-11-06")); got != SprintClosed {
+		t.Errorf("with state closed, during its dates: %s", got)
 	}
 }
 
@@ -364,5 +382,66 @@ func TestExtraKeysThatClash(t *testing.T) {
 	wantProblem(t, b, "tickets/SPD-1.md", 3, `meta: two keys read as "<nil>"`)
 	if tk := only(t, b); tk.Extra["meta"] != nil || !tk.Invalid["meta"] {
 		t.Errorf("Extra %#v, Invalid %v", tk.Extra, tk.Invalid)
+	}
+}
+
+func TestCurrentSprint(t *testing.T) {
+	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
+	sprints := []Sprint{
+		{Number: 1, Start: d("2026-11-04"), End: d("2026-11-17")},
+		{Number: 2, Start: d("2026-11-18"), End: d("2026-12-01")},
+		{Number: 3, Start: d("2026-12-10"), End: d("2026-12-20")},
+	}
+	for day, want := range map[string]int{
+		"2026-11-04": 1, "2026-11-17": 1, "2026-11-18": 2, // inside, on both ends
+		"2026-10-01": 1, "2026-12-05": 3, // between sprints: the next one
+		"2027-01-01": 3, // after all: the last one
+	} {
+		// A late hour on that day still counts as that day.
+		now := d(day).Add(23 * time.Hour)
+		if got := CurrentSprint(sprints, now); got == nil || *got != want {
+			t.Errorf("%s: got %v, want %d", day, got, want)
+		}
+	}
+	if got := CurrentSprint(nil, time.Now()); got != nil {
+		t.Errorf("no sprints: got %d", *got)
+	}
+}
+
+// The active sprint is current, whatever the dates say; a sprint without a
+// state gets one from its dates.
+func TestCurrentSprintIsTheActiveOne(t *testing.T) {
+	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
+	sprint := func(n int, state string) Sprint {
+		day := d("2026-11-04").AddDate(0, 0, n)
+		return Sprint{Number: n, Start: day, End: day, State: state}
+	}
+	// Sprint 2's dates cover the day; sprint 3 has been started.
+	now := d("2026-11-06").Add(10 * time.Hour)
+	for name, tc := range map[string]struct {
+		sprints []Sprint
+		want    int
+	}{
+		"active, though another's dates cover today": {[]Sprint{sprint(1, "closed"), sprint(2, "closed"), sprint(3, "active"), sprint(4, "planned")}, 3},
+		"none active: the first planned":             {[]Sprint{sprint(1, "closed"), sprint(2, "closed"), sprint(4, "planned"), sprint(3, "planned")}, 3},
+		"all closed: the last":                       {[]Sprint{sprint(1, "closed"), sprint(3, "closed"), sprint(2, "closed")}, 3},
+		"active in the file, before active by dates": {[]Sprint{sprint(1, ""), sprint(2, ""), sprint(5, "active")}, 5},
+		"no states: by dates":                        {[]Sprint{sprint(1, ""), sprint(2, ""), sprint(5, "")}, 2},
+	} {
+		if got := CurrentSprint(tc.sprints, now); got == nil || *got != tc.want {
+			t.Errorf("%s: got %v, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// A state that isn't known counts as none: the checker reports it.
+func TestUnknownStateGoesByTheDates(t *testing.T) {
+	d := func(s string) time.Time { v, _ := time.Parse(time.DateOnly, s); return v }
+	sp := Sprint{Number: 7, Start: d("2026-11-05"), End: d("2026-11-07"), State: "Active"}
+	if got := sp.StateOn(d("2026-11-06")); got != SprintActive {
+		t.Errorf("state %q during its dates: %s, want active", sp.State, got)
+	}
+	if got := CurrentSprint([]Sprint{sp, {Number: 8, Start: d("2026-11-08"), End: d("2026-11-09"), State: "planned"}}, d("2026-11-06")); got == nil || *got != 7 {
+		t.Errorf("current %v, want 7", got)
 	}
 }

@@ -25,8 +25,13 @@ given, they're the goal of the sprint.
 Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
-- **Current sprint:** the sprint whose `start` ≤ today ≤ `end`.
-- **Planned sprint:** the first sprint whose `start` is after today.
+- **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
+  `closed`. A sprint without one gets it from its dates: `closed` once its `end` is before
+  today, `active` while today is between its `start` and `end`, `planned` before its `start`.
+- **Current sprint:** the active sprint, and one the file marks `active` before one that's
+  active by its dates. There may be none, as between sprints.
+- **Planned sprints:** the planned ones, in order of `start`.
+- **Planned sprint:** the first planned sprint.
 - **Last sprint:** the one with the highest number.
 - **Open ticket:** one whose status isn't in `done_statuses`.
 
@@ -46,9 +51,9 @@ with the next sprint starting when this one ends, or to stop.
   - If the current sprint started today, its `end` can't go earlier. Set it to today, and
     the next sprint starts tomorrow.
 
-  Either way, `/next` moves on to the next sprint at once, because the current one has no
-  open tickets left. If the user says no, the next sprint starts the day after the current
-  one's `end`.
+  If the user says no, the next sprint starts the day after the current one's `end`.
+  Either way, it's the active sprint from now on (step 7), so the board and `/next` move on
+  to it at once, whatever the dates say.
 - **No sprint is running:** the next sprint starts today.
 - **Starting a planned sprint:**
   - Move its `start` to that day only if the day comes before its planned start.
@@ -90,10 +95,17 @@ they agree.
 
 ## 7. Apply it
 
-- **New sprint:** add an entry to the sprints file with `number`, `start`, `end` and `goal`,
-  in the same format as the entries already there. Don't reformat the others.
-- **Planned sprint:** change only the lines that changed: `start:`, `end:` or `goal:`.
-- **Closing early:** change only the current sprint's `end:` line.
+- **New sprint:** add an entry to the sprints file with `number`, `start`, `end`, `state`
+  and `goal`, in the same format as the entries already there, with `state: active`. Don't
+  reformat the others.
+- **Planned sprint:** change only the lines that changed: `start:`, `end:` or `goal:`, and
+  set its `state:` to `active`.
+- **The sprint that ends:** set the current sprint's `state:` to `closed`. When it closes
+  early, also change its `end:` line.
+- **States for the first time:** when no sprint has a `state` yet, add one to every sprint,
+  by number: `closed` for those with a lower number than the one starting, `active` for
+  it, `planned` for those with a higher number. Say that this is when the sprints file
+  starts using states.
 - **Tickets:** change only the `sprint:` line of each ticket moved in or out. Leave
   `status:` and the rest of the frontmatter alone.
 - **Check:** if a `sprintdown` binary is available, run `sprintdown check --repo <tickets
