@@ -35,11 +35,14 @@ If you already have Go installed, `go build -o bin/sprintdown ./cmd/sprintdown` 
 ## Show the board
 
 ```sh
-./bin/sprintdown serve --repo ../sprintdown-docs     # then open http://127.0.0.1:8787/
+./bin/sprintdown serve --repo ../sprintdown-docs     # then open the URL it prints
 ```
 
 It shows the sprint board, a backlog with filters and search, and ticket pages. It picks up
-edits to the files without a restart. It listens on 127.0.0.1 only. `--port` changes the port.
+edits to the files without a restart. `--port` changes the port.
+
+It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints
+carries a token that's new on each start, and the API answers only requests that carry it.
 
 ## Check tickets
 

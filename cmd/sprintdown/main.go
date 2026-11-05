@@ -104,11 +104,12 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 2
 	}
-	fmt.Fprintf(stdout, "sprintdown: serving %s at http://%s/ (Ctrl+C to stop)\n", c.Repo, ln.Addr())
+	addr := ln.Addr().String()
+	fmt.Fprintf(stdout, "sprintdown: serving %s\nOpen %s (Ctrl+C to stop)\n", c.Repo, srv.URL(addr))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	hs := &http.Server{Handler: srv.Handler(addr), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 	select {

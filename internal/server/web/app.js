@@ -10,6 +10,33 @@ let offline = "";     // why the last /api/board request failed, "" when it didn
 let view = null;      // { refresh() } of the mounted view
 let paused = false;   // polling stopped while the tab is hidden
 
+// The startup token comes in the URL that `sprintdown serve` prints. Keep it so
+// reloads and new tabs work, and take it out of the address bar so it isn't
+// bookmarked or shared by accident. A restart makes a new one.
+const TOKEN_KEY = "sprintdown.token";
+const token = (() => {
+  const params = new URLSearchParams(location.search);
+  const fromURL = params.get("token");
+  try {
+    if (fromURL) localStorage.setItem(TOKEN_KEY, fromURL);
+    else return localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    // Storage can be off; the token from the URL still works for this page.
+  }
+  if (fromURL) {
+    params.delete("token");
+    history.replaceState(null, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
+  }
+  return fromURL || "";
+})();
+
+// api calls the server with the token every API call must carry.
+function api(path, headers = {}) {
+  return fetch(path, { headers: { ...headers, "X-Sprintdown-Token": token } });
+}
+
+const NO_TOKEN = "This page doesn't have the server's current token. Open the URL that sprintdown serve printed.";
+
 // ---- helpers ----------------------------------------------------------------
 
 function el(tag, attrs, ...children) {
@@ -120,7 +147,7 @@ function renderBanners() {
   const box = document.getElementById("banners");
   box.replaceChildren();
   if (offline) {
-    box.append(el("div", { class: "banner error" }, offline + " Retrying…"));
+    box.append(el("div", { class: "banner error" }, offline === NO_TOKEN ? offline : offline + " Retrying…"));
   }
   if (!data) return;
   if (data.error) {
@@ -290,7 +317,7 @@ function ticketView(app, id) {
     const entry = JSON.stringify(data.tickets.find((x) => x.id === id) ?? null);
     if (!t || entry !== seen) {
       try {
-        const res = await fetch("/api/tickets/" + encodeURIComponent(id));
+        const res = await api("/api/tickets/" + encodeURIComponent(id));
         const fresh = await res.json();
         if (!res.ok) throw new Error(fresh.error || res.statusText);
         // A newer refresh started while this one waited: it renders instead,
@@ -344,7 +371,7 @@ function ticketView(app, id) {
 async function poll() {
   let res;
   try {
-    res = await fetch("/api/board", { headers: etag ? { "If-None-Match": etag } : {} });
+    res = await api("/api/board", etag ? { "If-None-Match": etag } : {});
   } catch {
     setOffline("Can't reach the sprintdown server.");
     schedule();
@@ -353,6 +380,10 @@ async function poll() {
   try {
     if (res.status === 304) {
       setOffline("");
+      return;
+    }
+    if (res.status === 401) {
+      setOffline(NO_TOKEN);
       return;
     }
     const fresh = await res.json().catch(() => null);

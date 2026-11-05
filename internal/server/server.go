@@ -43,6 +43,8 @@ type Server struct {
 	getenv func(string) string
 	// Now returns the current time; the current sprint depends on it.
 	Now func() time.Time
+	// Token is the startup token every API call must carry, new on each start.
+	Token string
 
 	mu sync.Mutex
 	// watch says which files to watch: the settings of the last load attempt
@@ -63,7 +65,11 @@ type state struct {
 // New loads the repo once. An error means sprintdown can't serve it at all,
 // for example a bad .board.yml; problems in single tickets are not errors.
 func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
-	s := &Server{flags: flags, getenv: getenv, Now: time.Now}
+	token, err := newToken()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
@@ -146,15 +152,16 @@ func fingerprint(cfg *config.Config) string {
 	return b.String()
 }
 
-// Handler returns the HTTP handler. Everything is read-only, so only GET and
-// HEAD are routed.
-func (s *Server) Handler() http.Handler {
+// Handler returns the HTTP handler for a server listening on addr, such as
+// 127.0.0.1:8787. Requests go through the checks in guard. Everything is
+// read-only, so only GET and HEAD are routed.
+func (s *Server) Handler(addr string) http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
-	return headers(mux)
+	return headers(guard(addr, s.Token, mux))
 }
 
 func headers(h http.Handler) http.Handler {

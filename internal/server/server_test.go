@@ -38,15 +38,44 @@ func start(t *testing.T, dir, day string) (*Server, *httptest.Server) {
 	}
 	now, _ := time.Parse(time.DateOnly, day)
 	s.Now = func() time.Time { return now }
-	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(ts.Close)
+	ts := httptest.NewUnstartedServer(nil) // listens now, so its address is known
+	ts.Config.Handler = s.Handler(ts.Listener.Addr().String())
+	ts.Start()
+	tokens[ts.URL] = s.Token
+	t.Cleanup(func() {
+		ts.Close()
+		delete(tokens, ts.URL)
+	})
 	return s, ts
 }
 
+// tokens maps each test server's URL to its startup token. Requests made with
+// get and do carry it, unless the test sets the header itself.
+var tokens = map[string]string{}
+
 func get(t *testing.T, url string, header ...string) (*http.Response, []byte) {
 	t.Helper()
-	req, _ := http.NewRequest("GET", url, nil)
+	return do(t, "GET", url, header...)
+}
+
+// do makes a request with the given header names and values, and returns the
+// response with its body read.
+func do(t *testing.T, method, url string, header ...string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for base, token := range tokens {
+		if strings.HasPrefix(url, base+"/") {
+			req.Header.Set(TokenHeader, token)
+		}
+	}
 	for i := 0; i+1 < len(header); i += 2 {
+		if header[i] == "Host" {
+			req.Host = header[i+1] // the client ignores a Host header field
+			continue
+		}
 		req.Header.Set(header[i], header[i+1])
 	}
 	res, err := http.DefaultClient.Do(req)
@@ -286,12 +315,7 @@ func TestReadOnly(t *testing.T) {
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")
 	for _, path := range []string{"/api/board", "/"} {
-		res, err := http.Post(ts.URL+path, "text/plain", strings.NewReader("x"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-		if res.StatusCode != http.StatusMethodNotAllowed {
+		if res, _ := do(t, "POST", ts.URL+path); res.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("POST %s: status %d, want 405", path, res.StatusCode)
 		}
 	}
