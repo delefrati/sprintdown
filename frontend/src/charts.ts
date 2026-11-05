@@ -49,6 +49,17 @@ export interface Point extends Totals {
   changed: string[]; // the tickets whose part changed at this time
 }
 
+// changeTimes are the times something changed in a sprint: in its series, as
+// a burndown counts changes, and in its cumulative flow over the same range,
+// which also counts a ticket moving between statuses that aren't done.
+export function changeTimes(series: Point[], flow: Flow[]): number[] {
+  const r = { from: flow[0]?.time ?? 0, to: flow[flow.length - 1]?.time ?? 0 };
+  return [...new Set([
+    ...series.filter((p) => p.changed.length).map((p) => p.time),
+    ...flow.map((f) => f.time).filter((t) => t > r.from && t < r.to),
+  ])];
+}
+
 // sprintSeries is the sprint's totals over r: one point at its start, one at
 // each time a ticket joined or left the sprint, changed its points or
 // reached or left a done status, and one at its end. Burndown is remaining,
@@ -56,6 +67,18 @@ export interface Point extends Totals {
 // then are looked at again.
 export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Point[] {
   return series(b, h, sprintMember(sprint), r);
+}
+
+// workRange is the part of r when the sprint had work: from its first change
+// to its last, of times, the times something changed, with a little room on
+// each side so the first and last steps show. It's null with fewer than two
+// changes, as there's nothing to zoom to.
+export function workRange(times: number[], r: Range): Range | null {
+  if (times.length < 2) return null;
+  const first = Math.min(...times), last = Math.max(...times);
+  if (last <= first) return null;
+  const room = Math.max((last - first) * 0.03, 60 * 1000);
+  return { from: Math.max(r.from, first - room), to: Math.min(r.to, last + room) };
 }
 
 // series is sprintSeries for the tickets member picks at each time, such as
@@ -231,6 +254,17 @@ const MAX_TICKS = 8;
 export function timeTicks(r: Range): Tick[] {
   const span = r.to - r.from;
   const ticks: Tick[] = [];
+  // A span of an hour or so, as when a chart zooms to the work, gets minutes.
+  const minutes = [5, 10, 15, 30].find((n) => span / (n * 60 * 1000) <= MAX_TICKS);
+  if (minutes !== undefined) {
+    const d = new Date(r.from);
+    d.setSeconds(0, 0);
+    while (d.getTime() < r.from || d.getMinutes() % minutes) d.setMinutes(d.getMinutes() + 1);
+    for (; d.getTime() <= r.to; d.setMinutes(d.getMinutes() + minutes)) {
+      ticks.push({ time: d.getTime(), label: String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") });
+    }
+    return ticks;
+  }
   const hours = [1, 2, 3, 6, 12].find((n) => span / (n * HOUR) <= MAX_TICKS);
   if (hours !== undefined) {
     const d = new Date(r.from);

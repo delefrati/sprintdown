@@ -2,30 +2,50 @@
 // ChartsView is one sprint's burndown, burn-up and cycle time, and the
 // velocity of every sprint so far, from the tickets' history.
 import { computed, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import BarChart from "../components/BarChart.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
-import { burnupLines, cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity } from "../charts";
+import { burnupLines, changeTimes, cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, velocity, workRange } from "../charts";
 import { useSprintHistory } from "../sprintPage";
 import { loadedBoard as b } from "../store";
 import { chartsPath, formatTime, isDone, sprintLabel, ticketCount, ticketPath } from "../tickets";
 
 const { history, now, sprint, sp, range, options, blocker } = useSprintHistory(chartsPath);
 
+const route = useRoute();
+const router = useRouter();
+
+// series is the sprint's totals over its whole dates, for the totals and the
+// table of changes.
 const series = computed(() =>
   history.value && range.value ? sprintSeries(b.value, history.value, sprint.value, range.value) : []);
 const last = computed(() => series.value[series.value.length - 1]);
 
+// The burndown, burn-up and cumulative flow show the sprint's whole dates,
+// or with ?fit=work, only when it had work: from its first change to its
+// last, when the work fits in a small part of the dates.
+const wholeFlow = computed(() =>
+  history.value && range.value ? cumulativeFlow(b.value, history.value, sprint.value, range.value) : []);
+const work = computed(() => (range.value ? workRange(changeTimes(series.value, wholeFlow.value), range.value) : null));
+const fitWork = computed(() => route.query.fit === "work" && !!work.value);
+const view = computed(() => (fitWork.value ? work.value : range.value));
+function fit(toWork: boolean) {
+  router.replace({ query: { ...route.query, fit: toWork ? "work" : undefined } });
+}
+const shown = computed(() =>
+  fitWork.value && history.value && view.value ? sprintSeries(b.value, history.value, sprint.value, view.value) : series.value);
+
 const burndown = computed(() => [
-  { name: "Remaining", cls: "remaining", points: series.value.map((p) => ({ time: p.time, value: p.remaining })) },
+  { name: "Remaining", cls: "remaining", points: shown.value.map((p) => ({ time: p.time, value: p.remaining })) },
 ]);
-const burnup = computed(() => burnupLines(series.value));
+const burnup = computed(() => burnupLines(shown.value));
 
 // The cumulative flow chart counts tickets or points, as chosen.
 const flowBy = ref<"tickets" | "points">("tickets");
 const flow = computed(() =>
-  history.value && range.value ? cumulativeFlow(b.value, history.value, sprint.value, range.value) : []);
+  fitWork.value && history.value && view.value ? cumulativeFlow(b.value, history.value, sprint.value, view.value) : wholeFlow.value);
 // flowLines are the bands, bottom first, each the running total of the
 // statuses up to it. A status keeps its colour by its place in the
 // configured statuses.
@@ -76,16 +96,23 @@ const cycleMedian = computed(() => median(cycleBars.value.map((c) => c.value)));
     </template>
   </SprintToolbar>
   <p v-if="blocker" :class="{ muted: blocker.muted }">{{ blocker.text }}</p>
-  <div v-else-if="range" class="charts">
+  <div v-else-if="range && view" class="charts">
+    <p v-if="work" class="fit muted">
+      Show
+      <span class="toggle" role="group" aria-label="Show">
+        <button type="button" :class="{ on: !fitWork }" :aria-pressed="!fitWork" @click="fit(false)">The whole sprint</button>
+        <button type="button" :class="{ on: fitWork }" :aria-pressed="fitWork" @click="fit(true)">When it had work</button>
+      </span>
+    </p>
     <section>
       <h2>Burndown</h2>
       <p class="muted">Points not done yet, out of the points in the sprint. Tickets without points count as 0.</p>
-      <StepChart :label="'Burndown of ' + sprintLabel(sprint)" :range="range" :lines="burndown" />
+      <StepChart :label="'Burndown of ' + sprintLabel(sprint)" :range="view" :lines="burndown" />
     </section>
     <section>
       <h2>Burn-up</h2>
       <p class="muted">Points in the sprint, and points done.</p>
-      <StepChart :label="'Burn-up of ' + sprintLabel(sprint)" :range="range" :lines="burnup" />
+      <StepChart :label="'Burn-up of ' + sprintLabel(sprint)" :range="view" :lines="burnup" />
     </section>
     <section>
       <h2>Cumulative flow</h2>
@@ -96,7 +123,7 @@ const cycleMedian = computed(() => median(cycleBars.value.map((c) => c.value)));
           <button type="button" :class="{ on: flowBy === 'points' }" :aria-pressed="flowBy === 'points'" @click="flowBy = 'points'">Points</button>
         </span>
       </p>
-      <StepChart :label="'Cumulative flow of ' + sprintLabel(sprint)" :range="range" :lines="flowLines" areas />
+      <StepChart :label="'Cumulative flow of ' + sprintLabel(sprint)" :range="view" :lines="flowLines" areas />
     </section>
     <details class="chart-data">
       <summary>Changes in {{ sprintLabel(sprint) }} ({{ changes.length }})</summary>

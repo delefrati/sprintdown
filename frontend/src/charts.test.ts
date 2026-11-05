@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, timeTicks, valueTicks, velocity } from "./charts";
+import { cumulativeFlow, cycleTimes, flowStatuses, formatDuration, median, sprintSeries, timeTicks, valueTicks, velocity, workRange } from "./charts";
 import { localDay, sprintRange } from "./history";
 import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
 import type { Board, History, Sprint } from "./types";
@@ -187,11 +187,15 @@ describe("cycleTimes", () => {
 });
 
 describe("axes and numbers", () => {
-  it("marks a day in hours and a sprint in days", () => {
+  it("marks an hour in minutes, a day in hours and a sprint in days", () => {
     const day = timeTicks({ from: at(4), to: at(5) - 1 });
     expect(day.map((t) => t.label)).toEqual(["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"]);
     const hour = timeTicks({ from: at(4, 22, 42), to: at(4, 23, 50) });
-    expect(hour.map((t) => t.label)).toEqual(["23:00"]);
+    expect(hour.map((t) => t.label)).toEqual(["22:50", "23:00", "23:10", "23:20", "23:30", "23:40", "23:50"]);
+    const halves = timeTicks({ from: at(4, 20), to: at(4, 23, 30) });
+    expect(halves.map((t) => t.label)).toEqual(["20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00", "23:30"]);
+    const hours = timeTicks({ from: at(4, 18), to: at(4, 23, 30) });
+    expect(hours.map((t) => t.label)).toEqual(["18:00", "19:00", "20:00", "21:00", "22:00", "23:00"]);
     const sprint = timeTicks({ from: at(2), to: at(14) - 1 });
     expect(sprint.map((t) => new Date(t.time).getDate())).toEqual([2, 4, 6, 8, 10, 12]);
   });
@@ -209,5 +213,18 @@ describe("axes and numbers", () => {
     expect(median([])).toBeNull();
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 2, 3])).toBe(2.5);
+  });
+});
+
+describe("workRange", () => {
+  const r = { from: 0, to: 1000 * 60 * 60 * 24 };
+  it("spans the first change to the last, with a little room", () => {
+    const h = 60 * 60 * 1000;
+    expect(workRange([10 * h, 11 * h, 10.5 * h], r)).toEqual({ from: 10 * h - 0.03 * h, to: 11 * h + 0.03 * h });
+  });
+  it("keeps inside the range, and needs two changes", () => {
+    expect(workRange([10, 20], r)).toEqual({ from: 0, to: 20 + 60000 });
+    expect(workRange([10], r)).toBeNull();
+    expect(workRange([], r)).toBeNull();
   });
 });

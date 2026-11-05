@@ -520,9 +520,37 @@ describe("charts page", () => {
     expect(flowChart().find(".legend").text()).toBe("donein-progresstodo");
     const yLabels = () => flowChart().findAll(".grid text").map((t) => t.text()).filter((t) => /^\d+$/.test(t));
     expect(yLabels().at(-1)).toBe("3"); // 3 tickets
-    await wrapper.findAll(".toggle button")[1]!.trigger("click");
+    await wrapper.findAll("section")[2]!.findAll(".toggle button")[1]!.trigger("click");
     expect(yLabels().at(-1)).toBe("6"); // 6 points
-    expect(wrapper.find(".toggle button.on").text()).toBe("Points");
+    expect(wrapper.findAll("section")[2]!.find(".toggle button.on").text()).toBe("Points");
+  });
+
+  it("zooms to when the sprint had work, and back to its whole dates", async () => {
+    // SPD-1 moves at 10:00 and 11:00 on the 3rd: an hour of a 12-day sprint.
+    answering(() => answer(200, {
+      head: "h1",
+      tickets: [historyTicket("SPD-1", [at(1, 9), { status: "todo", sprint: "1", points: 2 }],
+        [at(3, 10), { status: "in-progress", sprint: "1", points: 2 }], [at(3, 11), { status: "done", sprint: "1", points: 2 }])],
+    }, { ETag: '"h1"' }));
+    const { wrapper, router } = await show("/charts/1");
+    const ticks = () => wrapper.findAll("figure.chart")[0]!.findAll(".grid text").map((t) => t.text()).filter((t) => !/^\d+$/.test(t));
+    const whole = ticks();
+    await wrapper.findAll(".fit button")[1]!.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/charts/1?fit=work");
+    expect(ticks()).not.toEqual(whole);
+    expect(ticks()).toEqual(["10:00", "10:10", "10:20", "10:30", "10:40", "10:50", "11:00"]); // minutes, not days
+    await wrapper.findAll(".fit button")[0]!.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query.fit).toBeUndefined();
+    expect(ticks()).toEqual(whole);
+  });
+
+  it("offers no zoom with fewer than two changes", async () => {
+    answering();
+    const { wrapper } = await show("/charts/1?fit=work");
+    expect(wrapper.find(".fit").exists()).toBe(false);
+    expect(wrapper.findAll("figure.chart")).toHaveLength(3);
   });
 
   it("opens on the current sprint, and lists only sprints that have started", async () => {
