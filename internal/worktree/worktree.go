@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -267,12 +268,28 @@ func (w *Worktree) CloneState() (Clone, error) {
 // branch, so changes on the remote the clone hasn't pulled aren't in it.
 // Paths are relative to the tickets repo, with forward slashes. It reads only
 // local files and runs no command that takes git's locks.
-func (w *Worktree) CloneChanges(c Clone, dir string) ([]string, error) {
+//
+// Each file says how the clone has its change: in commits not pushed yet,
+// edited and not committed (staged or not), or new and not tracked. A file
+// can be both committed and edited.
+func (w *Worktree) CloneChanges(c Clone, dir string) ([]CloneChange, error) {
 	base, err := Git(w.clone, "merge-base", c.Head, c.Tracking)
 	if err != nil {
 		return nil, err
 	}
-	changed, err := Git(w.clone, "--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", "--relative", base, "--", dir)
+	diff := func(args ...string) ([]string, error) {
+		out, err := Git(w.clone, append([]string{"--no-optional-locks", "diff", "--name-only", "--no-renames", "-z", "--relative"}, append(args, "--", dir)...)...)
+		return names(out), err
+	}
+	changed, err := diff(base) // since the fork, as the working tree has it
+	if err != nil {
+		return nil, err
+	}
+	committed, err := diff(base, c.Head)
+	if err != nil {
+		return nil, err
+	}
+	edited, err := diff(c.Head)
 	if err != nil {
 		return nil, err
 	}
@@ -280,13 +297,33 @@ func (w *Worktree) CloneChanges(c Clone, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	var out []CloneChange
+	for _, p := range changed {
+		out = append(out, CloneChange{Path: p, Committed: slices.Contains(committed, p), Edited: slices.Contains(edited, p)})
+	}
+	for _, p := range names(added) {
+		out = append(out, CloneChange{Path: p, New: true})
+	}
+	return out, nil
+}
+
+// CloneChange is a file the user's clone changed (see CloneChanges).
+type CloneChange struct {
+	Path      string
+	Committed bool // in commits not pushed yet
+	Edited    bool // in the working tree, staged or not, and not committed
+	New       bool // a new file git doesn't track
+}
+
+// names splits git's -z output.
+func names(out string) []string {
 	var paths []string
-	for _, p := range strings.Split(changed+"\x00"+added, "\x00") {
+	for _, p := range strings.Split(out, "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // fetch updates the remote-tracking ref of the branch, from the user's clone.

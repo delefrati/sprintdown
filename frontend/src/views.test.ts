@@ -292,6 +292,25 @@ describe("changes in the clone not pushed yet", () => {
     expect(wrapper.find("#banners .banner.warn").text()).toBe("can't read the changes in /x: boom, so the board shows only what's pushed to origin/main.");
   });
 
+  it("says how each change is held, and the commands that clear it", async () => {
+    const b = localBoard();
+    b.tickets = b.tickets.map((t) => t.id === "SPD-1"
+      ? { ...t, local: { ...t.local!, kinds: ["edited"], push: "git commit -- tickets/SPD-1.md && git push origin main", discard: "git restore --staged --worktree -- tickets/SPD-1.md" } }
+      : t.id === "SPD-2" ? { ...t, local: { remote: { ...t }, kinds: ["committed"], push: "git push origin main" } } : t);
+    board.value = b;
+    const { wrapper } = await show("/board/1");
+    expect(card(wrapper, "SPD-1").find(".card-local").text()).toBe("Not pushed: done here, todo on origin/main (edited, not committed)");
+    expect(wrapper.findAll("#banners .held li").map((li) => li.text())).toEqual([
+      "SPD-1: edited, not committed. To push it: git commit -- tickets/SPD-1.md && git push origin main, " +
+        "or to discard it: git restore --staged --worktree -- tickets/SPD-1.md",
+      "SPD-2: committed, not pushed. To push it: git push origin main",
+    ]);
+    await drag(wrapper, "SPD-2", wrapper.findAll(".column")[1]!);
+    expect(wrapper.find(".notices .banner.warn").text()).toContain(
+      "Can't move SPD-2: it's changed in your clone and not pushed (edited here, not on origin/main; committed, not pushed). " +
+      "To push it, run git push origin main, then move it.");
+  });
+
   it("says nothing when the clone has no changes", async () => {
     board.value = { ...testBoard(), problems: [], local: { remote: "origin/main", branch: "main", other_branch: false } };
     const { wrapper } = await show("/board/1");

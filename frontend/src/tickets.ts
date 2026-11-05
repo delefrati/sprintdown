@@ -100,6 +100,19 @@ export function localText(t: Ticket, remote = "the remote"): string {
   return diffs.length ? diffs.join("; ") : `edited here, not on ${remote}`;
 }
 
+// HELD says what each kind of change not pushed yet is.
+const HELD: Record<string, string> = {
+  committed: "committed, not pushed",
+  edited: "edited, not committed",
+  new: "new, not committed",
+};
+
+// heldText says how the user's clone holds t's change, such as "edited, not
+// committed", or "" when the board doesn't know.
+export function heldText(t: Ticket): string {
+  return (t.local?.kinds ?? []).map((k) => HELD[k] ?? k).join("; ");
+}
+
 // ticketsByID maps each ID to its first ticket. A duplicate ID is a problem
 // the checker reports.
 export function ticketsByID(tickets: Ticket[]): Map<string, Ticket> {

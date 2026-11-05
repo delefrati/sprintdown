@@ -4,11 +4,14 @@
 // failed, what the user's clone has that isn't pushed, and the checker's
 // problems.
 import { computed } from "vue";
+import { RouterLink } from "vue-router";
 import { board, offline, NO_TOKEN } from "../store";
-import { ticketCount } from "../tickets";
+import { heldText, ticketCount, ticketPath } from "../tickets";
 
-// changed is how many tickets show as the user's clone has them.
-const changed = computed(() => board.value?.tickets.filter((t) => t.local).length ?? 0);
+// held are the tickets that show as the user's clone has them, and changed
+// how many.
+const held = computed(() => board.value?.tickets.filter((t) => t.local) ?? []);
+const changed = computed(() => held.value.length);
 </script>
 
 <template>
@@ -32,6 +35,14 @@ const changed = computed(() => board.value?.tickets.filter((t) => t.local).lengt
       <div v-else-if="board.local && changed" class="banner warn">
         {{ ticketCount(changed) }} changed in your clone and not pushed to {{ board.local.remote }}.
         They're marked, and can't move until you push or discard the change.
+        <ul class="held">
+          <li v-for="t in held" :key="t.path">
+            <RouterLink :to="ticketPath(t.id)">{{ t.id || t.path }}</RouterLink>
+            <template v-if="heldText(t)">: {{ heldText(t) }}</template>
+            <template v-if="t.local?.push">. To push it: <code>{{ t.local.push }}</code></template>
+            <template v-if="t.local?.discard">, or to discard it: <code>{{ t.local.discard }}</code></template>
+          </li>
+        </ul>
       </div>
       <details v-if="board.problems.length" class="banner warn">
         <summary>

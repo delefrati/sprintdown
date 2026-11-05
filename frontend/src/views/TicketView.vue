@@ -7,7 +7,7 @@ import FieldEditor from "../components/FieldEditor.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { api } from "../api";
 import type { EditField } from "../edits";
-import { heldText } from "../moves";
+import { whyHeld } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { fieldValue, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
@@ -83,7 +83,7 @@ const fields = computed((): { label: string; text: string; field?: EditField }[]
 });
 
 // locked says why the ticket can't be edited here, when it can't.
-const locked = computed(() => (t.value?.local ? "Can't edit it here: " + heldText(t.value, "edit") : undefined));
+const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld(t.value, "edit") : undefined));
 </script>
 
 <template>

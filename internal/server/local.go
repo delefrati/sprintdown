@@ -32,14 +32,19 @@ type localView struct {
 	// one moves are made to, such as main. repo is where the board reads
 	// it: the tickets repo in sprintdown's worktree.
 	remote, branch, repo string
+	// remoteName is the remote alone, such as origin, for the commands that
+	// push a change.
+	remoteName string
 	// changed maps the path of each ticket file the clone changed to how
 	// the clone has it.
 	changed map[string]localFile
 	err     error
 }
 
-// localFile is a ticket file as the user's clone has it.
+// localFile is a ticket file as the user's clone has it, and how the clone
+// holds the change: committed, edited or new.
 type localFile struct {
+	how  worktree.CloneChange
 	data []byte // nil when the clone deleted it
 	// ticket is nil when it's deleted, isn't a ticket, or doesn't parse.
 	ticket *tickets.Ticket
@@ -64,7 +69,7 @@ func (s *Server) local(cfg *config.Config) *localView {
 	s.localMu.Lock()
 	defer s.localMu.Unlock()
 
-	v := &localView{remote: wt.Remote + "/" + wt.Branch, branch: wt.Branch, repo: wt.Repo}
+	v := &localView{remote: wt.Remote + "/" + wt.Branch, branch: wt.Branch, repo: wt.Repo, remoteName: wt.Remote}
 	v.clone, v.err = wt.CloneState()
 	cloneCfg := *cfg
 	cloneCfg.Repo = wt.CloneDir()
@@ -90,24 +95,25 @@ func (s *Server) local(cfg *config.Config) *localView {
 
 // readChanged reads the ticket files the clone changed, by path.
 func readChanged(wt *worktree.Worktree, c worktree.Clone, cfg *config.Config) (map[string]localFile, error) {
-	paths, err := wt.CloneChanges(c, cfg.TicketsDir)
+	changes, err := wt.CloneChanges(c, cfg.TicketsDir)
 	if err != nil {
 		return nil, err
 	}
 	changed := map[string]localFile{}
-	for _, rel := range paths {
+	for _, how := range changes {
+		rel := how.Path
 		if !tickets.IsFile(rel, cfg.TicketsDir) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(wt.CloneDir(), filepath.FromSlash(rel)))
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			changed[rel] = localFile{}
+			changed[rel] = localFile{how: how}
 		case err != nil:
 			return nil, err
 		default:
 			t, _ := tickets.ParseFile(rel, data, cfg.IDRegexp)
-			changed[rel] = localFile{data: data, ticket: t}
+			changed[rel] = localFile{how: how, data: data, ticket: t}
 		}
 	}
 	return changed, nil
@@ -123,6 +129,15 @@ type shownTicket struct {
 	// deleted says the clone deleted it, and unparsed that the clone's file
 	// isn't a ticket that parses. It then shows as the remote has it.
 	deleted, unparsed bool
+	// held says how the clone holds the change, when it's marked.
+	held held
+}
+
+// held is how the user's clone holds a ticket's change, and the commands, run
+// in the clone, that push it or throw it away.
+type held struct {
+	kinds         []string // committed, edited or new
+	push, discard string
 }
 
 // marked says it isn't as pushed in the user's clone.
@@ -133,16 +148,14 @@ func (t shownTicket) marked() bool {
 // json is the ticket for the API, marked when it isn't as pushed.
 func (t shownTicket) json() ticketJSON {
 	j := toJSON(t.Ticket)
-	switch {
-	case t.deleted || t.unparsed:
-		j.Local = &ticketLocalJSON{Deleted: t.deleted, Unparsed: t.unparsed}
-	case t.mine:
-		j.Local = &ticketLocalJSON{}
-		if t.remote != nil {
-			r := toJSON(*t.remote)
-			r.Body = ""
-			j.Local.Remote = &r
-		}
+	if !t.marked() {
+		return j
+	}
+	j.Local = &ticketLocalJSON{Deleted: t.deleted, Unparsed: t.unparsed, Kinds: t.held.kinds, Push: t.held.push, Discard: t.held.discard}
+	if t.mine && t.remote != nil {
+		r := toJSON(*t.remote)
+		r.Body = ""
+		j.Local.Remote = &r
 	}
 	return j
 }
@@ -171,7 +184,7 @@ func (v *localView) shown(remote []tickets.Ticket) []shownTicket {
 	}
 	slices.Sort(added)
 	for _, p := range added {
-		out = append(out, shownTicket{Ticket: *v.changed[p].ticket, mine: true})
+		out = append(out, shownTicket{Ticket: *v.changed[p].ticket, mine: true, held: v.held(v.changed[p])})
 	}
 	return out
 }
@@ -196,11 +209,47 @@ func (v *localView) over(t *tickets.Ticket) shownTicket {
 	}
 	switch {
 	case f.data == nil:
-		return shownTicket{Ticket: *t, deleted: true}
+		return shownTicket{Ticket: *t, deleted: true, held: v.held(f)}
 	case f.ticket == nil:
-		return shownTicket{Ticket: *t, unparsed: true}
+		return shownTicket{Ticket: *t, unparsed: true, held: v.held(f)}
 	}
-	return shownTicket{Ticket: *f.ticket, mine: true, remote: t}
+	return shownTicket{Ticket: *f.ticket, mine: true, remote: t, held: v.held(f)}
+}
+
+// held says how the clone holds f's change, with the commands that push it,
+// or throw away what isn't committed. They're run in the clone's tickets
+// repo, where the file's path is f's. A commit not pushed has no discard
+// command: undoing it is a reset, which the user picks themselves.
+func (v *localView) held(f localFile) held {
+	p := shellArg(f.how.Path)
+	push := "git push " + shellArg(v.remoteName) + " " + shellArg(v.branch)
+	var h held
+	switch {
+	case f.how.New:
+		h.kinds = []string{"new"}
+		h.push = "git add -- " + p + " && git commit -- " + p + " && " + push
+		h.discard = "rm -- " + p
+	case f.how.Edited:
+		if f.how.Committed {
+			h.kinds = append(h.kinds, "committed")
+		}
+		h.kinds = append(h.kinds, "edited")
+		h.push = "git commit -- " + p + " && " + push
+		h.discard = "git restore --staged --worktree -- " + p
+	default:
+		h.kinds = []string{"committed"}
+		h.push = push
+	}
+	return h
+}
+
+// shellArg quotes s for a shell when it has anything but letters, digits
+// and ./_-.
+func shellArg(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./_-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // differs says why t, the remote's ticket, can't move: the clone changed it

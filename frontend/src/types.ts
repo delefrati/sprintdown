@@ -35,7 +35,16 @@ export interface TicketLocal {
   remote: Ticket | null;
   deleted?: boolean;
   unparsed?: boolean;
+  // kinds say how the clone holds the change: committed (not pushed yet),
+  // edited (not committed) or new (not tracked). push and discard are
+  // commands, run in the clone, that push it or throw away what isn't
+  // committed; discard is missing for a commit not pushed.
+  kinds?: HeldKind[];
+  push?: string;
+  discard?: string;
 }
+
+export type HeldKind = "committed" | "edited" | "new";
 
 // Local sums up the user's clone against the board's branch, remote, such
 // as origin/main.

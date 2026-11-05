@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -235,5 +236,80 @@ func TestMovesStopWhenTheCloneCantBeRead(t *testing.T) {
 	code, res := e.move(t, "SPD-1", `{"field":"status","from":"todo","to":"review"}`)
 	if code != 409 || !strings.Contains(res.Error, "can't tell whether SPD-1 is changed in your clone") {
 		t.Errorf("status %d: %+v; want 409 saying it can't tell", code, res)
+	}
+}
+
+// run runs a command the board shows, in the clone, as the user would.
+func run(t *testing.T, dir, command string) {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, out)
+	}
+}
+
+func TestEachChangeSaysHowItsHeldAndTheCommandThatClearsIt(t *testing.T) {
+	e := setupMove(t, nil)
+	// SPD-1 is committed and not pushed, SPD-2 edited and not committed,
+	// SPD-3 new.
+	e.user.Ticket(ticket("SPD-1", "done", "1"))
+	e.user.Git("commit", "-qam", "SPD-1: done")
+	touch(t, e.user, "tickets/SPD-2.md", ticket("SPD-2", "review", "1").Render())
+	touch(t, e.user, "tickets/SPD-3.md", ticket("SPD-3", "todo", "1").Render())
+
+	b := board(t, e.ts)
+	for _, want := range []struct {
+		id, kinds, push, discard string
+	}{
+		{"SPD-1", "committed", "git push origin main", ""},
+		{"SPD-2", "edited", "git commit -- tickets/SPD-2.md && git push origin main", "git restore --staged --worktree -- tickets/SPD-2.md"},
+		{"SPD-3", "new", "git add -- tickets/SPD-3.md && git commit -- tickets/SPD-3.md && git push origin main", "rm -- tickets/SPD-3.md"},
+	} {
+		l := shownByID(t, b, want.id).Local
+		if l == nil || strings.Join(l.Kinds, ",") != want.kinds || l.Push != want.push || l.Discard != want.discard {
+			t.Errorf("%s local %+v, want %+v", want.id, l, want)
+		}
+	}
+
+	// Running what the board shows clears each one.
+	t.Setenv("GIT_EDITOR", `sh -c 'echo "SPD-2: review" > "$1"' -`)
+	run(t, e.user.Dir, shownByID(t, b, "SPD-2").Local.Push)
+	run(t, e.user.Dir, shownByID(t, b, "SPD-3").Local.Discard)
+	if _, err := e.s.Follow(); err != nil {
+		t.Fatal(err)
+	}
+	if b := board(t, e.ts); marked(b) != 0 {
+		for _, tk := range b.Tickets {
+			if tk.Local != nil {
+				t.Errorf("%s is still marked: %+v", tk.ID, tk.Local)
+			}
+		}
+	}
+	if got := e.remote(t, "tickets/SPD-2.md"); !strings.Contains(got, "status: review") {
+		t.Errorf("the remote's SPD-2:\n%s", got)
+	}
+}
+
+func TestACommittedTicketEditedAgainIsBoth(t *testing.T) {
+	e := setupMove(t, nil)
+	e.user.Ticket(ticket("SPD-1", "done", "1"))
+	e.user.Git("commit", "-qam", "SPD-1: done")
+	touch(t, e.user, "tickets/SPD-1.md", ticket("SPD-1", "review", "1").Render())
+	if l := shownByID(t, board(t, e.ts), "SPD-1").Local; l == nil || strings.Join(l.Kinds, ",") != "committed,edited" {
+		t.Errorf("local %+v, want committed and edited", l)
+	}
+}
+
+func TestShellArg(t *testing.T) {
+	for in, want := range map[string]string{
+		"tickets/SPD-1.md": "tickets/SPD-1.md",
+		"my tickets/a.md":  "'my tickets/a.md'",
+		"it's.md":          `'it'\''s.md'`,
+		"":                 "''",
+	} {
+		if got := shellArg(in); got != want {
+			t.Errorf("shellArg(%q) = %s, want %s", in, got, want)
+		}
 	}
 }

@@ -4,7 +4,7 @@ import { RouterLink } from "vue-router";
 import { dragging, startDrag } from "../moves";
 import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
-import { isDone, localText, ticketPath, waitingOn } from "../tickets";
+import { heldText, isDone, localText, ticketPath, waitingOn } from "../tickets";
 import Avatar from "./Avatar.vue";
 
 const { ticket } = defineProps<{ ticket: Ticket }>();
@@ -23,6 +23,7 @@ const LOCAL_TITLE = "Changed in your clone, not pushed yet: it can't move until 
 
 // local says how the user's clone has the ticket, when that isn't pushed.
 const local = computed(() => localText(ticket, loadedBoard.value.local?.remote));
+const held = computed(() => heldText(ticket));
 
 // start runs only for a draggable card.
 function start(e: DragEvent) {
@@ -48,6 +49,6 @@ function start(e: DragEvent) {
       <span v-if="waiting.length" class="pill wait">waits on {{ waiting.join(", ") }}</span>
       <span v-if="moving" class="pill moving">moving…</span>
     </div>
-    <div v-if="local" class="card-local">Not pushed: {{ local }}</div>
+    <div v-if="local" class="card-local">Not pushed: {{ local }}<template v-if="held"> ({{ held }})</template></div>
   </RouterLink>
 </template>

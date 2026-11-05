@@ -3,7 +3,7 @@
 import { reactive, shallowRef } from "vue";
 import { post } from "./api";
 import { board, NO_TOKEN, offline, pending, refreshBoard, setTicket } from "./store";
-import { localText } from "./tickets";
+import { heldText, localText } from "./tickets";
 import type { Field, Problem, Ticket } from "./types";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
@@ -59,11 +59,16 @@ export async function postChange(path: string, body: unknown, words: Words): Pro
   return { kind: "error", text: `${words.failed}: ${why}${problems.length ? ": " + problems.join("; ") : ""}.` };
 }
 
-// heldText says why t can't be moved or edited, verb: the user's clone
-// changed it and hasn't pushed that, so a change here would race with theirs.
-export function heldText(t: Ticket, verb: string): string {
-  return `it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}). ` +
-    `Commit and push the change, or discard it, then ${verb} it.`;
+// whyHeld says why t can't be moved or edited, verb: the user's clone
+// changed it and hasn't pushed that, so a change here would race with
+// theirs. It says how the clone holds it, and the commands that clear it.
+export function whyHeld(t: Ticket, verb: string): string {
+  const held = heldText(t);
+  const l = t.local;
+  const how = l?.push
+    ? `To push it, run ${l.push}` + (l.discard ? `, or to discard it, ${l.discard}` : "") + `, then ${verb} it.`
+    : `Commit and push the change, or discard it, then ${verb} it.`;
+  return `it's changed in your clone and not pushed (${localText(t, board.value?.local?.remote)}${held ? "; " + held : ""}). ` + how;
 }
 
 // notices maps a ticket ID to how its last move went wrong, until it's
@@ -81,7 +86,7 @@ export function startDrag(t: Ticket): boolean {
   if (t.local) {
     notices.set(t.id, {
       kind: "warn",
-      text: `Can't move ${t.id}: ` + heldText(t, "move"),
+      text: `Can't move ${t.id}: ` + whyHeld(t, "move"),
     });
     return false;
   }

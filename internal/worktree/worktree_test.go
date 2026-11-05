@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -422,7 +423,7 @@ func TestCloneChanges(t *testing.T) {
 	bare := root.WithRemote()
 	w := open(t, filepath.Join(root.Dir, "board"), t.TempDir())
 
-	changes := func() []string {
+	changes := func() []CloneChange {
 		t.Helper()
 		c, err := w.CloneState()
 		if err != nil {
@@ -431,14 +432,14 @@ func TestCloneChanges(t *testing.T) {
 		if c.Branch != "main" || c.Head == "" || c.Tracking == "" {
 			t.Errorf("clone %+v, want on main", c)
 		}
-		paths, err := w.CloneChanges(c, "tickets")
+		got, err := w.CloneChanges(c, "tickets")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return paths
+		return got
 	}
 	if got := changes(); len(got) != 0 {
-		t.Errorf("a clean clone has changes %q", got)
+		t.Errorf("a clean clone has changes %+v", got)
 	}
 
 	// A commit not pushed, an edit that isn't committed, a new file, and a
@@ -453,8 +454,19 @@ func TestCloneChanges(t *testing.T) {
 	if err := w.Fetch(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(changes(), " "), "tickets/SPD-1.md tickets/SPD-2.md tickets/SPD-4.md"; got != want {
-		t.Errorf("changes %q, want %q", got, want)
+	// SPD-5 is committed, then edited again.
+	root.WriteFile("board/tickets/SPD-5.md", "---\nid: SPD-5\n---\n")
+	root.Git("add", "board/tickets/SPD-5.md")
+	root.Git("commit", "-qm", "SPD-5")
+	root.WriteFile("board/tickets/SPD-5.md", "---\nid: SPD-5\nstatus: done\n---\n")
+	want := []CloneChange{
+		{Path: "tickets/SPD-1.md", Committed: true},
+		{Path: "tickets/SPD-2.md", Edited: true},
+		{Path: "tickets/SPD-5.md", Committed: true, Edited: true},
+		{Path: "tickets/SPD-4.md", New: true},
+	}
+	if got := changes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("changes %+v, want %+v", got, want)
 	}
 
 	root.Git("checkout", "-q", "--detach")

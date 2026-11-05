@@ -348,6 +348,13 @@ type ticketLocalJSON struct {
 	// remote's.
 	Deleted  bool `json:"deleted,omitempty"`
 	Unparsed bool `json:"unparsed,omitempty"`
+	// Kinds say how the clone holds the change: "committed" (in commits not
+	// pushed yet), "edited" (not committed) or "new" (not tracked). Push and
+	// Discard are commands, run in the clone, that push the change or throw
+	// away what isn't committed. Discard is "" for a commit not pushed.
+	Kinds   []string `json:"kinds,omitempty"`
+	Push    string   `json:"push,omitempty"`
+	Discard string   `json:"discard,omitempty"`
 }
 
 // ticketPageJSON is /api/tickets/{id}: the ticket with its body as HTML, in
