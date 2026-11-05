@@ -121,7 +121,8 @@ run it on every push.
 tickets are in sprintdown's format:
 
 - `/next`: pick the next ready ticket of the current sprint, start it, and set it to done
-  when it's finished. `/next SPD-5` takes a specific ticket. When the sprint has nothing
+  when it's finished. The move to `in-progress` is a commit of its own, so the history shows
+  when the work began and the charts count cycle times from there. `/next SPD-5` takes a specific ticket. When the sprint has nothing
   ready, it asks whether to add a backlog ticket to the sprint, or to start or create a
   sprint with `/next-sprint`.
 - `/next-sprint`: start the next sprint. It either starts one already planned in the sprints

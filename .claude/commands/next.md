@@ -71,7 +71,15 @@ In a few lines, give:
 - which tickets it unblocks.
 
 Then move it to `in-progress` by editing only its `status:` line. Don't change anything
-else in the frontmatter, and don't commit yet.
+else in the frontmatter.
+
+**Commit the start on its own**, so the history shows when the work began and cycle times
+count from there:
+- Show that one-line diff and propose the commit message `<ID>: status todo → in-progress`,
+  the same message a move on the board makes.
+- With the user's go-ahead, commit only that ticket file in the tickets repo and push it,
+  before starting the work.
+- A ticket resumed because it was already `in-progress` gets no new commit.
 
 ## 5. Do the work
 
