@@ -10,8 +10,8 @@ through your own git. Burndown and velocity come from git history.
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also move cards.
 
-**Status:** read side works: `check`, and a read-only board with `serve`. Moving cards
-comes next.
+**Status:** read side works: `check`, and a board with `serve`. The server can move a
+ticket (edit one line, commit, push) through its API; drag and drop on the board comes next.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
 

@@ -241,3 +241,18 @@ func TestLoadsSprintdownDocs(t *testing.T) {
 		t.Errorf("got %+v", c)
 	}
 }
+
+func TestWithRepoKeepsTheOtherFlags(t *testing.T) {
+	a, b := repoWith(t, "branch: main\n"), repoWith(t, "")
+	f := flags(t, "--repo", a.Dir, "--branch", "dev", "--no-push")
+	c := mustLoad(t, f.WithRepo(b.Dir), map[string]string{"SPRINTDOWN_REPO": a.Dir})
+	if c.Repo != b.Dir || c.Branch != "dev" || !c.NoPush {
+		t.Errorf("repo %s, branch %s, no-push %v; want %s, dev, true", c.Repo, c.Branch, c.NoPush, b.Dir)
+	}
+	if f.repo.v != a.Dir {
+		t.Error("WithRepo changed the original flags")
+	}
+	if c := mustLoad(t, (*Flags)(nil).WithRepo(b.Dir), nil); c.Repo != b.Dir {
+		t.Errorf("nil flags: repo %s, want %s", c.Repo, b.Dir)
+	}
+}

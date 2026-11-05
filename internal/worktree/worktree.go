@@ -12,6 +12,7 @@ package worktree
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,7 +21,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Worktree is sprintdown's worktree of one branch of a tickets repo.
@@ -32,6 +35,16 @@ type Worktree struct {
 	Repo   string
 	Remote string
 	Branch string
+
+	// Aside is set when Open found commits from an earlier run that no
+	// longer apply on the remote's branch, and set them aside: it's the ref
+	// that keeps them (see SetAside).
+	Aside string
+
+	// clone is the user's clone. Fetches and pushes run there, so git reads
+	// the remote as the user set it up, even as a relative path. The worktree
+	// shares its objects and refs, so it sees what they fetch.
+	clone string
 }
 
 // CacheDir is where worktrees go by default: sprintdown in the user's cache
@@ -59,7 +72,11 @@ func Open(repo, remote, branch, cacheDir string) (*Worktree, error) {
 		if err := w.recover(); err != nil {
 			return nil, err
 		}
-		if err := w.Pull(); err != nil {
+		err := w.Pull()
+		if errors.Is(err, ErrConflict) {
+			w.Aside, err = w.SetAside()
+		}
+		if err != nil {
 			return nil, err
 		}
 		return w, nil
@@ -74,30 +91,97 @@ func Open(repo, remote, branch, cacheDir string) (*Worktree, error) {
 	if err := os.MkdirAll(filepath.Dir(w.Dir), 0o755); err != nil {
 		return nil, fmt.Errorf("worktree: %w", err)
 	}
-	tracking := "refs/remotes/" + remote + "/" + branch
-	if _, err := git(repo, "fetch", "-q", "--no-write-fetch-head", remote, "+refs/heads/"+branch+":"+tracking); err != nil {
+	if err := w.fetch(); err != nil {
 		return nil, err
 	}
 	// -f: the cache folder may have been deleted while git still lists the
 	// worktree. git then refuses to add it again without -f.
-	if _, err := git(repo, "worktree", "add", "-q", "-f", "--detach", w.Dir, tracking); err != nil {
+	if _, err := git(repo, "worktree", "add", "-q", "-f", "--detach", w.Dir, w.tracking()); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-// Pull brings the worktree up to date with git pull --rebase. Commits made
-// here that aren't on the remote yet are replayed on top. If they don't apply,
-// the rebase is aborted, the worktree is left as it was and Pull returns the
-// error.
+// ErrConflict is returned by Pull when commits made here don't apply on top
+// of the remote's branch.
+var ErrConflict = errors.New("the commits not pushed yet conflict with the remote")
+
+// Pull brings the worktree up to date, like git pull --rebase: it fetches the
+// branch and rebases the worktree onto it. Commits made here that aren't on
+// the remote yet are replayed on top. If they don't apply, the rebase is
+// aborted, the worktree is left as it was and Pull returns ErrConflict.
 func (w *Worktree) Pull() error {
-	if _, err := git(w.Dir, "pull", "-q", "--rebase", w.Remote, w.Branch); err != nil {
+	if err := w.fetch(); err != nil {
+		return err
+	}
+	if _, err := git(w.Dir, "rebase", "-q", w.tracking()); err != nil {
 		if w.rebasing() {
 			_, _ = git(w.Dir, "rebase", "--abort")
 		}
-		return err
+		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	return nil
+}
+
+// SetAside keeps the commits not pushed yet under a ref of their own,
+// refs/sprintdown/unpushed/<time>-<hash>, and resets the worktree to the
+// remote's branch, so they no longer block pulls. It returns the ref.
+func (w *Worktree) SetAside() (string, error) {
+	head, err := w.Head()
+	if err != nil {
+		return "", err
+	}
+	ref := "refs/sprintdown/unpushed/" + time.Now().UTC().Format("20060102T150405Z") + "-" + head[:min(7, len(head))]
+	if _, err := git(w.Dir, "update-ref", ref, head); err != nil {
+		return "", err
+	}
+	if _, err := git(w.Dir, "reset", "-q", "--hard", w.tracking()); err != nil {
+		return "", err
+	}
+	return ref, nil
+}
+
+// Unpushed returns how many commits the worktree has that the remote's
+// branch, as last fetched, doesn't.
+func (w *Worktree) Unpushed() (int, error) {
+	out, err := git(w.Dir, "rev-list", "--count", w.tracking()+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out)
+}
+
+// Commit commits the file at path, an absolute path inside the worktree,
+// with msg, as the user's own git identity. Only that file goes in the commit.
+func (w *Worktree) Commit(path, msg string) error {
+	_, err := git(w.Dir, "commit", "-q", "-m", msg, "--", path)
+	return err
+}
+
+// Head returns the hash of the worktree's HEAD.
+func (w *Worktree) Head() (string, error) {
+	return git(w.Dir, "rev-parse", "HEAD")
+}
+
+// Push pushes the worktree's HEAD to the branch on the remote.
+func (w *Worktree) Push() error {
+	head, err := w.Head()
+	if err != nil {
+		return err
+	}
+	_, err = git(w.clone, "push", "-q", w.Remote, head+":refs/heads/"+w.Branch)
+	return err
+}
+
+// tracking is the remote-tracking ref of the branch, which fetch updates.
+func (w *Worktree) tracking() string {
+	return "refs/remotes/" + w.Remote + "/" + w.Branch
+}
+
+// fetch updates the remote-tracking ref of the branch, from the user's clone.
+func (w *Worktree) fetch() error {
+	_, err := git(w.clone, "fetch", "-q", "--no-write-fetch-head", w.Remote, "+refs/heads/"+w.Branch+":"+w.tracking())
+	return err
 }
 
 // locate works out where the worktree for repo and branch goes, and returns
@@ -128,6 +212,7 @@ func locate(repo, remote, branch, cacheDir string) (w *Worktree, common string, 
 		Repo:   filepath.Join(dir, filepath.FromSlash(prefix)),
 		Remote: remote,
 		Branch: branch,
+		clone:  repo,
 	}, common, nil
 }
 
@@ -192,15 +277,26 @@ func gitPath(dir string, args ...string) (string, error) {
 	return p, nil
 }
 
+// Timeout bounds each git command, so a remote that hangs, or a password
+// prompt nobody answers, fails the step instead of stalling every later move.
+var Timeout = 2 * time.Minute
+
 // git runs the user's own git in dir and returns its trimmed output.
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// A child such as ssh can keep the output open after git is killed.
+	cmd.WaitDelay = 5 * time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
+		if ctx.Err() != nil {
+			msg = fmt.Sprintf("timed out after %s. %s", Timeout, msg)
+		}
 		return "", fmt.Errorf("worktree: git %s in %s: %w: %s", strings.Join(args, " "), dir, err, msg)
 	}
 	return strings.TrimSpace(string(out)), nil

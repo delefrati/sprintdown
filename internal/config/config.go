@@ -78,6 +78,17 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	return f
 }
 
+// WithRepo returns a copy of f with --repo set to dir, so the same settings
+// load from another checkout. f may be nil.
+func (f *Flags) WithRepo(dir string) *Flags {
+	c := Flags{}
+	if f != nil {
+		c = *f
+	}
+	c.repo = optString{v: dir, set: true}
+	return &c
+}
+
 // Load resolves the settings. f may be nil when there are no flags; getenv is
 // usually os.Getenv.
 func Load(f *Flags, getenv func(string) string) (*Config, error) {

@@ -32,7 +32,13 @@ func ticket(id, status, sprint string) testrepo.Ticket {
 // start returns a test server for the tickets repo in dir, on the given day.
 func start(t *testing.T, dir, day string) (*Server, *httptest.Server) {
 	t.Helper()
-	s, err := New(nil, testrepo.RepoEnv(dir))
+	return startEnv(t, testrepo.RepoEnv(dir), day)
+}
+
+// startEnv is start with the settings from getenv.
+func startEnv(t *testing.T, getenv func(string) string, day string) (*Server, *httptest.Server) {
+	t.Helper()
+	s, err := New(nil, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +68,13 @@ func get(t *testing.T, url string, header ...string) (*http.Response, []byte) {
 // response with its body read.
 func do(t *testing.T, method, url string, header ...string) (*http.Response, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(method, url, nil)
+	return doBody(t, method, url, nil, header...)
+}
+
+// doBody is do with a request body.
+func doBody(t *testing.T, method, url string, body io.Reader, header ...string) (*http.Response, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +95,11 @@ func do(t *testing.T, method, url string, header ...string) (*http.Response, []b
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
+	data, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res, body
+	return res, data
 }
 
 func board(t *testing.T, ts *httptest.Server) boardJSON {
@@ -310,7 +322,7 @@ func TestServesThePage(t *testing.T) {
 	}
 }
 
-func TestReadOnly(t *testing.T) {
+func TestOnlyMovesTakePOST(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")

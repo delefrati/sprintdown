@@ -99,13 +99,23 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 2
 	}
 	c := srv.Config()
+	if err := srv.OpenWorktree(""); err != nil {
+		fmt.Fprintf(stderr, "serve: moves are off, showing %s read-only: %v\n", c.Repo, err)
+	}
 	ln, err := net.Listen("tcp", server.Addr(c.Port))
 	if err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 2
 	}
 	addr := ln.Addr().String()
-	fmt.Fprintf(stdout, "sprintdown: serving %s\nOpen %s (Ctrl+C to stop)\n", c.Repo, srv.URL(addr))
+	fmt.Fprintf(stdout, "sprintdown: serving %s\n", c.Repo)
+	if wt := srv.Worktree(); wt != nil {
+		fmt.Fprintf(stdout, "Moves are committed to %s/%s in %s\n", wt.Remote, wt.Branch, wt.Dir)
+		if wt.Aside != "" {
+			fmt.Fprintf(stderr, "serve: moves from an earlier run conflict with %s/%s; they are kept at %s\n", wt.Remote, wt.Branch, wt.Aside)
+		}
+	}
+	fmt.Fprintf(stdout, "Open %s (Ctrl+C to stop)\n", srv.URL(addr))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

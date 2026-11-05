@@ -1,8 +1,13 @@
-// Package server serves the read-only board: a JSON API over the loaded
-// tickets and an embedded page that shows the board, the backlog and ticket pages.
+// Package server serves the board: a JSON API over the loaded tickets, an
+// embedded page that shows the board, the backlog and ticket pages, and moves
+// that edit, commit and push one line (see move.go).
+//
+// Once OpenWorktree succeeds, the tickets are read from sprintdown's own
+// worktree of the configured branch, where moves are made. Until then, or when
+// it fails, they are read from the user's clone and moves are off.
 //
 // It reloads the settings, tickets and sprints whenever their files change, so
-// edits made by hand or by agents show up without a restart.
+// changes show up without a restart.
 package server
 
 import (
@@ -27,6 +32,7 @@ import (
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
 	"sprintdown/internal/tickets"
+	"sprintdown/internal/worktree"
 )
 
 //go:embed web
@@ -45,6 +51,14 @@ type Server struct {
 	Now func() time.Time
 	// Token is the startup token every API call must carry, new on each start.
 	Token string
+	// name is the user's clone's folder name, shown as the board's name.
+	name string
+
+	// moveMu makes moves one at a time.
+	moveMu sync.Mutex
+	// beforePush, when set, runs before each push. Tests use it to push from
+	// another clone in between.
+	beforePush func()
 
 	mu sync.Mutex
 	// watch says which files to watch: the settings of the last load attempt
@@ -53,6 +67,10 @@ type Server struct {
 	print string // fingerprint of the watched files at the last load attempt
 	state *state
 	err   error // the last reload error; state is then the last good load
+	// wt is where moves are made, and where tickets are read from. nil
+	// while moves are off; movesErr then says why, if OpenWorktree failed.
+	wt       *worktree.Worktree
+	movesErr error
 }
 
 type state struct {
@@ -73,6 +91,7 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
+	s.name = filepath.Base(s.state.cfg.Repo)
 	return s, nil
 }
 
@@ -111,9 +130,19 @@ func (s *Server) reload() error {
 	// is picked up by the next request.
 	s.watch = cfg
 	s.print = fingerprint(cfg)
-	b, err := tickets.Load(cfg.Repo, cfg.TicketsDir, cfg.SprintsFile)
+	st, err := loadState(cfg)
 	if err != nil {
 		return err
+	}
+	s.state = st
+	return nil
+}
+
+// loadState reads the tickets and sprints for cfg and runs the checker.
+func loadState(cfg *config.Config) (*state, error) {
+	b, err := tickets.Load(cfg.Repo, cfg.TicketsDir, cfg.SprintsFile)
+	if err != nil {
+		return nil, err
 	}
 	st := &state{cfg: cfg, board: b, byID: map[string]*tickets.Ticket{}, problem: check.Run(cfg, b)}
 	for i := range b.Tickets {
@@ -122,8 +151,7 @@ func (s *Server) reload() error {
 			st.byID[t.ID] = t
 		}
 	}
-	s.state = st
-	return nil
+	return st, nil
 }
 
 // fingerprint describes .board.yml, the sprints file and the ticket files by
@@ -153,14 +181,15 @@ func fingerprint(cfg *config.Config) string {
 }
 
 // Handler returns the HTTP handler for a server listening on addr, such as
-// 127.0.0.1:8787. Requests go through the checks in guard. Everything is
-// read-only, so only GET and HEAD are routed.
+// 127.0.0.1:8787. Requests go through the checks in guard. Only moves change
+// anything; every other route is GET (and HEAD).
 func (s *Server) Handler(addr string) http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
+	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	return headers(guard(addr, s.Token, mux))
 }
 
@@ -229,7 +258,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 
 	today := s.Now()
 	out := boardJSON{
-		Name:          filepath.Base(st.cfg.Repo),
+		Name:          s.name,
 		Statuses:      st.cfg.Statuses,
 		DoneStatuses:  st.cfg.DoneStatuses,
 		CurrentSprint: CurrentSprint(st.board.Sprints, today),

@@ -202,6 +202,19 @@ func (r *Repo) WithRemote() string {
 	return bare
 }
 
+// PushFrom acts as someone else pushing to bare: it clones bare into a new
+// temporary folder, writes content to rel, commits it with msg and pushes it to
+// main.
+func PushFrom(t testing.TB, bare, rel, content, msg string) {
+	t.Helper()
+	other := New(t)
+	other.Git("clone", "-q", bare, ".")
+	other.WriteFile(rel, content)
+	other.Git("add", "-A")
+	other.Git("commit", "-q", "-m", msg)
+	other.Git("push", "-q", "origin", "main")
+}
+
 // Git runs git in dir, isolated like Repo.Git, and returns its trimmed output.
 // Use it for folders that aren't a Repo, such as a second clone.
 func Git(t testing.TB, dir string, args ...string) string {

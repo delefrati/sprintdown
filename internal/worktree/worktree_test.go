@@ -1,10 +1,12 @@
 package worktree
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sprintdown/internal/testrepo"
 )
@@ -21,18 +23,11 @@ func setup(t *testing.T) (user *testrepo.Repo, bare, cache string) {
 	return user, bare, t.TempDir()
 }
 
-// pushFromElsewhere commits content to tickets/<name> in a second clone of
-// bare and pushes it to main.
+// pushFromElsewhere commits content to tickets/<name> from a second clone
+// of bare and pushes it to main.
 func pushFromElsewhere(t *testing.T, bare, name, content string) {
 	t.Helper()
-	other := t.TempDir()
-	testrepo.Git(t, other, "clone", "-q", bare, ".")
-	if err := os.WriteFile(filepath.Join(other, "tickets", name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	testrepo.Git(t, other, "add", "-A")
-	testrepo.Git(t, other, "commit", "-q", "-m", "from elsewhere: "+name)
-	testrepo.Git(t, other, "push", "-q", "origin", "main")
+	testrepo.PushFrom(t, bare, "tickets/"+name, content, "from elsewhere: "+name)
 }
 
 // commitInWorktree commits content to tickets/<name> in the worktree, as a
@@ -161,8 +156,8 @@ func TestPullConflictLeavesTheWorktreeAsItWas(t *testing.T) {
 	head := testrepo.Git(t, w.Dir, "rev-parse", "HEAD")
 	pushFromElsewhere(t, bare, "SPD-1.md", "moved elsewhere\n")
 
-	if err := w.Pull(); err == nil {
-		t.Fatal("Pull succeeded, want a conflict")
+	if err := w.Pull(); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err %v, want ErrConflict", err)
 	}
 	if w.rebasing() {
 		t.Error("a rebase is still in progress")
@@ -276,5 +271,143 @@ func TestOpenErrors(t *testing.T) {
 				t.Errorf("err %v, want it to mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCommitAndPush(t *testing.T) {
+	user, bare, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	user.WriteFile("other.txt", "not part of the commit\n")
+	path := filepath.Join(w.Repo, "tickets", "SPD-1.md")
+	if err := os.WriteFile(path, []byte("moved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Dir, "stray.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Commit(path, "SPD-1: status todo → done"); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := w.Head()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testrepo.Git(t, w.Dir, "show", "--name-only", "--format=%s", hash); got != "SPD-1: status todo → done\n\ntickets/SPD-1.md" {
+		t.Errorf("commit:\n%s", got)
+	}
+	if err := w.Push(); err != nil {
+		t.Fatal(err)
+	}
+	if got := testrepo.Git(t, bare, "rev-parse", "main"); got != hash {
+		t.Errorf("remote main %s, want %s", got, hash)
+	}
+}
+
+func TestPushIsRejectedWhenTheRemoteMovedOn(t *testing.T) {
+	user, bare, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	commitInWorktree(t, w, "SPD-1.md", "moved\n")
+	pushFromElsewhere(t, bare, "SPD-2.md", "new\n")
+
+	if err := w.Push(); err == nil {
+		t.Fatal("Push succeeded, want it rejected")
+	}
+	if err := w.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Push(); err != nil {
+		t.Fatalf("Push after Pull: %v", err)
+	}
+}
+
+func TestRemoteWithARelativePath(t *testing.T) {
+	user, bare, cache := setup(t)
+	rel, err := filepath.Rel(user.Dir, bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.Git("remote", "set-url", "origin", rel)
+	w := open(t, user.Dir, cache)
+	pushFromElsewhere(t, bare, "SPD-2.md", "new\n")
+
+	if err := w.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	commitInWorktree(t, w, "SPD-1.md", "moved\n")
+	if err := w.Push(); err != nil {
+		t.Fatal(err)
+	}
+	if got := testrepo.Git(t, bare, "log", "-1", "--format=%s", "main"); got != "local: SPD-1.md" {
+		t.Errorf("remote main is at %q", got)
+	}
+}
+
+func TestHungRemoteTimesOut(t *testing.T) {
+	user, _, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	// The ext transport runs a command as the remote: one that never answers.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "protocol.ext.allow")
+	t.Setenv("GIT_CONFIG_VALUE_0", "always")
+	user.Git("remote", "set-url", "origin", "ext::sleep 30")
+	old := Timeout
+	Timeout = 500 * time.Millisecond
+	t.Cleanup(func() { Timeout = old })
+
+	began := time.Now()
+	err := w.Pull()
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("err %v, want a timeout", err)
+	}
+	if d := time.Since(began); d > 10*time.Second {
+		t.Errorf("Pull took %s", d)
+	}
+}
+
+func TestSetAsideKeepsTheCommitsAndResetsToTheRemote(t *testing.T) {
+	user, bare, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	commitInWorktree(t, w, "SPD-1.md", "moved locally\n")
+	local := testrepo.Git(t, w.Dir, "rev-parse", "HEAD")
+	pushFromElsewhere(t, bare, "SPD-1.md", "moved elsewhere\n")
+	if err := w.Pull(); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err %v, want ErrConflict", err)
+	}
+	if n, err := w.Unpushed(); err != nil || n != 1 {
+		t.Errorf("Unpushed %d, %v; want 1", n, err)
+	}
+
+	ref, err := w.SetAside()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ref, "refs/sprintdown/unpushed/") || user.Git("rev-parse", ref) != local {
+		t.Errorf("ref %s doesn't keep %s", ref, local)
+	}
+	if got := read(t, filepath.Join(w.Dir, "tickets", "SPD-1.md")); got != "moved elsewhere\n" {
+		t.Errorf("worktree has %q, want the remote's version", got)
+	}
+	if n, _ := w.Unpushed(); n != 0 {
+		t.Errorf("Unpushed %d after SetAside, want 0", n)
+	}
+	if err := w.Pull(); err != nil {
+		t.Errorf("Pull after SetAside: %v", err)
+	}
+}
+
+func TestOpenSetsAsideCommitsThatNoLongerApply(t *testing.T) {
+	user, bare, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	commitInWorktree(t, w, "SPD-1.md", "moved locally\n")
+	local := testrepo.Git(t, w.Dir, "rev-parse", "HEAD")
+	pushFromElsewhere(t, bare, "SPD-1.md", "moved elsewhere\n")
+
+	w = open(t, user.Dir, cache)
+	if w.Aside == "" || user.Git("rev-parse", w.Aside) != local {
+		t.Errorf("Aside %q, want a ref to %s", w.Aside, local)
+	}
+	if got := read(t, filepath.Join(w.Dir, "tickets", "SPD-1.md")); got != "moved elsewhere\n" {
+		t.Errorf("worktree has %q, want the remote's version", got)
 	}
 }

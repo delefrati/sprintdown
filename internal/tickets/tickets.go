@@ -271,7 +271,7 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 		case "sprint":
 			t.SprintLine = key.Line + 1
 			if s, ok := scalar(key, val); ok {
-				t.Sprint = normalizeSprint(s)
+				t.Sprint = NormalizeSprint(s)
 			}
 		case "owner":
 			t.Owner, _ = scalar(key, val)
@@ -321,9 +321,9 @@ func parseTicket(rel string, data []byte) (*Ticket, []Problem) {
 	return t, problems
 }
 
-// normalizeSprint turns "07" into "7" so sprint numbers compare as numbers.
+// NormalizeSprint turns "07" into "7" so sprint numbers compare as numbers.
 // Anything that isn't a whole number is returned as written.
-func normalizeSprint(s string) string {
+func NormalizeSprint(s string) string {
 	if n, err := strconv.Atoi(s); err == nil {
 		return strconv.Itoa(n)
 	}
