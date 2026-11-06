@@ -2,8 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"sprintdown/internal/testrepo"
 )
 
 // pushClone posts the Push button's request.
@@ -96,6 +99,64 @@ func TestNoPushButtonWhenItIsntSafe(t *testing.T) {
 		}
 		if code, res := e.pushClone(t, head); code != 409 || !strings.Contains(res.Error, "isn't on main") {
 			t.Errorf("push: status %d: %+v", code, res)
+		}
+	})
+}
+
+// setupBelowTheGitRoot is setupMove with the tickets repo in board/, a
+// subfolder of its git repo.
+func setupBelowTheGitRoot(t *testing.T) *moveEnv {
+	t.Helper()
+	testrepo.IsolateGit(t)
+	user := testrepo.New(t)
+	user.TicketsDir = "board/tickets"
+	user.WriteFile("board/tickets/sprints.yml", sprintsYAML)
+	user.Ticket(ticket("SPD-1", "todo", "1"))
+	user.InitGit()
+	bare := user.WithRemote()
+
+	s, ts := start(t, filepath.Join(user.Dir, "board"), "2026-11-10")
+	if err := s.OpenWorktree(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	return &moveEnv{user: user, bare: bare, s: s, ts: ts}
+}
+
+func TestPushWithTheTicketsRepoBelowTheGitRoot(t *testing.T) {
+	t.Run("a commit only in the tickets dir", func(t *testing.T) {
+		e := setupBelowTheGitRoot(t)
+		head := commitInClone(t, e)
+		b := board(t, e.ts)
+		if b.Local == nil || b.Local.PushCommit != head || b.Local.PushBlocked != "" {
+			t.Fatalf("local %+v, want the clone's HEAD to push", b.Local)
+		}
+		if code, res := e.pushClone(t, head); code != 200 || !res.Pushed {
+			t.Fatalf("status %d: %+v", code, res)
+		}
+		if got := e.remote(t, "board/tickets/SPD-1.md"); !strings.Contains(got, "status: done") {
+			t.Errorf("the remote's SPD-1:\n%s", got)
+		}
+		if b := board(t, e.ts); marked(b) != 0 || b.Local.PushCommit != "" {
+			t.Errorf("after the push: %d marked, local %+v", marked(b), b.Local)
+		}
+	})
+	t.Run("a commit that also changes a file elsewhere in the git repo", func(t *testing.T) {
+		e := setupBelowTheGitRoot(t)
+		commitInClone(t, e)
+		e.user.WriteFile("README.md", "code\n")
+		e.user.Git("add", "README.md")
+		e.user.Git("commit", "-qm", "code")
+		const why = "also changes ../README.md, outside tickets"
+		b := board(t, e.ts)
+		if b.Local == nil || b.Local.PushCommit != "" || !strings.Contains(b.Local.PushBlocked, why) {
+			t.Fatalf("local %+v, want no push, because %q", b.Local, why)
+		}
+		head := e.user.Git("rev-parse", "HEAD")
+		if code, res := e.pushClone(t, head); code != 409 || !strings.Contains(res.Error, why) {
+			t.Errorf("push: status %d: %+v", code, res)
+		}
+		if got := e.remote(t, "board/tickets/SPD-1.md"); strings.Contains(got, "status: done") {
+			t.Error("something was pushed")
 		}
 	})
 }
