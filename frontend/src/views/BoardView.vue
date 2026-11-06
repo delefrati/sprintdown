@@ -3,8 +3,9 @@ import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
-import { dragging, moveTicket, notices } from "../moves";
-import { loadedBoard as b, sortedTickets } from "../store";
+import MoveNotices from "../components/MoveNotices.vue";
+import { dragging, dropClass, middles, placeTicket, slotAt } from "../moves";
+import { inOrder, loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
 import { boardPath, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
 
@@ -94,10 +95,10 @@ const columns = computed(() => {
     ({ key, title, target, tickets: ts, points: points(ts) });
   const cols = b.value.statuses.map((s) => {
     const key = "status:" + s;
-    return col(key, s, { key, field: "status", to: s }, tickets.value.filter((t) => t.status === s));
+    return col(key, s, { key, field: "status", to: s }, inOrder(tickets.value.filter((t) => t.status === s)));
   });
   const other = tickets.value.filter((t) => !known.has(t.status));
-  if (other.length) cols.push(col("other", "Unknown status", null, other));
+  if (other.length) cols.push(col("other", "Unknown status", null, inOrder(other)));
   return cols;
 });
 
@@ -109,15 +110,31 @@ const sprintTargets = computed(() =>
     .filter(([v]) => v !== sprint.value)
     .map(([v]): Target & { label: string } => ({ key: "sprint:" + v, field: "sprint", to: v, label: sprintLabel(v) })));
 
-// over is the drop target under a drag, to highlight it.
+// over is the drop target under a drag, to highlight it, and line where in its
+// list the drop would land.
 const over = ref("");
+const line = ref(-1);
 
-function dragOver(e: DragEvent, target: Target | null) {
+// slotFor is where a drop on the element of a target lands in list. A sprint
+// has no list here, so no place is chosen, and the server picks one. It's null
+// where the card already is.
+function slotFor(e: DragEvent, t: Ticket, list?: Ticket[]) {
+  if (!list) return { index: -1, after: null, before: null };
+  return slotAt(list, middles(e.currentTarget as Element, ".card"), e.clientY, t);
+}
+
+function dragOver(e: DragEvent, target: Target | null, list?: Ticket[]) {
   const t = dragging.value;
-  if (!t || !target || t[target.field] === target.to) return; // not a drop target for this card
+  if (!t || !target) return; // not a drop target for this card
+  const slot = slotFor(e, t, list);
+  if (!slot) {
+    if (over.value === target.key) over.value = "";
+    return;
+  }
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
   over.value = target.key;
+  line.value = slot.index;
 }
 
 function dragLeave(e: DragEvent, target: Target | null) {
@@ -127,13 +144,16 @@ function dragLeave(e: DragEvent, target: Target | null) {
 
 // drop clears the drag here as well as on dragend: a status move redraws the
 // card in another column, so its dragend may not fire.
-function drop(e: DragEvent, target: Target | null) {
+function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
   const t = dragging.value;
   if (!t || !target) return;
+  const slot = slotFor(e, t, list);
   e.preventDefault();
   dragging.value = null;
   over.value = "";
-  moveTicket(t, target.field, target.to);
+  if (!slot) return;
+  const to = { status: t.status, sprint: t.sprint, [target.field]: target.to };
+  placeTicket(t, { to, list: "column", after: slot.after, before: slot.before });
 }
 </script>
 
@@ -163,20 +183,16 @@ function drop(e: DragEvent, target: Target | null) {
       {{ s.label }}
     </div>
   </div>
-  <ul v-if="notices.size" class="notices">
-    <li v-for="[id, n] in notices" :key="id" class="banner" :class="n.kind">
-      <span>{{ n.text }}</span>
-      <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
-    </li>
-  </ul>
+  <MoveNotices />
   <div class="columns">
     <section v-for="c in columns" :key="c.key" class="column" :class="{ other: !c.target, over: over === c.key }"
-      @dragover="dragOver($event, c.target)" @dragleave="dragLeave($event, c.target)" @drop="drop($event, c.target)">
+      @dragover="dragOver($event, c.target, c.tickets)" @dragleave="dragLeave($event, c.target)" @drop="drop($event, c.target, c.tickets)">
       <h2>
         {{ c.title }}<span class="count">{{ c.tickets.length + (c.points ? " · " + c.points + " pts" : "") }}</span>
       </h2>
       <template v-if="c.tickets.length">
-        <TicketCard v-for="t in c.tickets" :key="t.path" :ticket="t" />
+        <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t"
+          :class="over === c.key ? dropClass(line, i, c.tickets.length) : undefined" />
       </template>
       <p v-else class="empty">No tickets</p>
     </section>

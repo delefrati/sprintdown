@@ -41,6 +41,9 @@ type Ticket struct {
 	Points    *float64 // nil when not set
 	Epic      string
 	DependsOn []string
+	// Rank is the ticket's place in its list, lowest first. nil when not set:
+	// such a ticket goes below the ranked ones (see CompareRank).
+	Rank *float64
 	// Extra holds frontmatter fields sprintdown doesn't know, as decoded YAML,
 	// in a form JSON can encode (see jsonable).
 	Extra map[string]any
@@ -295,6 +298,9 @@ func (t *Ticket) Fields() map[string]any {
 	if len(t.DependsOn) > 0 {
 		m["depends_on"] = t.DependsOn
 	}
+	if t.Rank != nil {
+		m["rank"] = *t.Rank
+	}
 	for k, v := range t.Extra {
 		m[k] = v
 	}
@@ -302,7 +308,7 @@ func (t *Ticket) Fields() map[string]any {
 }
 
 // FieldOrder is the known fields, in the order the design's table has them.
-var FieldOrder = []string{"id", "title", "status", "sprint", "owner", "points", "epic", "depends_on"}
+var FieldOrder = []string{"id", "title", "status", "sprint", "owner", "points", "epic", "depends_on", "rank"}
 
 // IsTicket says whether the .md file at rel, with data in it, is a ticket:
 // every one is, except one whose name doesn't match id and that has no
@@ -402,6 +408,16 @@ func Parse(rel string, data []byte) (*Ticket, []Problem) {
 					continue
 				}
 				t.DependsOn = append(t.DependsOn, d.Value)
+			}
+		case "rank":
+			if s, ok := scalar(key, val); ok {
+				r, err := strconv.ParseFloat(s, 64)
+				if err != nil || math.IsNaN(r) || math.IsInf(r, 0) {
+					bad(val, "rank must be a number, got %q", s)
+					invalid(key)
+				} else {
+					t.Rank = &r
+				}
 			}
 		default:
 			var v any

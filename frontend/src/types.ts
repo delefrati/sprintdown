@@ -20,6 +20,7 @@ export interface Ticket {
   points: number | null;
   epic: string;
   depends_on: string[];
+  rank?: number | null; // its place in its list, lowest first; none go below
   extra: Record<string, unknown>;
   body?: string; // on /api/board, for search, and the ticket page, to edit
   // local is set when the ticket shows as the user's clone has it, which
@@ -125,11 +126,15 @@ export interface Board {
   avatar_url?: string;
 }
 
-// A move changes a ticket's status or sprint (POST /api/tickets/{id}/move).
+// A drop can change a ticket's status or sprint, on the board's targets.
 export type Field = "status" | "sprint";
 
-export interface Move {
-  field: Field;
-  from: string;
-  to: string;
+// Place is where a card is dropped (POST /api/tickets/{id}/place): the status
+// and sprint it has there, and the cards shown above and below it. list says
+// which list those are in: the sprint's status column, or the whole sprint.
+export interface Place {
+  to: { status: string; sprint: string };
+  list: "column" | "sprint";
+  after: string | null;
+  before: string | null;
 }

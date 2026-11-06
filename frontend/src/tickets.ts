@@ -61,6 +61,16 @@ export function byID(a: Pick<Ticket, "id" | "path">, b: Pick<Ticket, "id" | "pat
   return a.path < b.path ? -1 : 1;
 }
 
+// byRank is the order of a list of tickets: by rank, lowest first, then the
+// tickets without one, by ID. The server sorts the same way (tickets.CompareRank).
+export function byRank(a: Ticket, b: Ticket): number {
+  const ra = a.rank ?? null, rb = b.rank ?? null;
+  if (ra !== null && rb === null) return -1;
+  if (ra === null && rb !== null) return 1;
+  if (ra !== null && rb !== null && ra !== rb) return ra - rb;
+  return byID(a, b);
+}
+
 // points adds up the points of tickets, or of anything else with points,
 // such as a ticket's part in a sprint's chart. Sums are rounded to hundredths,
 // so 0.1 + 0.2 shows as 0.3.

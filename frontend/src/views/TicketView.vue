@@ -82,6 +82,7 @@ const fields = computed((): { label: string; text: string; field?: EditField }[]
     { label: "Owner", text: fieldValue(ownerText(tk.owner)), field: "owner" },
     { label: "Points", text: fieldValue(tk.points), field: "points" },
     { label: "Epic", text: fieldValue(tk.epic), field: "epic" },
+    ...(tk.rank != null ? [{ label: "Rank", text: fieldValue(tk.rank) }] : []),
     ...Object.entries(tk.extra).map(([k, v]) => ({ label: k, text: fieldValue(v) })),
   ];
 });

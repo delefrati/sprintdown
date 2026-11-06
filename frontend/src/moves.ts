@@ -1,10 +1,11 @@
-// Moves: dragging a card to another status or sprint. The server edits one
-// line, commits and pushes (POST /api/tickets/{id}/move, see design.md).
+// Moves: dragging a card to a place in a list, or to another status or sprint.
+// The server edits the lines, commits and pushes (POST /api/tickets/{id}/place,
+// see design.md).
 import { reactive, shallowRef } from "vue";
 import { post } from "./api";
 import { board, NO_TOKEN, offline, pending, refreshBoard, setTicket } from "./store";
 import { heldText, localText } from "./tickets";
-import type { Field, Problem, Ticket } from "./types";
+import type { Place, Problem, Ticket } from "./types";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
 // made but isn't pushed yet.
@@ -105,18 +106,65 @@ export function startDrag(t: Ticket): boolean {
   return true;
 }
 
-// moveTicket moves t's status or sprint to to. A ticket with no ID, a move to
-// where it already is, or a ticket whose last move hasn't been answered yet
-// doesn't move. While it's in flight, every view shows the move (see
-// postChange for its answer).
-export async function moveTicket(t: Ticket, field: Field, to: string): Promise<void> {
+// onDragStart is a draggable card's or row's dragstart.
+export function onDragStart(e: DragEvent, t: Ticket): void {
+  if (!startDrag(t)) {
+    e.preventDefault();
+    return;
+  }
+  e.dataTransfer?.setData("text/plain", t.id); // Firefox won't start a drag without data
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+}
+
+// Slot is where a drop lands in a list: before the card at index, or at the
+// end at its length, between the cards after and before. Those two are the
+// nearest the server can find: a card only in the user's clone isn't on its list.
+export interface Slot {
+  index: number;
+  after: string | null;
+  before: string | null;
+}
+
+// slotAt is the slot for a drop at height y, given the height of the middle of
+// each card in list. It's null where the dragged card already is.
+export function slotAt(list: Ticket[], middles: number[], y: number, dragged: Ticket): Slot | null {
+  const below = middles.findIndex((m) => y < m);
+  const index = below < 0 ? list.length : below;
+  if (list[index - 1]?.path === dragged.path || list[index]?.path === dragged.path) return null;
+  const anchor = (t: Ticket) => !!t.id && !t.local && t.path !== dragged.path;
+  return {
+    index,
+    after: list.slice(0, index).filter(anchor).at(-1)?.id ?? null,
+    before: list.slice(index).find(anchor)?.id ?? null,
+  };
+}
+
+// middles is the height of the middle of each element matching selector in el.
+export function middles(el: Element, selector: string): number[] {
+  return [...el.querySelectorAll(selector)].map((c) => {
+    const r = c.getBoundingClientRect();
+    return r.top + r.height / 2;
+  });
+}
+
+// dropClass marks the item at index i of a list of n with a line where a drop
+// lands, at the slot's index: above the item, or below the last one.
+export function dropClass(slot: number, i: number, n: number): string | undefined {
+  if (slot === i) return "drop-above";
+  return slot === n && i === n - 1 ? "drop-below" : undefined;
+}
+
+// placeTicket drops t at a place. A ticket with no ID, or one whose last move
+// hasn't been answered yet, doesn't move. While it's in flight, every view shows
+// it there (see postChange for its answer).
+export async function placeTicket(t: Ticket, place: Place): Promise<void> {
   const id = t.id;
-  const from = t[field];
-  if (!id || from === to || pending.has(id)) return;
+  if (!id || pending.has(id)) return;
   notices.delete(id);
-  pending.set(id, { field, from, to });
+  pending.set(id, place);
   try {
-    const notice = await postChange("/api/tickets/" + encodeURIComponent(id) + "/move", { field, from, to },
+    const from = { status: t.status, sprint: t.sprint, rank: t.rank ?? null };
+    const notice = await postChange("/api/tickets/" + encodeURIComponent(id) + "/place", { from, ...place },
       { failed: `Couldn't move ${id}`, done: `Moved ${id}` });
     if (notice) notices.set(id, notice);
   } finally {

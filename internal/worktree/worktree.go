@@ -201,7 +201,12 @@ func (w *Worktree) Unpushed() (int, error) {
 // Commit commits the file at path, an absolute path inside the worktree,
 // with msg, as the user's own git identity. Only that file goes in the commit.
 func (w *Worktree) Commit(path, msg string) error {
-	_, err := Git(w.Dir, "commit", "-q", "-m", msg, "--", path)
+	return w.CommitFiles([]string{path}, msg)
+}
+
+// CommitFiles commits paths, and nothing else, in one commit.
+func (w *Worktree) CommitFiles(paths []string, msg string) error {
+	_, err := Git(w.Dir, append([]string{"commit", "-q", "-m", msg, "--"}, paths...)...)
 	return err
 }
 

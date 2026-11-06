@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter, type LocationQueryRaw } from "vue-router";
+import MoveNotices from "../components/MoveNotices.vue";
 import StatusTag from "../components/StatusTag.vue";
-import { loadedBoard as b, sortedTickets } from "../store";
+import { dragging, dropClass, middles, onDragStart, placeTicket, slotAt } from "../moves";
+import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import { ownerText, points, searchText, sprintLabel, ticketPath, uniq } from "../tickets";
@@ -76,10 +78,55 @@ function matches(t: Ticket, words: string[]): boolean {
   return words.every((w) => searchText(t).includes(w));
 }
 
+// One sprint is one list, in its order. Tickets from all sprints are in no
+// list together, so they're in ID order.
 const results = computed(() => {
   const words = f.value.q.toLowerCase().split(/\s+/).filter(Boolean);
-  return sortedTickets.value.filter((t) => matches(t, words));
+  const list = sortedTickets.value.filter((t) => matches(t, words));
+  return f.value.sprint === "all" ? list : inOrder(list);
 });
+
+// The backlog's rows can be dragged to a place in it.
+const orderable = computed(() => f.value.sprint === "backlog");
+const canDrag = (t: Ticket) => orderable.value && !!t.id && !pending.has(t.id);
+
+// line is where in the list a drop would land, -1 for nowhere.
+const line = ref(-1);
+
+function slotFor(e: DragEvent, t: Ticket) {
+  return slotAt(results.value, middles(e.currentTarget as Element, "tr"), e.clientY, t);
+}
+
+function dragOver(e: DragEvent) {
+  const t = dragging.value;
+  if (!t || !orderable.value) return;
+  const slot = slotFor(e, t);
+  line.value = slot ? slot.index : -1;
+  if (!slot) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+}
+
+function dragLeave(e: DragEvent) {
+  const into = e.relatedTarget as Node | null;
+  if (!(into && (e.currentTarget as Node).contains(into))) line.value = -1;
+}
+
+function drop(e: DragEvent) {
+  const t = dragging.value;
+  if (!t || !orderable.value) return;
+  const slot = slotFor(e, t);
+  e.preventDefault();
+  dragging.value = null;
+  line.value = -1;
+  if (!slot) return;
+  placeTicket(t, { to: { status: t.status, sprint: t.sprint }, list: "sprint", after: slot.after, before: slot.before });
+}
+
+function dragEnd() {
+  dragging.value = null;
+  line.value = -1;
+}
 </script>
 
 <template>
@@ -96,14 +143,16 @@ const results = computed(() => {
     <!-- The plain backlog URL brings back the defaults. -->
     <button type="button" @click="router.push('/backlog')">Clear</button>
   </div>
+  <MoveNotices />
   <p class="muted summary">{{ results.length }} of {{ b.tickets.length }} tickets · {{ points(results) }} points</p>
   <table class="tickets">
     <thead>
       <tr><th v-for="h in HEADERS" :key="h">{{ h }}</th></tr>
     </thead>
-    <tbody>
+    <tbody @dragover="dragOver" @dragleave="dragLeave" @drop="drop">
       <template v-if="results.length">
-        <tr v-for="t in results" :key="t.path">
+        <tr v-for="(t, i) in results" :key="t.path" :class="[dropClass(line, i, results.length), { pending: pending.has(t.id) }]"
+          :draggable="canDrag(t) ? 'true' : undefined" @dragstart="onDragStart($event, t)" @dragend="dragEnd">
           <td class="id">
             <RouterLink v-if="t.id" :to="ticketPath(t.id)">{{ t.id }}</RouterLink>
             <template v-else>{{ t.path }}</template>

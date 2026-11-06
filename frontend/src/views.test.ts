@@ -5,7 +5,7 @@ import { defineComponent, h } from "vue";
 import { addPage } from "./pages";
 import App from "./App.vue";
 import { api, post } from "./api";
-import { moveTicket, notices } from "./moves";
+import { notices, placeTicket } from "./moves";
 import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
 import { board, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
@@ -49,12 +49,28 @@ beforeEach(() => {
   vi.mocked(post).mockReset();
 });
 
-// drag drags the card with this ID and drops it on target.
-async function drag(wrapper: VueWrapper, id: string, target: ReturnType<VueWrapper["find"]>) {
+// drag drags the card with this ID and drops it on target, at height y. The
+// test page has no layout, so a drop lands at the end of a list unless the test
+// lays it out (see layOut).
+async function drag(wrapper: VueWrapper, id: string, target: ReturnType<VueWrapper["find"]>, y = 0) {
   await card(wrapper, id).trigger("dragstart");
-  await target.trigger("dragover");
-  await target.trigger("drop");
+  await target.trigger("dragover", { clientY: y });
+  await target.trigger("drop", { clientY: y });
   await flushPromises();
+}
+
+// layOut gives the elements matching selector in el a height of 100 each, one
+// below the other from the top, so their middles are at 50, 150, 250...
+function layOut(el: ReturnType<VueWrapper["find"]>, selector: string) {
+  el.findAll(selector).forEach((c, i) => {
+    vi.spyOn(c.element, "getBoundingClientRect").mockReturnValue({ top: i * 100, height: 100 } as DOMRect);
+  });
+}
+
+// ranked is the test board with these ranks on its tickets.
+function ranked(ranks: Record<string, number>) {
+  const b = testBoard();
+  return { ...b, tickets: b.tickets.map((t) => (t.id in ranks ? { ...t, rank: ranks[t.id] } : t)) };
 }
 
 const columnTitles = (wrapper: VueWrapper) =>
@@ -164,14 +180,16 @@ describe("moves", () => {
     vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { status: "done" })));
     const { wrapper } = await show("/board/1");
     await drag(wrapper, "SPD-1", wrapper.findAll(".column")[2]!);
-    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/move", { field: "status", from: "todo", to: "done" });
-    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-1 SPD-2");
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/place", {
+      from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" },
+      list: "column", after: "SPD-2", before: null,
+    });
+    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-2 SPD-1");
     expect(card(wrapper, "SPD-1").find(".moving").text()).toBe("moving…");
     expect(card(wrapper, "SPD-1").attributes("draggable")).toBe("false");
 
     reply.resolve(answer(200, { commit: "abc", pushed: true }));
     await flushPromises();
-    expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-1 SPD-2");
     expect(card(wrapper, "SPD-1").find(".moving").exists()).toBe(false);
     expect(card(wrapper, "SPD-1").attributes("draggable")).toBe("true");
   });
@@ -184,7 +202,10 @@ describe("moves", () => {
     const targets = wrapper.findAll(".sprint-target");
     expect(targets.map((t) => t.text())).toEqual(["Sprint 2", "Backlog"]);
     await drag(wrapper, "SPD-1", targets[1]!);
-    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/move", { field: "sprint", from: "1", to: "backlog" });
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/place", {
+      from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "backlog" },
+      list: "column", after: null, before: null,
+    });
     expect(card(wrapper, "SPD-1")).toBeUndefined();
 
     reply.resolve(answer(200, { commit: "abc", pushed: true }));
@@ -225,11 +246,77 @@ describe("moves", () => {
     expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 1", "Sprint 2", "Backlog"]);
   });
 
-  it("doesn't move a card onto the column it's in, or onto Unknown status", async () => {
+  it("doesn't move a card to where it already is, or onto Unknown status", async () => {
     const { wrapper } = await show("/board/1");
-    await drag(wrapper, "SPD-1", wrapper.findAll(".column")[0]!);
+    const todo = wrapper.findAll(".column")[0]!;
+    layOut(todo, ".card");
+    await drag(wrapper, "SPD-1", todo, 10);
+    await drag(wrapper, "SPD-1", todo, 120);
     await drag(wrapper, "SPD-1", wrapper.findAll(".column")[3]!);
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("orders a column by rank, with the tickets without a rank below, by ID", async () => {
+    board.value = ranked({ "SPD-10": 1 });
+    let { wrapper } = await show("/board/1");
+    expect(columnTitles(wrapper)[0]).toBe("todo2 · 3 pts: SPD-10 SPD-1");
+    board.value = testBoard();
+    ({ wrapper } = await show("/board/1"));
+    expect(columnTitles(wrapper)[0]).toBe("todo2 · 3 pts: SPD-1 SPD-10");
+  });
+
+  it("drags a card to a place in its column, showing it there while the move is in flight", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(post).mockReturnValue(reply.promise);
+    vi.mocked(api).mockResolvedValue(answer(200, ranked({ "SPD-1": 1, "SPD-10": 0.5 })));
+    board.value = ranked({ "SPD-1": 1, "SPD-10": 2 });
+    const { wrapper } = await show("/board/1");
+    const todo = wrapper.findAll(".column")[0]!;
+    layOut(todo, ".card");
+    await drag(wrapper, "SPD-10", todo, 10);
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-10/place", {
+      from: { status: "todo", sprint: "1", rank: 2 }, to: { status: "todo", sprint: "1" },
+      list: "column", after: null, before: "SPD-1",
+    });
+    expect(columnTitles(wrapper)[0]).toBe("todo2 · 3 pts: SPD-10 SPD-1");
+
+    reply.resolve(answer(200, { commit: "abc", pushed: true }));
+    await flushPromises();
+    expect(columnTitles(wrapper)[0]).toBe("todo2 · 3 pts: SPD-10 SPD-1");
+    expect(card(wrapper, "SPD-10").find(".moving").exists()).toBe(false);
+  });
+
+  it("draws a line where the drop would land, and none where the card already is", async () => {
+    const { wrapper } = await show("/board/1");
+    const todo = wrapper.findAll(".column")[0]!;
+    layOut(todo, ".card");
+    await card(wrapper, "SPD-10").trigger("dragstart");
+    await todo.trigger("dragover", { clientY: 10 });
+    expect(card(wrapper, "SPD-1").classes()).toContain("drop-above");
+    expect(todo.classes()).toContain("over");
+    await todo.trigger("dragover", { clientY: 120 });
+    expect(wrapper.findAll(".drop-above, .drop-below")).toHaveLength(0);
+    expect(todo.classes()).not.toContain("over");
+    const done = wrapper.findAll(".column")[2]!;
+    layOut(done, ".card");
+    await done.trigger("dragover", { clientY: 500 });
+    expect(card(wrapper, "SPD-2").classes()).toContain("drop-below");
+    await done.trigger("dragleave");
+    expect(wrapper.findAll(".drop-above, .drop-below")).toHaveLength(0);
+  });
+
+  it("places a card between the cards shown, on another column too", async () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    board.value = { ...testBoard(), tickets: [...testBoard().tickets, { ...testBoard().tickets[2]!, id: "SPD-5", path: "tickets/SPD-5.md", points: 1 }] };
+    const { wrapper } = await show("/board/1");
+    const done = wrapper.findAll(".column")[2]!;
+    layOut(done, ".card");
+    await drag(wrapper, "SPD-1", done, 120);
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/place", {
+      from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" },
+      list: "column", after: "SPD-2", before: "SPD-5",
+    });
+    expect(columnTitles(wrapper)[2]).toBe("done3 · 6 pts: SPD-2 SPD-1 SPD-5");
   });
 
   it("shows why a move failed on the board, until it's dismissed", async () => {
@@ -242,6 +329,68 @@ describe("moves", () => {
     expect(notice.text()).toContain("Couldn't move SPD-1: SPD-1 changed");
     await notice.find("button").trigger("click");
     expect(wrapper.find(".notices").exists()).toBe(false);
+  });
+});
+
+describe("ordering the backlog", () => {
+  // backlog has three tickets in the backlog, SPD-6 ranked.
+  function backlog() {
+    const b = testBoard();
+    const more = [{ id: "SPD-5" }, { id: "SPD-6", rank: 1 }].map((f) => ({ ...b.tickets[4]!, ...f, path: "tickets/" + f.id + ".md" }));
+    return { ...b, tickets: [...b.tickets, ...more] };
+  }
+  const rows = (w: VueWrapper) => w.findAll("tbody tr").map((r) => r.find(".id").text());
+  const row = (w: VueWrapper, id: string) => w.findAll("tbody tr").find((r) => r.find(".id").text() === id)!;
+
+  it("lists the backlog by rank, and all sprints by ID", async () => {
+    board.value = backlog();
+    let { wrapper } = await show("/backlog");
+    expect(rows(wrapper)).toEqual(["SPD-6", "SPD-4", "SPD-5"]);
+    ({ wrapper } = await show("/backlog?sprint=all"));
+    expect(rows(wrapper).slice(0, 2)).toEqual(["SPD-1", "SPD-2"]);
+  });
+
+  it("drags a row to a place in the backlog, across its statuses", async () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    board.value = backlog();
+    const { wrapper } = await show("/backlog");
+    const body = wrapper.find("tbody");
+    layOut(body, "tr");
+    await row(wrapper, "SPD-5").trigger("dragstart");
+    await body.trigger("dragover", { clientY: 10 });
+    expect(row(wrapper, "SPD-6").classes()).toContain("drop-above");
+    await body.trigger("drop", { clientY: 10 });
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-5/place", {
+      from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "backlog" },
+      list: "sprint", after: null, before: "SPD-6",
+    });
+    expect(rows(wrapper)).toEqual(["SPD-5", "SPD-6", "SPD-4"]);
+    expect(row(wrapper, "SPD-5").classes()).toContain("pending");
+    expect(row(wrapper, "SPD-5").attributes("draggable")).toBeUndefined();
+  });
+
+  it("only drags rows on the backlog's own list", async () => {
+    board.value = backlog();
+    let { wrapper } = await show("/backlog");
+    expect(row(wrapper, "SPD-5").attributes("draggable")).toBe("true");
+    ({ wrapper } = await show("/backlog?sprint=1"));
+    expect(row(wrapper, "SPD-1").attributes("draggable")).toBeUndefined();
+    ({ wrapper } = await show("/backlog?sprint=all"));
+    expect(row(wrapper, "SPD-5").attributes("draggable")).toBeUndefined();
+  });
+
+  it("shows why a move failed", async () => {
+    vi.mocked(post).mockResolvedValue(answer(409, { error: "SPD-5 changed" }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    board.value = backlog();
+    const { wrapper } = await show("/backlog");
+    const body = wrapper.find("tbody");
+    layOut(body, "tr");
+    await row(wrapper, "SPD-5").trigger("dragstart");
+    await body.trigger("drop", { clientY: 10 });
+    await flushPromises();
+    expect(wrapper.find(".notices .banner.error").text()).toContain("Couldn't move SPD-5: SPD-5 changed");
   });
 });
 
@@ -276,7 +425,10 @@ describe("changes in the clone not pushed yet", () => {
     vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true }));
     vi.mocked(api).mockResolvedValue(answer(200, localBoard()));
     await drag(wrapper, "SPD-2", wrapper.findAll(".column")[1]!);
-    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-2/move", { field: "status", from: "done", to: "in-progress" });
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-2/place", {
+      from: { status: "done", sprint: "1", rank: null }, to: { status: "in-progress", sprint: "1" },
+      list: "column", after: null, before: null,
+    });
   });
 
   it("says when the clone is on another branch, or can't be read", async () => {
@@ -404,7 +556,7 @@ describe("ticket page", () => {
     vi.mocked(post).mockReturnValue(reply.promise);
     vi.mocked(api).mockImplementation(async (path: string) =>
       path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1" })));
-    moveTicket(board.value!.tickets[1]!, "status", "done");
+    placeTicket(board.value!.tickets[1]!, { to: { status: "done", sprint: "1" }, list: "column", after: null, before: null });
     await show("/ticket/SPD-1");
     expect(vi.mocked(api).mock.calls.filter(([p]) => p === "/api/tickets/SPD-1")).toHaveLength(1);
     reply.resolve(answer(200, { ticket: { ...board.value!.tickets[1]!, status: "done" }, pushed: true }));

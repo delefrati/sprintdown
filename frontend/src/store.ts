@@ -1,7 +1,7 @@
 import { computed, effectScope, onScopeDispose, onUnmounted, reactive, ref, shallowRef, watch, type EffectScope } from "vue";
 import { api, post } from "./api";
-import { byID, ticketsByID } from "./tickets";
-import type { Board, History, Move, Ticket } from "./types";
+import { byID, byRank, ticketsByID } from "./tickets";
+import type { Board, History, Place, Ticket } from "./types";
 
 // WAIT_S is how long, in seconds, the page asks the server to hold its
 // request for the board until the board changes (Prefer: wait). The server
@@ -24,7 +24,7 @@ export const offline = ref("");
 
 // pending maps a ticket ID to its move in flight (see moves.ts). Every view
 // shows it over the server's data until the move is answered.
-export const pending = reactive(new Map<string, Move>());
+export const pending = reactive(new Map<string, Place>());
 
 // loadedBoard is the board for the views, which App shows only once it has
 // loaded.
@@ -43,7 +43,7 @@ function shown(tickets: Ticket[]): Ticket[] {
   if (!pending.size) return tickets;
   return tickets.map((t) => {
     const m = pending.get(t.id);
-    return m && serverIndex.value.get(t.id) === t ? { ...t, [m.field]: m.to } : t;
+    return m && serverIndex.value.get(t.id) === t ? { ...t, ...m.to } : t;
   });
 }
 
@@ -51,6 +51,22 @@ function shown(tickets: Ticket[]): Ticket[] {
 // the order, so it doesn't sort again.
 const serverSorted = computed(() => [...loadedBoard.value.tickets].sort(byID));
 export const sortedTickets = computed(() => shown(serverSorted.value));
+
+// inOrder is the tickets of one list, in its order: by rank, with each card in
+// flight where it was dropped, since its new rank isn't known yet.
+export function inOrder(tickets: Ticket[]): Ticket[] {
+  const list = [...tickets].sort(byRank);
+  for (const [id, m] of pending) {
+    const from = list.findIndex((t) => t.id === id);
+    const below = m.after ? list.findIndex((t) => t.id === m.after) : -1;
+    const above = m.before ? list.findIndex((t) => t.id === m.before) : -1;
+    if (from < 0 || (below < 0 && above < 0)) continue;
+    const [card] = list.splice(from, 1);
+    const anchor = list.findIndex((t) => t.id === (below >= 0 ? m.after : m.before));
+    list.splice(below >= 0 ? anchor + 1 : anchor, 0, card!);
+  }
+  return list;
+}
 
 // ticketIndex maps each ID to its ticket as shown.
 export const ticketIndex = computed(() =>

@@ -303,41 +303,75 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 		return code, res
 	}
 
-	// 3. Change exactly one line: the field's, or a new one.
-	path := filepath.Join(st.cfg.Repo, filepath.FromSlash(t.Path))
-	before, err := os.ReadFile(path)
-	if err != nil {
-		return fail(http.StatusInternalServerError, "%v", err)
+	// Steps 3 to 6.
+	msg := fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))
+	if c.field == "body" {
+		msg = id + ": edit the body"
 	}
-	after, err := tickets.EditField(before, c.field, c.to)
-	if err != nil {
-		return fail(http.StatusUnprocessableEntity, "%s: %v", t.Path, err)
-	}
-	if err := replaceFile(path, after); err != nil {
-		return fail(http.StatusInternalServerError, "%v", err)
-	}
-	undo := func() { _ = replaceFile(path, before) }
+	return s.apply(wt, st, id, c.noun, msg, []fileEdit{{t, []fieldChange{{c.field, c.to}}}})
+}
 
-	// 4. Run the checker on the changed file. Only problems the move adds stop
-	// it, so a ticket that already had one can still move.
-	added, err := problemsAdded(st, t.Path)
+// fieldChange is a field's new value, as EditField takes it.
+type fieldChange struct {
+	field string
+	to    any
+}
+
+// fileEdit is the changes to one ticket's file.
+type fileEdit struct {
+	t       *tickets.Ticket
+	changes []fieldChange
+}
+
+// apply runs a change's last steps, for one file or more, all in one commit:
+// change the lines, run the checker, commit, push. If any step stops it,
+// every file goes back as it was. st is what the first steps loaded.
+func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, edits []fileEdit) (int, moveResponse) {
+	// 3. Change exactly the lines asked for: each field's, or a new one.
+	var paths, rels []string
+	var saved [][]byte
+	undo := func() {
+		for i, before := range saved {
+			_ = replaceFile(paths[i], before)
+		}
+	}
+	for _, e := range edits {
+		path := filepath.Join(st.cfg.Repo, filepath.FromSlash(e.t.Path))
+		before, err := os.ReadFile(path)
+		if err != nil {
+			undo()
+			return fail(http.StatusInternalServerError, "%v", err)
+		}
+		after := before
+		for _, c := range e.changes {
+			if after, err = tickets.EditField(after, c.field, c.to); err != nil {
+				undo()
+				return fail(http.StatusUnprocessableEntity, "%s: %v", e.t.Path, err)
+			}
+		}
+		if err := replaceFile(path, after); err != nil {
+			undo()
+			return fail(http.StatusInternalServerError, "%v", err)
+		}
+		paths, rels, saved = append(paths, path), append(rels, e.t.Path), append(saved, before)
+	}
+
+	// 4. Run the checker on the changed files. Only problems the change adds
+	// stop it, so a ticket that already had one can still move.
+	added, err := problemsAdded(st, rels...)
 	if err != nil {
 		undo()
-		return fail(http.StatusInternalServerError, "can't check the %s: %v", c.noun, err)
+		return fail(http.StatusInternalServerError, "can't check the %s: %v", noun, err)
 	}
 	if len(added) > 0 {
 		undo()
-		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", id, c.noun)
+		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", id, noun)
 		res.Problems = added
 		return code, res
 	}
 
 	// 5. Commit as the user.
-	msg := fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))
-	if c.field == "body" {
-		msg = id + ": edit the body"
-	}
-	if err := wt.Commit(path, msg); err != nil {
+	if err := wt.CommitFiles(paths, msg); err != nil {
 		undo()
 		return fail(http.StatusBadGateway, "can't commit: %v", err)
 	}
@@ -347,7 +381,7 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 		head, _ := wt.Head()
 		return s.answer(id, http.StatusOK, moveResponse{Commit: head})
 	}
-	return s.publish(wt, st, t.Path, id, c)
+	return s.publish(wt, st, rels, id, noun, edits)
 }
 
 // pullAndLoad is a change's first step: pull, with pull, then load the
@@ -378,23 +412,23 @@ func (s *Server) pullAndLoad(wt *worktree.Worktree, id string, pull func() error
 	return st, 0, moveResponse{}
 }
 
-// problemsAdded runs the checker after a change to the file at rel, and
+// problemsAdded runs the checker after a change to the files at rels, and
 // returns the problems the change adds there.
-func problemsAdded(before *state, rel string) ([]tickets.Problem, error) {
+func problemsAdded(before *state, rels ...string) ([]tickets.Problem, error) {
 	after, err := loadState(before.cfg)
 	if err != nil {
 		return nil, err
 	}
-	return newProblems(before.problem, after.problem, rel), nil
+	return newProblems(before.problem, after.problem, rels...), nil
 }
 
 // publish pushes a committed move. If the push is rejected, it pulls, checks
 // the move again on top of what came in, and tries once more. A move that no
 // longer holds is set aside; a push that still fails keeps the commit, to go
 // out with the next move.
-func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, c change) (int, moveResponse) {
+func (s *Server) publish(wt *worktree.Worktree, before *state, rels []string, id, noun string, edits []fileEdit) (int, moveResponse) {
 	if err := s.tryPush(wt); err != nil {
-		changed := fmt.Sprintf("%s changed on the remote during the %s", id, c.noun)
+		changed := fmt.Sprintf("%s changed on the remote during the %s", id, noun)
 		switch perr := wt.Pull(); {
 		case errors.Is(perr, worktree.ErrConflict):
 			return s.setAside(wt, id, http.StatusConflict, changed, nil)
@@ -405,12 +439,12 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, 
 		if err != nil {
 			return s.unpushed(wt, id, err)
 		}
-		if t, ok := st.byID[id]; !ok || !reflect.DeepEqual(t.Value(c.field), c.to) {
+		if !stillHolds(st, edits) {
 			return s.setAside(wt, id, http.StatusConflict, changed, nil)
 		}
-		if added := newProblems(before.problem, st.problem, path); len(added) > 0 {
+		if added := newProblems(before.problem, st.problem, rels...); len(added) > 0 {
 			return s.setAside(wt, id, http.StatusUnprocessableEntity,
-				fmt.Sprintf("%s: with the remote's changes, the %s would break the ticket", id, c.noun), added)
+				fmt.Sprintf("%s: with the remote's changes, the %s would break the ticket", id, noun), added)
 		}
 		if n, err := wt.Unpushed(); err == nil && n == 0 {
 			// The rebase dropped the commit: the remote already had the change.
@@ -422,6 +456,22 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, path, id string, 
 	}
 	head, _ := wt.Head()
 	return s.answer(id, http.StatusOK, moveResponse{Pushed: true, Commit: head})
+}
+
+// stillHolds says whether every ticket in edits still has the values they set.
+func stillHolds(st *state, edits []fileEdit) bool {
+	for _, e := range edits {
+		t, ok := st.byID[e.t.ID]
+		if !ok {
+			return false
+		}
+		for _, c := range e.changes {
+			if !reflect.DeepEqual(t.Value(c.field), c.to) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Server) tryPush(wt *worktree.Worktree) error {
@@ -537,14 +587,14 @@ func (s *Server) refresh() (*state, error) {
 	return s.state, s.err
 }
 
-// newProblems returns the problems in path that are in after but not before.
+// newProblems returns the problems in paths that are in after but not before.
 // A problem's line isn't compared: removing a field's line moves the lines
 // after it, but not their problems.
-func newProblems(before, after []tickets.Problem, path string) []tickets.Problem {
+func newProblems(before, after []tickets.Problem, paths ...string) []tickets.Problem {
 	var added []tickets.Problem
 	for _, p := range after {
 		had := slices.ContainsFunc(before, func(b tickets.Problem) bool { return b.Path == p.Path && b.Msg == p.Msg })
-		if p.Path == path && !had {
+		if slices.Contains(paths, p.Path) && !had {
 			added = append(added, p)
 		}
 	}

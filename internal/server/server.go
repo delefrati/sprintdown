@@ -253,6 +253,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
+	mux.HandleFunc("POST /api/tickets/{id}/place", s.handlePlace)
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
 	mux.HandleFunc("POST /api/push", s.handlePush)
@@ -354,6 +355,7 @@ type ticketJSON struct {
 	Points    *float64       `json:"points"`
 	Epic      string         `json:"epic"`
 	DependsOn []string       `json:"depends_on"`
+	Rank      *float64       `json:"rank"`
 	Extra     map[string]any `json:"extra"`
 	Body      string         `json:"body,omitempty"` // for search on /api/board
 	// Local is set when the ticket shows as the user's clone has it, which
@@ -512,7 +514,7 @@ func toJSON(t tickets.Ticket) ticketJSON {
 	return ticketJSON{
 		ID: t.ID, Path: t.Path, Title: t.Title, Status: t.Status, Sprint: t.Sprint,
 		Owner: t.Owner, Points: t.Points, Epic: t.Epic, DependsOn: deps,
-		Extra: extra, Body: t.Body,
+		Rank: t.Rank, Extra: extra, Body: t.Body,
 	}
 }
 

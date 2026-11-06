@@ -1,12 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, post } from "./api";
-import { moveTicket, notices } from "./moves";
-import { board, NO_TOKEN, offline, pending, sortedTickets, ticketIndex } from "./store";
+import { dropClass, notices, placeTicket, slotAt } from "./moves";
+import { board, inOrder, NO_TOKEN, offline, pending, sortedTickets, ticketIndex } from "./store";
 import { answer, boardWith, deferred, testBoard, ticket } from "./testdata";
+import { byRank } from "./tickets";
+import type { Field, Ticket } from "./types";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
 const shown = (id: string) => ticketIndex.value.get(id)!;
+
+// moveTicket drops t on a status or a sprint, with no place chosen.
+function moveTicket(t: Ticket, field: Field, to: string) {
+  return placeTicket(t, { to: { status: t.status, sprint: t.sprint, [field]: to }, list: "column", after: null, before: null });
+}
 
 beforeEach(() => {
   board.value = testBoard();
@@ -23,7 +30,10 @@ describe("moveTicket", () => {
     vi.mocked(post).mockReturnValue(reply.promise);
     vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { sprint: "backlog" })));
     const moving = moveTicket(shown("SPD-1"), "sprint", "backlog");
-    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/move", { field: "sprint", from: "1", to: "backlog" });
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/place", {
+      from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "backlog" },
+      list: "column", after: null, before: null,
+    });
     expect(shown("SPD-1").sprint).toBe("backlog");
     expect(sortedTickets.value.filter((t) => t.sprint === "backlog").map((t) => t.id)).toEqual(["SPD-1", "SPD-4"]);
 
@@ -35,11 +45,10 @@ describe("moveTicket", () => {
     expect(notices.size).toBe(0);
   });
 
-  it("doesn't move a ticket again while its move is in flight, or to where it is", async () => {
+  it("doesn't move a ticket again while its move is in flight", async () => {
     vi.mocked(post).mockReturnValue(new Promise(() => {}));
     moveTicket(shown("SPD-1"), "sprint", "2");
     moveTicket(shown("SPD-1"), "sprint", "backlog");
-    moveTicket(shown("SPD-2"), "status", "done");
     expect(post).toHaveBeenCalledTimes(1);
   });
 
@@ -106,5 +115,73 @@ describe("moveTicket", () => {
     moveTicket(shown("SPD-1"), "status", "done");
     expect(sortedTickets.value.filter((t) => t.id === "SPD-1").map((t) => t.path + " " + t.status))
       .toEqual(["tickets/SPD-1.md done", "tickets/copy.md todo"]);
+  });
+});
+
+describe("byRank", () => {
+  it("puts ranked tickets first, lowest first, then the rest by ID, and ties by ID", () => {
+    const list = [
+      ticket({ id: "SPD-10" }), ticket({ id: "SPD-2", rank: null }), ticket({ id: "SPD-9", rank: 2 }),
+      ticket({ id: "SPD-8", rank: 1 }), ticket({ id: "SPD-4", rank: 1 }), ticket({ id: "SPD-7", rank: -0.5 }),
+    ];
+    expect(list.sort(byRank).map((t) => t.id)).toEqual(["SPD-7", "SPD-4", "SPD-8", "SPD-9", "SPD-2", "SPD-10"]);
+  });
+});
+
+describe("inOrder", () => {
+  const list = () => [ticket({ id: "SPD-1", rank: 1 }), ticket({ id: "SPD-2", rank: 2 }), ticket({ id: "SPD-3", rank: 3 })];
+  const place = { to: { status: "todo", sprint: "1" }, list: "column" as const };
+  const ids = (ts: Ticket[]) => ts.map((t) => t.id);
+
+  it("shows a card in flight where it was dropped", () => {
+    pending.set("SPD-3", { ...place, after: "SPD-1", before: "SPD-2" });
+    expect(ids(inOrder(list()))).toEqual(["SPD-1", "SPD-3", "SPD-2"]);
+    pending.set("SPD-3", { ...place, after: null, before: "SPD-1" });
+    expect(ids(inOrder(list()))).toEqual(["SPD-3", "SPD-1", "SPD-2"]);
+    pending.set("SPD-1", { ...place, after: "SPD-2", before: null });
+    pending.delete("SPD-3");
+    expect(ids(inOrder(list()))).toEqual(["SPD-2", "SPD-1", "SPD-3"]);
+  });
+
+  it("leaves a card in flight in rank order when no place was chosen, or its neighbours aren't there", () => {
+    pending.set("SPD-1", { ...place, after: null, before: null });
+    expect(ids(inOrder(list()))).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
+    pending.set("SPD-1", { ...place, after: "SPD-99", before: null });
+    expect(ids(inOrder(list()))).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
+  });
+});
+
+describe("slotAt", () => {
+  const list = [ticket({ id: "SPD-1" }), ticket({ id: "SPD-2" }), ticket({ id: "SPD-3" })];
+  const dragged = ticket({ id: "SPD-9" });
+  const mids = [10, 30, 50];
+
+  it("finds the cards above and below a height", () => {
+    expect(slotAt(list, mids, 0, dragged)).toEqual({ index: 0, after: null, before: "SPD-1" });
+    expect(slotAt(list, mids, 20, dragged)).toEqual({ index: 1, after: "SPD-1", before: "SPD-2" });
+    expect(slotAt(list, mids, 60, dragged)).toEqual({ index: 3, after: "SPD-3", before: null });
+    expect(slotAt([], [], 60, dragged)).toEqual({ index: 0, after: null, before: null });
+  });
+
+  it("is null right above and right below the dragged card, where it already is", () => {
+    expect(slotAt(list, mids, 20, list[1]!)).toBeNull();
+    expect(slotAt(list, mids, 40, list[1]!)).toBeNull();
+    expect(slotAt(list, mids, 0, list[1]!)).toEqual({ index: 0, after: null, before: "SPD-1" });
+  });
+
+  it("leaves out the dragged card and cards the server may not have as neighbours", () => {
+    const held = [ticket({ id: "SPD-1" }), ticket({ id: "SPD-2", local: { remote: null } }), ticket({ id: "" , path: "tickets/x.md"}), ticket({ id: "SPD-3" })];
+    expect(slotAt(held, [10, 30, 50, 70], 40, dragged)).toEqual({ index: 2, after: "SPD-1", before: "SPD-3" });
+    expect(slotAt(list, mids, 60, list[0]!)).toEqual({ index: 3, after: "SPD-3", before: null });
+  });
+});
+
+describe("dropClass", () => {
+  it("draws the line above the card at the slot, or below the last one", () => {
+    expect(dropClass(1, 1, 3)).toBe("drop-above");
+    expect(dropClass(1, 0, 3)).toBeUndefined();
+    expect(dropClass(3, 2, 3)).toBe("drop-below");
+    expect(dropClass(3, 1, 3)).toBeUndefined();
+    expect(dropClass(-1, 0, 3)).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
-import { dragging, startDrag } from "../moves";
+import { dragging, onDragStart } from "../moves";
 import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
 import { heldText, isDone, localText, ticketPath, waitingOn } from "../tickets";
@@ -24,22 +24,12 @@ const LOCAL_TITLE = "Changed in your clone, not pushed yet: it can't move until 
 // local says how the user's clone has the ticket, when that isn't pushed.
 const local = computed(() => localText(ticket, loadedBoard.value.local?.remote));
 const held = computed(() => heldText(ticket));
-
-// start runs only for a draggable card.
-function start(e: DragEvent) {
-  if (!startDrag(ticket)) {
-    e.preventDefault();
-    return;
-  }
-  e.dataTransfer?.setData("text/plain", ticket.id); // Firefox won't start a drag without data
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-}
 </script>
 
 <template>
   <RouterLink class="card" :class="{ pending: moving, local: !!local }" :to="ticketPath(ticket.id)"
     :draggable="movable ? 'true' : 'false'" :title="local ? LOCAL_TITLE : undefined"
-    @dragstart="start" @dragend="dragging = null">
+    @dragstart="onDragStart($event, ticket)" @dragend="dragging = null">
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>
     <div class="card-meta">

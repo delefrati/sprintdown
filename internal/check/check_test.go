@@ -320,3 +320,15 @@ func TestSprintdownDocsPasses(t *testing.T) {
 		t.Errorf("sprintdown-docs has problems:\n%s", lines(ps))
 	}
 }
+
+func TestRankMustBeANumber(t *testing.T) {
+	r := newRepo(t)
+	good, bad := ok("SPD-1"), ok("SPD-2")
+	good.Extra = []string{"rank: 1.5"}
+	bad.Extra = []string{"rank: soon"}
+	r.Ticket(good).Ticket(bad).Ticket(ok("SPD-3"))
+	problems := run(t, r.Dir)
+	if len(problems) != 1 || problems[0].Path != "tickets/SPD-2.md" || !strings.Contains(problems[0].Msg, `rank must be a number, got "soon"`) {
+		t.Errorf("problems: %v", problems)
+	}
+}
