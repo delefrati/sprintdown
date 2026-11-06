@@ -119,7 +119,8 @@ URL, so a reload or a shared link keeps it.
 Drag a card to another column to change its status, or onto a sprint above the columns,
 including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.
 If the ticket changed meanwhile, or the push fails, the board says so and shows the ticket as
-it is now. `--no-push` keeps the commits local.
+it is now (see [When there's a conflict](#when-theres-a-conflict)). `--no-push` keeps the commits
+local.
 
 Drag a card to a place in its column or the backlog to put it in order. The place is kept in the
 ticket's `rank` field, which agents can edit too.
@@ -140,6 +141,55 @@ It listens on 127.0.0.1 only and rejects requests from other sites. The URL it p
 carries a token, and the API answers only requests that carry it. The token is kept across
 restarts, readable only by you, so an open page keeps working; `--new-token` makes a new one.
 `sprintdown token` prints it.
+
+## When there's a conflict
+
+sprintdown never merges a conflict for you. It stops, says why, and leaves your clone as it was.
+What happens depends on where the conflict shows up:
+
+- **The ticket changed since the page loaded it.** Nothing is committed, and the board says what
+  changed and shows the ticket as it is now. For a body edit, the page shows both versions, and
+  saving again replaces the newer one. When you move several cards and one conflicts, none move.
+- **The ticket has changes in your clone that aren't pushed.** It can't be moved or edited until
+  you push or discard them.
+- **Someone pushed during your move.** sprintdown pulls, checks the move again on top of what came
+  in, and pushes once more. If the remote already has the same change, the move is done. If the
+  move no longer holds, its commits are set aside (see below). If the pull or the second push
+  fails, for example offline, the commit stays and goes out with the next move.
+- **Commits not pushed earlier no longer apply.** They're set aside, on startup, on a background
+  pull, or at the start of a move. A move that finds this doesn't go ahead, so look at the board
+  and make it again.
+- **Sync hits a conflict in your clone.** The rebase is aborted, so the clone is back where it was.
+  The board names the ticket and gives the commands to do it by hand.
+
+### Commits set aside
+
+Setting aside keeps every commit sprintdown hasn't pushed, not only the one that conflicts, under
+a ref named `refs/sprintdown/unpushed/<time>-<hash>`. sprintdown's worktree then goes back to the
+remote's branch, so later pulls and moves work. Your own checkout isn't touched. The ref is in your
+clone's repo, it isn't pushed, and sprintdown never deletes it.
+
+Where you hear about it depends on when it happened:
+
+- **During a move:** the error on the board names the ref.
+- **On startup or a background pull:** only `serve`'s output names it, and the board shows nothing.
+  With `serve.sh`, that output is in `.cache/serve.log`, which starts over on each restart. The
+  first command below lists the refs either way.
+
+There's no button to bring the commits back. To do it by hand in your clone, with your own remote,
+branch and ref in place of these:
+
+```sh
+git for-each-ref refs/sprintdown/unpushed   # list the refs
+git log origin/main..<ref>                  # see the commits it keeps
+git pull --ff-only                          # your branch has to be level with the remote first
+git cherry-pick origin/main..<ref>          # apply them, oldest first
+```
+
+If a commit conflicts, fix the file and run `git add <file>`, then `git cherry-pick --continue`.
+If the remote's version is the right one, run `git cherry-pick --skip`. Then run `git push`. Once
+you have what you need, or if you don't want the commits, delete the ref with
+`git update-ref -d <ref>`.
 
 ## Work on the page
 
