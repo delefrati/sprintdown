@@ -41,6 +41,19 @@ If you already have Node and Go installed, build the page with `npm ci && npm ru
 `frontend/`, then `go build -o bin/sprintdown ./cmd/sprintdown` and `go test ./...` work too.
 A binary built without the page still serves the API, and its page says to build it.
 
+## Download a release
+
+Each release has a binary for Linux, macOS and Windows, on amd64 and arm64, named
+`sprintdown-<version>-<os>-<arch>`, and a `SHA256SUMS` file to check them with. There's nothing
+else to install. Put it on your `PATH` as `sprintdown`, and on Linux and macOS run `chmod +x` on
+it. The macOS binaries aren't notarized, so one downloaded in a browser needs
+`xattr -d com.apple.quarantine sprintdown` first.
+
+To make a release, push a tag starting with `v`, such as `v0.1.0`. CI runs `./test.sh`, builds
+every binary with `./release.sh`, runs each one on its own platform with
+`scripts/smoke-test.sh`, and only then publishes the release. A tag with a dash in it, such as
+`v0.1.0-rc.1`, makes a prerelease.
+
 ## Show the board
 
 ```sh

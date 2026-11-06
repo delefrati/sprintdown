@@ -29,8 +29,6 @@ version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
 page_build
 
 mkdir -p bin
-go_docker -e GOOS="$goos" -e GOARCH="$goarch" -e CGO_ENABLED=0 -- \
-  go build -trimpath -ldflags "-s -w -X main.version=$version" \
-    -o "bin/sprintdown$ext" ./cmd/sprintdown
+go_binary "$goos" "$goarch" "$version" "bin/sprintdown$ext"
 
 echo "built bin/sprintdown$ext ($goos/$goarch, $version)"
