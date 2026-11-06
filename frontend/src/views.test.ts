@@ -22,11 +22,11 @@ function card(wrapper: VueWrapper, id: string) {
 }
 
 // show mounts the whole page at path, with the test board loaded.
-async function show(path: string) {
+async function show(path: string, attachTo?: Element) {
   const router = createAppRouter(createMemoryHistory());
   router.push(path);
   await router.isReady();
-  const wrapper = mount(App, { global: { plugins: [router] } });
+  const wrapper = mount(App, { global: { plugins: [router] }, attachTo });
   await flushPromises();
   return { wrapper, router };
 }
@@ -1471,7 +1471,7 @@ describe("selecting several cards", () => {
     board.value = cards();
     vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true }));
     vi.mocked(api).mockImplementation(async () => answer(200, board.value));
-    return show(path);
+    return show(path, document.body); // in the document, so clicks get to it
   }
 
   it("Ctrl or Cmd and click adds or removes a card, and doesn't open it", async () => {
@@ -1516,6 +1516,43 @@ describe("selecting several cards", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await flushPromises();
     expect(picks(wrapper)).toEqual([]);
+  });
+
+  describe("a click outside the cards", () => {
+    it("clears the selection", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-4");
+      await wrapper.find(".column h2").trigger("click");
+      expect(picks(wrapper)).toEqual([]);
+    });
+
+    it("leaves it with Ctrl, Cmd or Shift held", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      for (const key of ["ctrlKey", "metaKey", "shiftKey"]) await wrapper.find(".column h2").trigger("click", { [key]: true });
+      expect(picks(wrapper)).toEqual(["SPD-1"]);
+    });
+
+    it("isn't a click on a card or in the menu", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-2");
+      await card(wrapper, "SPD-2").trigger("contextmenu");
+      await menuItem(wrapper, "Move to the bottom").trigger("click");
+      await flushPromises();
+      expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2"]);
+    });
+
+    it("clears it on the Backlog page, where a click on a row doesn't", async () => {
+      const { wrapper } = await showCards("/backlog");
+      const row = wrapper.findAll("tbody tr").find((x) => x.find(".id").text() === "SPD-6")!;
+      await row.trigger("click", { ctrlKey: true });
+      await row.find("td:nth-child(2)").trigger("click");
+      expect(wrapper.findAll("tbody tr.selected").length).toBe(1);
+      await wrapper.find(".summary").trigger("click");
+      expect(wrapper.findAll("tbody tr.selected").length).toBe(0);
+    });
   });
 
   it("survives a poll, and a card a filter hides leaves it", async () => {

@@ -62,7 +62,8 @@ export function openMenu(e: MouseEvent, t: Ticket): void {
 // useSelection keeps the selection for a page while it's open. lists gets the
 // lists it shows: a card that leaves them, as when a filter hides it, leaves the
 // selection, unless it's only in flight. Esc closes the menu, or else clears the
-// selection.
+// selection, and so does a plain click outside the cards and the menu. With Ctrl,
+// Cmd or Shift held, a click that misses a card leaves the selection as it is.
 export function useSelection(lists: () => Ticket[][]): void {
   shownLists.value = lists;
   watch(() => [lists().flat().map((t) => t.id), pending.size] as const, ([ids]) => {
@@ -74,9 +75,17 @@ export function useSelection(lists: () => Ticket[][]): void {
     if (menu.value) menu.value = null;
     else clearSelection();
   };
-  onMounted(() => document.addEventListener("keydown", onKey));
+  const onClick = (e: MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!(e.target as Element).closest(".card, .tickets tbody tr, .selection-menu")) clearSelection();
+  };
+  onMounted(() => {
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onClick);
+  });
   onUnmounted(() => {
     document.removeEventListener("keydown", onKey);
+    document.removeEventListener("click", onClick);
     // The next page has already set up by now, when it's one with a selection too.
     if (shownLists.value === lists) shownLists.value = () => [];
     menu.value = null;
