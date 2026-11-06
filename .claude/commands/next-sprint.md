@@ -16,10 +16,12 @@ given, they're the goal of the sprint.
   2. Then look in its direct subfolders and in its sibling folders.
   3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
-- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
-  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
-  folder. Tickets and code may also share one repo.
-- **Rules:** read the `CLAUDE.md` of both repos and follow them for the rest of this command.
+- **Code repos:** the ones named in the tickets repo's `CLAUDE.md` or `README.md`, usually
+  one, or several with what each one holds. If they don't name any and the tickets repo is
+  called `<name>-docs`, use the sibling `<name>` folder. Tickets and code may also share one
+  repo.
+- **Rules:** read the `CLAUDE.md` of the tickets repo and of each code repo, and follow them
+  for the rest of this command.
 
 ## 2. Load the board
 

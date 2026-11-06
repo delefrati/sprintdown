@@ -188,6 +188,13 @@ They all follow the order you set by dragging cards on the board: ready tickets 
 come first, lowest rank first, and those without one follow, the ones others depend on first.
 A rank doesn't make a blocked ticket ready.
 
+One tickets repo can hold the work for several code repos. Name them in its `CLAUDE.md` or
+`README.md`, with what each one holds, and give a ticket `repos: [shop-api, shop-web]` to say
+where its work goes. `/next` works in those repos and follows their `CLAUDE.md` files, runs each
+one's checks, and proposes a commit for each, with the ticket's `done` commit landing last. It
+asks when a ticket has no `repos` field or names a repo that isn't listed. `/whats-next` checks
+every repo for loose ends. A project with one code repo needs none of this.
+
 They work in sessions opened in this repo. To have them in every project, link them into
 your user commands folder:
 

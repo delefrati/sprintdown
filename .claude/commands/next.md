@@ -15,10 +15,12 @@ This works with any project whose tickets are in sprintdown's format.
   2. Then look in its direct subfolders and in its sibling folders.
   3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
-- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
-  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
-  folder. Otherwise ask. Tickets and code may also share one repo.
-- **Rules:** read the `CLAUDE.md` of both repos and follow them for the rest of this command.
+- **Code repos:** the ones named in the tickets repo's `CLAUDE.md` or `README.md`, usually
+  one, or several with what each one holds. If they don't name any and the tickets repo is
+  called `<name>-docs`, use the sibling `<name>` folder. Otherwise ask. Tickets and code may
+  also share one repo.
+- **Rules:** read the `CLAUDE.md` of the tickets repo and follow it for the rest of this
+  command. Do the same for the code repo when there's one. With several, step 4 says which.
 
 ## 2. Load the board
 
@@ -69,11 +71,20 @@ Otherwise, pick in this order:
 
 ## 4. Present it
 
+**Which code repos:** a ticket's optional `repos` field, such as `repos: [shop-api, shop-web]`,
+names the code repos it works in, using the names from step 1.
+- With one code repo and no `repos` field, it works in that one.
+- With several code repos and no `repos` field, or with a name that isn't listed, ask which
+  ones before starting. Don't add the field to the ticket.
+- With several code repos, read the `CLAUDE.md` of the ones it works in and follow them for
+  the rest of this command.
+
 In a few lines, give:
 - the ID and title;
 - why this one was picked;
 - its "Done when";
-- which tickets it unblocks.
+- which tickets it unblocks;
+- the code repos it works in, when the project has several.
 
 Then move it to `in-progress` by editing only its `status:` line. Don't change anything
 else in the frontmatter.
@@ -94,16 +105,22 @@ count from there:
   new ticket instead of building it.
 - **Unclear tickets:** if the ticket is unclear or conflicts with the docs, stop and ask
   before writing code.
-- **Where things go:** code goes in the code repo, with tests. Ticket files stay in the
-  tickets repo.
-- **Before calling it done:** run the checks the code repo's `CLAUDE.md` lists. If it lists
-  none, ask which checks to run.
+- **Where things go:** code goes in the code repos from step 4, with tests. Ticket files stay
+  in the tickets repo. If the work needs another code repo, say so and ask before changing it,
+  and follow its `CLAUDE.md` too.
+- **Before calling it done:** run the checks listed in the `CLAUDE.md` of each code repo you
+  changed. With just one code repo, run its checks whatever you changed. The ticket is done
+  only when all of them pass. If one lists none, ask which checks to run.
 
 ## 6. Finish
 
 When the ticket's "Done when" is met:
 1. Set its `status:` to `done`, again as a one-line edit.
-2. Show what changed in both repos and propose commit messages: `<ID>: <what>` for the
-   code, `<ID>: done` for the ticket.
+2. Show what changed in the tickets repo and in each code repo you changed, and propose commit
+   messages: `<ID>: <what>` for each code repo, `<ID>: done` for the ticket.
 3. **Wait for the user's go-ahead before these commits and pushes.** A go-ahead covers only
    the diff that was shown.
+4. **Land the code first:** commits in different repos can't land together, so commit and push
+   each code repo in turn, and the ticket's `<ID>: done` last. A repo has landed once its push
+   succeeds. If a commit or push fails, stop there, say which repos have landed and which
+   haven't, and leave the ticket's `done` uncommitted.

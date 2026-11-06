@@ -17,10 +17,10 @@ many candidates in each list instead of 5.
   2. Then look in its direct subfolders and in its sibling folders.
   3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
-- **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
-  don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
-  folder. If there's still none, skip the code repo checks in step 4. Tickets and code may
-  also share one repo.
+- **Code repos:** the ones named in the tickets repo's `CLAUDE.md` or `README.md`, usually
+  one, or several with what each one holds. If they don't name any and the tickets repo is
+  called `<name>-docs`, use the sibling `<name>` folder. If there's still none, skip the code
+  repo checks in step 4. Tickets and code may also share one repo.
 
 ## 2. Load the board
 
@@ -75,12 +75,14 @@ For each ticket, show its ID, title, points, status and owner, in a table.
 
 ## 4. Loose ends
 
-Check the tickets repo and the code repo with read-only git commands, such as `git status
---short` and `git log @{upstream}..HEAD --oneline`. Report:
+Check the tickets repo and every code repo with read-only git commands, such as `git status
+--short` and `git log @{upstream}..HEAD --oneline`. With several code repos, name the repo in
+what you report. Report:
 - uncommitted changes, and which ticket they look like they're for;
 - commits that haven't been pushed;
 - tickets set to a done status that haven't been committed;
-- tickets set to `in-progress` with no related change in the code repo.
+- tickets set to `in-progress` with no related change in the code repos named in their
+  optional `repos` field, or in any code repo when they have no such field.
 
 If a `sprintdown` binary is available, run `sprintdown check --config <its sprintdown.yml>`
 and report what it finds.
