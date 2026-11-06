@@ -21,3 +21,6 @@ coverage.*
 # the page: packages, and the build the server embeds
 /frontend/node_modules/
 /internal/server/web/dist/
+
+# the words scripts/check-words.sh looks for, which must never be committed
+/.forbidden-words

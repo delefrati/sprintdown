@@ -115,6 +115,22 @@ Prints one line per problem (file, line when known, and the reason) and exits 1 
 any. It exits 2 if it can't run, for example with a bad `.board.yml`. CI in a tickets repo can
 run it on every push.
 
+## Check for forbidden words
+
+Both repos are meant to be shareable, so on every push CI fails if a word on a forbidden list
+shows up: in a file, a file's name or anywhere in the history, as a change, a commit message or
+an author. Words match in any case, inside longer words too.
+
+The list itself is never committed:
+
+- **In CI:** it's the `FORBIDDEN_WORDS` secret, one word or phrase on a line, set in each repo
+  with `gh secret set FORBIDDEN_WORDS < .forbidden-words`. Without it, the check fails.
+- **On your machine:** put the same list in `.forbidden-words`, which git ignores, and run
+  `scripts/check-words.sh` before pushing. CI only catches a word after it's pushed.
+
+It prints where it found a word, never the word. A word in an older commit stays there until
+the history is rewritten, so the check keeps failing until then.
+
 ## Claude Code commands
 
 [.claude/commands/](.claude/commands/) has commands for working on any project whose

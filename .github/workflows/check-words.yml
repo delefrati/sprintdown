@@ -1,0 +1,18 @@
+# Fails if a word on the forbidden list shows up. See scripts/check-words.sh.
+# The list is the repo's FORBIDDEN_WORDS secret. A missing one fails too, so the
+# check can't pass by checking nothing.
+name: Check words
+on: push
+permissions:
+  contents: read
+jobs:
+  check-words:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history is checked
+          persist-credentials: false
+      - run: scripts/check-words.sh
+        env:
+          FORBIDDEN_WORDS: ${{ secrets.FORBIDDEN_WORDS }}
