@@ -1,11 +1,12 @@
 // Moves: dragging a card to a place in a list, or to another status or sprint.
 // The server edits the lines, commits and pushes (POST /api/tickets/{id}/place,
 // see design.md).
-import { reactive, shallowRef } from "vue";
+import { computed, reactive, shallowRef } from "vue";
 import { post } from "./api";
-import { board, NO_TOKEN, offline, pending, refreshBoard, setTicket } from "./store";
-import { heldText, localText } from "./tickets";
-import type { Place, Problem, Ticket } from "./types";
+import { selected, selectedTickets, type Sent } from "./selection";
+import { board, inOrder, NO_TOKEN, offline, pending, refreshBoard, setTicket, sortedTickets } from "./store";
+import { heldText, isCancelled, localText, ticketCount } from "./tickets";
+import type { Place, PlaceAll, Problem, Ticket } from "./types";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
 // made but isn't pushed yet.
@@ -91,19 +92,46 @@ export const notices = reactive(new Map<string, Notice>());
 // before the drop.
 export const dragging = shallowRef<Ticket | null>(null);
 
-// startDrag starts dragging t, unless the user's clone changed it and
-// hasn't pushed the change, since a move would race with that edit. It then
-// says why instead, and returns false.
-export function startDrag(t: Ticket): boolean {
-  if (t.local) {
-    notices.set(t.id, {
-      kind: "warn",
-      text: `Can't move ${t.id}: ` + whyHeld(t, "move"),
-    });
-    return false;
-  }
-  dragging.value = t;
+// dragged is every card a drag carries: the selection when the card grabbed is
+// in it, and else that card alone.
+export const dragged = computed((): Ticket[] => {
+  const t = dragging.value;
+  if (!t) return [];
+  return selected.has(t.id) && selectedTickets.value.length > 1 ? selectedTickets.value : [t];
+});
+
+// refuseHeld says why when the user's clone changed one of cards and hasn't
+// pushed the change, since a move would race with that edit. It returns whether
+// it did.
+export function refuseHeld(cards: Ticket[]): boolean {
+  const t = cards.find((c) => c.local);
+  if (!t) return false;
+  notices.set(t.id, {
+    kind: "warn",
+    text: `Can't move ${t.id}: ` + whyHeld(t, "move"),
+  });
   return true;
+}
+
+// startDrag starts dragging t, and the selection with it when it's in one,
+// unless a card can't move. It then says why instead, and returns false.
+export function startDrag(t: Ticket): boolean {
+  dragging.value = t;
+  if (!refuseHeld(dragged.value)) return true;
+  dragging.value = null;
+  return false;
+}
+
+// showCount makes a drag of several cards show how many instead of the one
+// grabbed. The browser copies the element as the drag starts.
+function showCount(e: DragEvent, n: number): void {
+  if (!e.dataTransfer?.setDragImage) return;
+  const el = document.createElement("div");
+  el.className = "drag-count";
+  el.textContent = ticketCount(n);
+  document.body.append(el);
+  e.dataTransfer.setDragImage(el, 0, 0);
+  setTimeout(() => el.remove());
 }
 
 // onDragStart is a draggable card's or row's dragstart.
@@ -114,6 +142,7 @@ export function onDragStart(e: DragEvent, t: Ticket): void {
   }
   e.dataTransfer?.setData("text/plain", t.id); // Firefox won't start a drag without data
   if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  if (dragged.value.length > 1) showCount(e, dragged.value.length);
 }
 
 // Slot is where a drop lands in a list: before the card at index, or at the
@@ -128,10 +157,19 @@ export interface Slot {
 // slotAt is the slot for a drop at height y, given the height of the middle of
 // each card in list. It's null where the dragged card already is.
 export function slotAt(list: Ticket[], middles: number[], y: number, dragged: Ticket): Slot | null {
+  return slotForAll(list, middles, y, [dragged]);
+}
+
+// slotForAll is slotAt for several cards, which land together. It's null where
+// they already are, side by side in that order.
+export function slotForAll(list: Ticket[], middles: number[], y: number, cards: Ticket[]): Slot | null {
   const below = middles.findIndex((m) => y < m);
   const index = below < 0 ? list.length : below;
-  if (list[index - 1]?.path === dragged.path || list[index]?.path === dragged.path) return null;
-  const anchor = (t: Ticket) => !!t.id && !t.local && t.path !== dragged.path;
+  const paths = new Set(cards.map((c) => c.path));
+  const first = list.findIndex((t) => t.path === cards[0]!.path);
+  const together = first >= 0 && cards.every((c, i) => list[first + i]?.path === c.path);
+  if (together && index >= first && index <= first + cards.length) return null;
+  const anchor = (t: Ticket) => !!t.id && !t.local && !paths.has(t.path);
   return {
     index,
     after: list.slice(0, index).filter(anchor).at(-1)?.id ?? null,
@@ -169,5 +207,52 @@ export async function placeTicket(t: Ticket, place: Place): Promise<void> {
     if (notice) notices.set(id, notice);
   } finally {
     pending.delete(id);
+  }
+}
+
+// inFlight is where each card shows while they're in flight: the first by the
+// neighbours the page knows, and the others right below it, in order.
+function inFlight(sent: Sent[], where: PlaceAll): Map<string, Place> {
+  const out = new Map<string, Place>();
+  const ids = new Set(sent.map((c) => c.ticket.id));
+  const last = new Map<string, string>();
+  for (const { ticket, to } of sent) {
+    const key = where.list === "sprint" ? to.sprint : to.sprint + "/" + to.status;
+    const prev = last.get(key);
+    let after = where.after ?? null, before = where.before ?? null;
+    if (prev) {
+      after = prev;
+      before = null;
+    } else if (where.at) {
+      const others = inOrder(sortedTickets.value.filter((t) => t.sprint === to.sprint
+        && (where.list === "sprint" || t.status === to.status)
+        && !ids.has(t.id) && !isCancelled(board.value!, t.status)));
+      after = where.at === "bottom" ? others.at(-1)?.id ?? null : null;
+      before = where.at === "top" ? others[0]?.id ?? null : null;
+    }
+    out.set(ticket.id, { to, list: where.list, after, before });
+    last.set(key, ticket.id);
+  }
+  return out;
+}
+
+// placeTickets puts several cards in their lists together, in one commit. Nothing
+// is sent while one of them can't move: its clone changed it, or its last move
+// hasn't been answered yet. Every view shows them there while it's in flight.
+export async function placeTickets(sent: Sent[], where: PlaceAll): Promise<void> {
+  const cards = sent.map((c) => c.ticket);
+  if (!cards.length || cards.some((t) => !t.id || pending.has(t.id)) || refuseHeld(cards)) return;
+  const label = cards.map((t) => t.id).join(", ");
+  for (const t of cards) notices.delete(t.id);
+  for (const [id, place] of inFlight(sent, where)) pending.set(id, place);
+  try {
+    const body = {
+      ...where,
+      cards: sent.map(({ ticket: t, to }) => ({ id: t.id, from: { status: t.status, sprint: t.sprint, rank: t.rank ?? null }, to })),
+    };
+    const notice = await postChange("/api/tickets/place", body, { failed: `Couldn't move ${label}`, done: `Moved ${label}` });
+    if (notice) notices.set(cards[0]!.id, notice);
+  } finally {
+    for (const t of cards) pending.delete(t.id);
   }
 }

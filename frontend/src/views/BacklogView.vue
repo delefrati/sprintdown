@@ -3,7 +3,9 @@ import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter, type LocationQueryRaw } from "vue-router";
 import MoveNotices from "../components/MoveNotices.vue";
 import StatusTag from "../components/StatusTag.vue";
-import { dragging, dropClass, middles, onDragStart, placeTicket, slotAt } from "../moves";
+import SelectionMenu from "../components/SelectionMenu.vue";
+import { dragged, dragging, dropClass, middles, onDragStart, placeTicket, placeTickets, slotForAll } from "../moves";
+import { openMenu, selectClick, selected, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
@@ -93,17 +95,29 @@ const results = computed(() => {
 const orderable = computed(() => f.value.sprint === "backlog");
 const canDrag = (t: Ticket) => orderable.value && !!t.id && !pending.has(t.id) && !isCancelled(b.value, t.status);
 
+// Only rows that can be dragged can be selected.
+const selectable = computed(() => (orderable.value ? results.value.filter((t) => !isCancelled(b.value, t.status)) : []));
+useSelection(() => [selectable.value]);
+const canSelect = (t: Ticket) => selectable.value.includes(t);
+
+function rowClick(e: MouseEvent, t: Ticket) {
+  if (canSelect(t)) selectClick(e, t, selectable.value);
+}
+
+function rowMenu(e: MouseEvent, t: Ticket) {
+  if (canSelect(t)) openMenu(e, t);
+}
+
 // line is where in the list a drop would land, -1 for nowhere.
 const line = ref(-1);
 
-function slotFor(e: DragEvent, t: Ticket) {
-  return slotAt(results.value, middles(e.currentTarget as Element, "tr"), e.clientY, t);
+function slotFor(e: DragEvent, cards: Ticket[]) {
+  return slotForAll(results.value, middles(e.currentTarget as Element, "tr"), e.clientY, cards);
 }
 
 function dragOver(e: DragEvent) {
-  const t = dragging.value;
-  if (!t || !orderable.value) return;
-  const slot = slotFor(e, t);
+  if (!dragging.value || !orderable.value) return;
+  const slot = slotFor(e, dragged.value);
   line.value = slot ? slot.index : -1;
   if (!slot) return;
   e.preventDefault();
@@ -118,12 +132,18 @@ function dragLeave(e: DragEvent) {
 function drop(e: DragEvent) {
   const t = dragging.value;
   if (!t || !orderable.value) return;
-  const slot = slotFor(e, t);
+  const cards = dragged.value;
+  const slot = slotFor(e, cards);
   e.preventDefault();
   dragging.value = null;
   line.value = -1;
   if (!slot) return;
-  placeTicket(t, { to: { status: t.status, sprint: t.sprint }, list: "sprint", after: slot.after, before: slot.before });
+  if (cards.length === 1) {
+    placeTicket(t, { to: { status: t.status, sprint: t.sprint }, list: "sprint", after: slot.after, before: slot.before });
+  } else {
+    const sent = cards.map((c) => ({ ticket: c, to: { status: c.status, sprint: c.sprint } }));
+    placeTickets(sent, { list: "sprint", after: slot.after, before: slot.before });
+  }
 }
 
 function dragEnd() {
@@ -154,8 +174,9 @@ function dragEnd() {
     </thead>
     <tbody @dragover="dragOver" @dragleave="dragLeave" @drop="drop">
       <template v-if="results.length">
-        <tr v-for="(t, i) in results" :key="t.path" :class="[dropClass(line, i, results.length), { pending: pending.has(t.id) }]"
-          :draggable="canDrag(t) ? 'true' : undefined" @dragstart="onDragStart($event, t)" @dragend="dragEnd">
+        <tr v-for="(t, i) in results" :key="t.path" :class="[dropClass(line, i, results.length), { pending: pending.has(t.id), selected: selected.has(t.id) }]"
+          :draggable="canDrag(t) ? 'true' : undefined" @click="rowClick($event, t)" @contextmenu="rowMenu($event, t)"
+          @dragstart="onDragStart($event, t)" @dragend="dragEnd">
           <td class="id">
             <RouterLink v-if="t.id" :to="ticketPath(t.id)">{{ t.id }}</RouterLink>
             <template v-else>{{ t.path }}</template>
@@ -174,4 +195,5 @@ function dragEnd() {
       <tr v-else><td colspan="8" class="empty">No tickets match these filters</td></tr>
     </tbody>
   </table>
+  <SelectionMenu list="sprint" />
 </template>

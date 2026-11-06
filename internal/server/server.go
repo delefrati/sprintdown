@@ -285,6 +285,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets/{id}/place", s.handlePlace)
+	mux.HandleFunc("POST /api/tickets/place", s.handlePlaceAll)
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
 	mux.HandleFunc("POST /api/push", s.handlePush)

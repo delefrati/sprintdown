@@ -23,37 +23,59 @@ import (
 // The page sends neighbours rather than a rank, so the server works the rank
 // out from the tickets as they are after the pull.
 type placeRequest struct {
-	From struct {
-		Status string   `json:"status"`
-		Sprint string   `json:"sprint"`
-		Rank   *float64 `json:"rank"`
-	} `json:"from"`
-	To struct {
-		Status string `json:"status"`
-		Sprint string `json:"sprint"`
-	} `json:"to"`
-	List   string `json:"list"`
-	After  string `json:"after"`
-	Before string `json:"before"`
+	From   placeFrom `json:"from"`
+	To     placeTo   `json:"to"`
+	List   string    `json:"list"`
+	After  string    `json:"after"`
+	Before string    `json:"before"`
+}
+
+// placeFrom is a ticket as the page showed it.
+type placeFrom struct {
+	Status string   `json:"status"`
+	Sprint string   `json:"sprint"`
+	Rank   *float64 `json:"rank"`
+}
+
+// placeTo is the status and sprint a ticket has after a drop.
+type placeTo struct {
+	Status string `json:"status"`
+	Sprint string `json:"sprint"`
+}
+
+// checkList checks a request's list.
+func checkList(list string) error {
+	if list != "column" && list != "sprint" {
+		return fmt.Errorf(`list must be "column" or "sprint", not %q`, list)
+	}
+	return nil
+}
+
+// checkCard reads a card's values as Ticket.Fields has them.
+func checkCard(from *placeFrom, to *placeTo) error {
+	if to.Status == "" || to.Sprint == "" {
+		return fmt.Errorf("to must have a status and a sprint")
+	}
+	if strings.ContainsAny(to.Status, "\r\n") {
+		return fmt.Errorf("status must be a single line, not %q", to.Status)
+	}
+	sprint, err := tickets.Normalize("sprint", to.Sprint)
+	if err != nil {
+		return err
+	}
+	to.Sprint = sprint.(string)
+	from.Sprint = tickets.NormalizeSprint(from.Sprint)
+	return nil
 }
 
 // check reads the request's values as Ticket.Fields has them.
 func (req *placeRequest) check(id string) error {
-	if req.List != "column" && req.List != "sprint" {
-		return fmt.Errorf(`list must be "column" or "sprint", not %q`, req.List)
-	}
-	if req.To.Status == "" || req.To.Sprint == "" {
-		return fmt.Errorf("to must have a status and a sprint")
-	}
-	if strings.ContainsAny(req.To.Status, "\r\n") {
-		return fmt.Errorf("status must be a single line, not %q", req.To.Status)
-	}
-	sprint, err := tickets.Normalize("sprint", req.To.Sprint)
-	if err != nil {
+	if err := checkList(req.List); err != nil {
 		return err
 	}
-	req.To.Sprint = sprint.(string)
-	req.From.Sprint = tickets.NormalizeSprint(req.From.Sprint)
+	if err := checkCard(&req.From, &req.To); err != nil {
+		return err
+	}
 	if req.After == id || req.Before == id {
 		return fmt.Errorf("%s can't be its own neighbour", id)
 	}
@@ -109,19 +131,16 @@ func (s *Server) place(wt *worktree.Worktree, id string, req placeRequest) (int,
 		res.Ticket = ticketPtr(t)
 		return code, res
 	}
-	for _, shown := range []fieldChange{
-		{"status", orNil(req.From.Status)},
-		{"sprint", orNil(req.From.Sprint)},
-		{"rank", rankValue(req.From.Rank)},
-	} {
-		if now := t.Value(shown.field); !reflect.DeepEqual(now, shown.to) {
-			return conflict("%s changed: its %s is %s now, not %s", id, shown.field, show(now), show(shown.to))
-		}
+	if why := changedFrom(t, req.From); why != "" {
+		return conflict("%s", why)
 	}
-	list := placeList(st, t, req)
-	at, why := placeIndex(list, t, req)
+	list := placeList(st, []*tickets.Ticket{t}, req.List, req.To)
+	at, chosen, why := placeIndex(list, req.After, req.Before)
 	if why != "" {
 		return conflict("%s can't go there: %s. Look at the list again", id, why)
+	}
+	if !chosen {
+		at = tickets.BelowRanked(list, t)
 	}
 
 	// What to change: the ticket's own lines, then any other ticket's rank.
@@ -165,6 +184,20 @@ func (s *Server) place(wt *worktree.Worktree, id string, req placeRequest) (int,
 	return s.apply(wt, st, id, "move", id+": "+strings.Join(words, ", "), edits)
 }
 
+// changedFrom says how t isn't what the page showed, or "" when it is.
+func changedFrom(t *tickets.Ticket, from placeFrom) string {
+	for _, shown := range []fieldChange{
+		{"status", orNil(from.Status)},
+		{"sprint", orNil(from.Sprint)},
+		{"rank", rankValue(from.Rank)},
+	} {
+		if now := t.Value(shown.field); !reflect.DeepEqual(now, shown.to) {
+			return fmt.Sprintf("%s changed: its %s is %s now, not %s", t.ID, shown.field, show(now), show(shown.to))
+		}
+	}
+	return ""
+}
+
 // orNil is a text field's value as Ticket.Fields has it.
 func orNil(s string) any {
 	if s == "" {
@@ -181,14 +214,15 @@ func rankValue(r *float64) any {
 	return *r
 }
 
-// placeList is the tickets of the list req drops t in, without t, in order.
-// Tickets with no ID, or with an ID another ticket has first, can't be written,
-// so they aren't in it. Neither are cancelled ones: the page doesn't list them
-// with the others, so a drop leaves them as they are.
-func placeList(st *state, t *tickets.Ticket, req placeRequest) []*tickets.Ticket {
+// placeList is the tickets of the list that to is in, without moved, in order:
+// the tickets of that sprint and status for "column", or all of that sprint's for
+// "sprint". Tickets with no ID, or with an ID another ticket has first, can't be
+// written, so they aren't in it. Neither are cancelled ones: the page doesn't
+// list them with the others, so a drop leaves them as they are.
+func placeList(st *state, moved []*tickets.Ticket, kind string, to placeTo) []*tickets.Ticket {
 	var list []*tickets.Ticket
 	for _, x := range st.byID {
-		if x != t && !st.cfg.IsCancelled(x.Status) && x.Sprint == req.To.Sprint && (req.List == "sprint" || x.Status == req.To.Status) {
+		if !slices.Contains(moved, x) && !st.cfg.IsCancelled(x.Status) && x.Sprint == to.Sprint && (kind == "sprint" || x.Status == to.Status) {
 			list = append(list, x)
 		}
 	}
@@ -196,32 +230,32 @@ func placeList(st *state, t *tickets.Ticket, req placeRequest) []*tickets.Ticket
 	return list
 }
 
-// placeIndex is where t goes in list, from the neighbours in req. The card goes
-// right below After when there is one, and else right above Before: other cards
-// may be between them, hidden by a filter. why is set when the neighbours aren't
-// as the page showed them.
-func placeIndex(list []*tickets.Ticket, t *tickets.Ticket, req placeRequest) (at int, why string) {
+// placeIndex is where a card goes in list, from the cards the page showed above
+// and below it. It goes right below after when there is one, and else right
+// above before: other cards may be between them, hidden by a filter. chosen is
+// false with neither. why is set when they aren't as the page showed them.
+func placeIndex(list []*tickets.Ticket, after, before string) (at int, chosen bool, why string) {
 	index := func(id string) int {
 		return slices.IndexFunc(list, func(x *tickets.Ticket) bool { return x.ID == id })
 	}
-	after, before := -1, -1
-	if req.After != "" {
-		if after = index(req.After); after < 0 {
-			return 0, req.After + " isn't in that list any more"
+	above, below := -1, -1
+	if after != "" {
+		if above = index(after); above < 0 {
+			return 0, false, after + " isn't in that list any more"
 		}
 	}
-	if req.Before != "" {
-		if before = index(req.Before); before < 0 {
-			return 0, req.Before + " isn't in that list any more"
+	if before != "" {
+		if below = index(before); below < 0 {
+			return 0, false, before + " isn't in that list any more"
 		}
 	}
 	switch {
-	case after >= 0 && before >= 0 && after > before:
-		return 0, req.After + " isn't above " + req.Before + " any more"
-	case after >= 0:
-		return after + 1, ""
-	case before >= 0:
-		return before, ""
+	case above >= 0 && below >= 0 && above > below:
+		return 0, false, after + " isn't above " + before + " any more"
+	case above >= 0:
+		return above + 1, true, ""
+	case below >= 0:
+		return below, true, ""
 	}
-	return tickets.BelowRanked(list, t), ""
+	return 0, false, ""
 }

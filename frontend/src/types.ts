@@ -139,3 +139,13 @@ export interface Place {
   after: string | null;
   before: string | null;
 }
+
+// PlaceAll says where several cards go together (POST /api/tickets/place): the
+// top or the bottom of each one's list, or between the cards shown above and
+// below a drop. list is as in Place.
+export interface PlaceAll {
+  list: "column" | "sprint";
+  at?: "top" | "bottom";
+  after?: string | null;
+  before?: string | null;
+}

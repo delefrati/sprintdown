@@ -4,7 +4,9 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
 import MoveNotices from "../components/MoveNotices.vue";
-import { dragging, dropClass, middles, placeTicket, slotAt } from "../moves";
+import SelectionMenu from "../components/SelectionMenu.vue";
+import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
+import { sendTo, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
 import { boardPath, isCancelled, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
@@ -103,6 +105,8 @@ const columns = computed(() => {
   return cols;
 });
 
+useSelection(() => columns.value.map((c) => c.tickets));
+
 // sprintTargets are the sprints in the select other than this one, which a
 // card can be dropped on even when they have no tickets. Closed sprints
 // aren't in the select, except the one shown, which isn't a target.
@@ -116,18 +120,17 @@ const sprintTargets = computed(() =>
 const over = ref("");
 const line = ref(-1);
 
-// slotFor is where a drop on the element of a target lands in list. A sprint
-// has no list here, so no place is chosen, and the server picks one. It's null
-// where the card already is.
-function slotFor(e: DragEvent, t: Ticket, list?: Ticket[]) {
+// slotFor is where a drop of cards on the element of a target lands in list. A
+// sprint has no list here, so no place is chosen, and the server picks one. It's
+// null where the cards already are.
+function slotFor(e: DragEvent, cards: Ticket[], list?: Ticket[]) {
   if (!list) return { index: -1, after: null, before: null };
-  return slotAt(list, middles(e.currentTarget as Element, ".card"), e.clientY, t);
+  return slotForAll(list, middles(e.currentTarget as Element, ".card"), e.clientY, cards);
 }
 
 function dragOver(e: DragEvent, target: Target | null, list?: Ticket[]) {
-  const t = dragging.value;
-  if (!t || !target) return; // not a drop target for this card
-  const slot = slotFor(e, t, list);
+  if (!dragging.value || !target) return; // not a drop target for this card
+  const slot = slotFor(e, dragged.value, list);
   if (!slot) {
     if (over.value === target.key) over.value = "";
     return;
@@ -144,17 +147,27 @@ function dragLeave(e: DragEvent, target: Target | null) {
 }
 
 // drop clears the drag here as well as on dragend: a status move redraws the
-// card in another column, so its dragend may not fire.
+// card in another column, so its dragend may not fire. Several cards dropped on a
+// sprint are sent there, as the menu sends them.
 function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
   const t = dragging.value;
   if (!t || !target) return;
-  const slot = slotFor(e, t, list);
+  const cards = dragged.value;
+  const slot = slotFor(e, cards, list);
   e.preventDefault();
   dragging.value = null;
   over.value = "";
   if (!slot) return;
-  const to = { status: t.status, sprint: t.sprint, [target.field]: target.to };
-  placeTicket(t, { to, list: "column", after: slot.after, before: slot.before });
+  if (cards.length === 1) {
+    const to = { status: t.status, sprint: t.sprint, [target.field]: target.to };
+    placeTicket(t, { to, list: "column", after: slot.after, before: slot.before });
+  } else if (target.field === "sprint") {
+    const { sent, where } = sendTo(cards, target.to);
+    placeTickets(sent, where);
+  } else {
+    const sent = cards.map((c) => ({ ticket: c, to: { status: target.to, sprint: c.sprint } }));
+    placeTickets(sent, { list: "column", after: slot.after, before: slot.before });
+  }
 }
 </script>
 
@@ -192,10 +205,11 @@ function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
         {{ c.title }}<span class="count">{{ c.tickets.length + (c.points ? " · " + c.points + " pts" : "") }}</span>
       </h2>
       <template v-if="c.tickets.length">
-        <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t"
+        <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t" :list="c.tickets"
           :class="over === c.key ? dropClass(line, i, c.tickets.length) : undefined" />
       </template>
       <p v-else class="empty">No tickets</p>
     </section>
   </div>
+  <SelectionMenu list="column" />
 </template>

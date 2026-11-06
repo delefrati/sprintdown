@@ -9,7 +9,7 @@ import { notices, placeTicket } from "./moves";
 import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
 import { board, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
-import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
+import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticket, ticketPage } from "./testdata";
 import type { History } from "./types";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
@@ -1439,5 +1439,368 @@ describe("the Push button", () => {
     await wrapper.find("#banners .push button").trigger("click");
     await flushPromises();
     expect(wrapper.find("#banners .banner.error").text()).toContain("Couldn't push: your clone changed since the page read it");
+  });
+});
+
+describe("selecting several cards", () => {
+  // The board's sprint 1 has three cards to do and two done, sprint 2 is planned,
+  // and the backlog has three.
+  function cards() {
+    const b = testBoard();
+    b.sprints = [
+      { number: 1, start: "2026-11-02", end: "2026-11-13", goal: "", state: "active" },
+      { number: 3, start: "2026-12-01", end: "2026-12-13", goal: "", state: "planned" },
+      { number: 2, start: "2026-11-16", end: "2026-11-27", goal: "", state: "planned" },
+    ];
+    b.tickets = [
+      ticket({ id: "SPD-1", owner: "ana" }), ticket({ id: "SPD-2" }), ticket({ id: "SPD-3" }),
+      ticket({ id: "SPD-4", status: "done" }), ticket({ id: "SPD-5", status: "done" }),
+      ticket({ id: "SPD-6", sprint: "backlog" }), ticket({ id: "SPD-7", sprint: "backlog", status: "done" }), ticket({ id: "SPD-8", sprint: "backlog" }),
+    ];
+    b.problems = [];
+    return b;
+  }
+
+  const picks = (w: VueWrapper) => w.findAll(".card.selected").map((c) => c.find(".card-id").text());
+  const ctrl = (w: VueWrapper, id: string) => card(w, id).trigger("click", { ctrlKey: true });
+  const shift = (w: VueWrapper, id: string) => card(w, id).trigger("click", { shiftKey: true });
+  const menuItem = (w: VueWrapper, label: string) => w.findAll(".selection-menu button").find((x) => x.text().startsWith(label))!;
+  const lastPost = () => vi.mocked(post).mock.lastCall!;
+
+  async function showCards(path = "/board/1") {
+    board.value = cards();
+    vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true }));
+    vi.mocked(api).mockImplementation(async () => answer(200, board.value));
+    return show(path);
+  }
+
+  it("Ctrl or Cmd and click adds or removes a card, and doesn't open it", async () => {
+    const { wrapper, router } = await showCards();
+    await ctrl(wrapper, "SPD-1");
+    await card(wrapper, "SPD-4").trigger("click", { metaKey: true });
+    expect(picks(wrapper)).toEqual(["SPD-1", "SPD-4"]);
+    await ctrl(wrapper, "SPD-1");
+    expect(picks(wrapper)).toEqual(["SPD-4"]);
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/board/1");
+  });
+
+  it("Ctrl and click doesn't open a new tab", async () => {
+    const { wrapper } = await showCards();
+    const click = new MouseEvent("click", { ctrlKey: true, bubbles: true, cancelable: true });
+    card(wrapper, "SPD-1").element.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+  });
+
+  it("Shift and click selects the range from the last card clicked, in that list", async () => {
+    const { wrapper } = await showCards();
+    await ctrl(wrapper, "SPD-3");
+    await shift(wrapper, "SPD-1");
+    expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
+    await shift(wrapper, "SPD-5"); // the last click was in another list
+    expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2", "SPD-3", "SPD-5"]);
+  });
+
+  it("a plain click still opens the ticket", async () => {
+    const { wrapper, router } = await showCards();
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-2" })));
+    await ctrl(wrapper, "SPD-1");
+    await card(wrapper, "SPD-2").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/ticket/SPD-2");
+  });
+
+  it("Esc clears the selection", async () => {
+    const { wrapper } = await showCards();
+    await ctrl(wrapper, "SPD-1");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(picks(wrapper)).toEqual([]);
+  });
+
+  it("survives a poll, and a card a filter hides leaves it", async () => {
+    const { wrapper, router } = await showCards();
+    await ctrl(wrapper, "SPD-1");
+    await ctrl(wrapper, "SPD-2");
+    await poll();
+    expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2"]);
+    await router.replace({ query: { owner: "ana" } });
+    await flushPromises();
+    await router.replace({ query: {} });
+    await flushPromises();
+    expect(picks(wrapper)).toEqual(["SPD-1"]);
+  });
+
+  it("is gone after leaving the page", async () => {
+    const { wrapper, router } = await showCards();
+    await ctrl(wrapper, "SPD-1");
+    await router.push("/board/backlog");
+    await flushPromises();
+    expect(picks(wrapper)).toEqual([]);
+  });
+
+  describe("dragging", () => {
+    it("drags them all, shows how many, and lands them together in board order", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-1");
+      const setDragImage = vi.fn();
+      await card(wrapper, "SPD-3").trigger("dragstart", { dataTransfer: { setData: vi.fn(), setDragImage } });
+      expect((setDragImage.mock.calls[0]![0] as HTMLElement).textContent).toBe("2 tickets");
+
+      const done = wrapper.findAll(".column")[2]!;
+      layOut(done, ".card");
+      await done.trigger("dragover", { clientY: 120 });
+      await done.trigger("drop", { clientY: 120 });
+      await flushPromises();
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "column", after: "SPD-4", before: "SPD-5",
+        cards: [
+          { id: "SPD-1", from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" } },
+          { id: "SPD-3", from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" } },
+        ],
+      });
+    });
+
+    it("a card outside the selection drags alone", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-2");
+      await drag(wrapper, "SPD-3", wrapper.findAll(".column")[2]!);
+      expect(lastPost()[0]).toBe("/api/tickets/SPD-3/place");
+      expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2"]);
+    });
+
+    it("one card selected drags as a card does", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await drag(wrapper, "SPD-1", wrapper.findAll(".column")[2]!);
+      expect(lastPost()[0]).toBe("/api/tickets/SPD-1/place");
+    });
+
+    it("dropped on a sprint, they're sent there", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-4");
+      const target = wrapper.findAll(".sprint-target").find((x) => x.text() === "Backlog")!;
+      await drag(wrapper, "SPD-1", target);
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "sprint", at: "bottom",
+        cards: [
+          { id: "SPD-1", from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "backlog" } },
+          { id: "SPD-4", from: { status: "done", sprint: "1", rank: null }, to: { status: "done", sprint: "backlog" } },
+        ],
+      });
+    });
+
+    it("a selected card changed in the clone stops the drag, and says why", async () => {
+      const { wrapper } = await showCards();
+      await poll((b) => { b.tickets.find((t) => t.id === "SPD-2")!.local = { remote: null, kinds: ["edited"] }; });
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-2");
+      await drag(wrapper, "SPD-1", wrapper.findAll(".column")[2]!);
+      expect(post).not.toHaveBeenCalled();
+      expect(notices.get("SPD-2")?.text).toContain("Can't move SPD-2");
+    });
+  });
+
+  describe("the right-click menu", () => {
+    it("on a selected card it's for the selection, and on any other that card becomes the selection", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-2");
+      await card(wrapper, "SPD-2").trigger("contextmenu");
+      expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2"]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(true);
+      await card(wrapper, "SPD-4").trigger("contextmenu");
+      expect(picks(wrapper)).toEqual(["SPD-4"]);
+    });
+
+    it("names the sprints, the next being the first planned by start", async () => {
+      const { wrapper } = await showCards("/board/backlog");
+      await card(wrapper, "SPD-6").trigger("contextmenu");
+      expect(wrapper.findAll(".selection-menu button").map((x) => x.text())).toEqual([
+        "Send to the current sprint: Sprint 1",
+        "Send to the next sprint: Sprint 2",
+        "Send to the backlogIt's already in the backlog",
+        "Move to the topIt's already at the top",
+        "Move to the bottom",
+      ]);
+    });
+
+    it("sends a selection to a sprint, keeping each status, and closes", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-4");
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      await menuItem(wrapper, "Send to the next sprint").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "column", at: "bottom",
+        cards: [
+          { id: "SPD-1", from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "2" } },
+          { id: "SPD-4", from: { status: "done", sprint: "1", rank: null }, to: { status: "done", sprint: "2" } },
+        ],
+      });
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+    });
+
+    it("sends a selection to the backlog, its one list", async () => {
+      const { wrapper } = await showCards();
+      await card(wrapper, "SPD-2").trigger("contextmenu");
+      await menuItem(wrapper, "Send to the backlog").trigger("click");
+      await flushPromises();
+      expect(lastPost()).toEqual(["/api/tickets/place", {
+        list: "sprint", at: "bottom",
+        cards: [{ id: "SPD-2", from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "backlog" } }],
+      }]);
+    });
+
+    it("moves a selection from several columns to the top of each", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-5");
+      await card(wrapper, "SPD-3").trigger("contextmenu");
+      await menuItem(wrapper, "Move to the top").trigger("click");
+      await flushPromises();
+      expect(lastPost()).toEqual(["/api/tickets/place", {
+        list: "column", at: "top",
+        cards: [
+          { id: "SPD-3", from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "1" } },
+          { id: "SPD-5", from: { status: "done", sprint: "1", rank: null }, to: { status: "done", sprint: "1" } },
+        ],
+      }]);
+    });
+
+    it("moves a selection to the bottom", async () => {
+      const { wrapper } = await showCards();
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      await menuItem(wrapper, "Move to the bottom").trigger("click");
+      await flushPromises();
+      expect(lastPost()).toEqual(["/api/tickets/place", {
+        list: "column", at: "bottom",
+        cards: [{ id: "SPD-1", from: { status: "todo", sprint: "1", rank: null }, to: { status: "todo", sprint: "1" } }],
+      }]);
+    });
+
+    it("turns off what can't apply, and says why", async () => {
+      const { wrapper } = await showCards();
+      await poll((b) => { b.current_sprint = null; b.sprints = []; });
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      for (const [label, why] of [["Send to the current sprint", "There's no current sprint"], ["Send to the next sprint", "There's no planned sprint"]] as const) {
+        const item = menuItem(wrapper, label);
+        expect(item.attributes("disabled")).toBeDefined();
+        expect(item.text()).toContain(why);
+      }
+    });
+
+    it("skips cards already where an item sends them, and is off when that's all of them", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await ctrl(wrapper, "SPD-2");
+      await card(wrapper, "SPD-2").trigger("contextmenu");
+      const current = menuItem(wrapper, "Send to the current sprint");
+      expect(current.attributes("disabled")).toBeDefined();
+      expect(current.text()).toContain("They're already in Sprint 1");
+      expect(menuItem(wrapper, "Move to the top").text()).toContain("They're already at the top");
+      expect(menuItem(wrapper, "Move to the bottom").attributes("disabled")).toBeUndefined();
+    });
+
+    it("a selected card changed in the clone refuses, even if the item would skip it", async () => {
+      const { wrapper } = await showCards();
+      await poll((b) => {
+        b.tickets.find((t) => t.id === "SPD-2")!.local = { remote: null, kinds: ["edited"] };
+        b.tickets.find((t) => t.id === "SPD-6")!.sprint = "1";
+      });
+      await ctrl(wrapper, "SPD-2");
+      await ctrl(wrapper, "SPD-6");
+      await card(wrapper, "SPD-2").trigger("contextmenu");
+      await menuItem(wrapper, "Send to the next sprint").trigger("click");
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+      expect(notices.get("SPD-2")?.text).toContain("Can't move SPD-2");
+    });
+
+    it("Esc closes it first, and a press outside closes it", async () => {
+      const { wrapper } = await showCards();
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await flushPromises();
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+      expect(picks(wrapper)).toEqual(["SPD-1"]);
+
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      await flushPromises();
+      window.dispatchEvent(new MouseEvent("mousedown"));
+      await flushPromises();
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+    });
+  });
+
+  describe("on the Backlog page", () => {
+    const row = (w: VueWrapper, id: string) => w.findAll("tbody tr").find((x) => x.find(".id").text() === id)!;
+    const rows = (w: VueWrapper) => w.findAll("tbody tr.selected").map((x) => x.find(".id").text());
+
+    it("acts on its own rows after coming from the board", async () => {
+      const { wrapper, router } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      await router.push("/backlog");
+      await flushPromises();
+      expect(rows(wrapper)).toEqual([]);
+      await row(wrapper, "SPD-6").trigger("contextmenu");
+      await menuItem(wrapper, "Send to the current sprint").trigger("click");
+      await flushPromises();
+      expect(lastPost()).toEqual(["/api/tickets/place", {
+        list: "column", at: "bottom",
+        cards: [{ id: "SPD-6", from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "1" } }],
+      }]);
+    });
+
+    it("selects rows, as one list across statuses", async () => {
+      const { wrapper } = await showCards("/backlog");
+      await row(wrapper, "SPD-6").trigger("click", { ctrlKey: true });
+      await row(wrapper, "SPD-8").trigger("click", { shiftKey: true });
+      expect(rows(wrapper)).toEqual(["SPD-6", "SPD-7", "SPD-8"]);
+    });
+
+    it("drags them together to a place", async () => {
+      const { wrapper } = await showCards("/backlog");
+      await row(wrapper, "SPD-7").trigger("click", { ctrlKey: true });
+      await row(wrapper, "SPD-8").trigger("click", { ctrlKey: true });
+      const body = wrapper.find("tbody");
+      layOut(body, "tr");
+      await row(wrapper, "SPD-7").trigger("dragstart");
+      await body.trigger("dragover", { clientY: 10 });
+      await body.trigger("drop", { clientY: 10 });
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "sprint", after: null, before: "SPD-6",
+        cards: [
+          { id: "SPD-7", from: { status: "done", sprint: "backlog", rank: null }, to: { status: "done", sprint: "backlog" } },
+          { id: "SPD-8", from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "backlog" } },
+        ],
+      });
+    });
+
+    it("moves to an end of the whole backlog from the menu", async () => {
+      const { wrapper } = await showCards("/backlog");
+      await row(wrapper, "SPD-8").trigger("contextmenu");
+      expect(menuItem(wrapper, "Move to the bottom").text()).toContain("It's already at the bottom");
+      await menuItem(wrapper, "Move to the top").trigger("click");
+      await flushPromises();
+      expect(lastPost()).toEqual(["/api/tickets/place", {
+        list: "sprint", at: "top",
+        cards: [{ id: "SPD-8", from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "backlog" } }],
+      }]);
+    });
+
+    it("can't select rows while it doesn't show the backlog", async () => {
+      const { wrapper } = await showCards("/backlog?sprint=all");
+      await row(wrapper, "SPD-1").trigger("click", { ctrlKey: true });
+      await row(wrapper, "SPD-1").trigger("contextmenu");
+      expect(rows(wrapper)).toEqual([]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+    });
   });
 });

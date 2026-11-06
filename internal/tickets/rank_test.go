@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -178,5 +179,95 @@ func TestEditRankChangesOneLine(t *testing.T) {
 	}
 	if want := "---\nid: SPD-1\nrank: 2\n---\n"; string(got) != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// ranksOf writes changes as "SPD-1=1 SPD-2=2", to compare in a test.
+func ranksOf(changes []RankChange) string {
+	var out []string
+	for _, c := range changes {
+		out = append(out, c.Ticket.ID+"="+strconv.FormatFloat(c.Rank, 'f', -1, 64))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestPlaceAll(t *testing.T) {
+	a, b, c := rt("SPD-1", rank(1)), rt("SPD-2", rank(2)), rt("SPD-3", rank(3))
+	u5, u6 := rt("SPD-5", nil), rt("SPD-6", nil)
+	m7, m8, m9 := rt("SPD-7", nil), rt("SPD-8", nil), rt("SPD-9", rank(9))
+	for _, x := range []struct {
+		name  string
+		list  []*Ticket
+		moved []*Ticket
+		at    int
+		want  string
+	}{
+		{"between two ranks, evenly, in the order given", []*Ticket{a, b}, []*Ticket{m9, m7, m8}, 1, "SPD-9=1.2 SPD-7=1.5 SPD-8=1.8"},
+		{"on top, in whole numbers", []*Ticket{a, b}, []*Ticket{m7, m8}, 0, "SPD-7=-1 SPD-8=0"},
+		{"just below the ranked", []*Ticket{a, b, u5}, []*Ticket{m7, m8}, 2, "SPD-7=3 SPD-8=4"},
+		{"below unranked cards, which get ranks too", []*Ticket{a, u5, u6}, []*Ticket{m7, m8}, 2, "SPD-5=2 SPD-7=3 SPD-8=4"},
+		{"no ranks at all", []*Ticket{u5, u6}, []*Ticket{m7}, 1, "SPD-5=1 SPD-7=2"},
+		{"already sort there", []*Ticket{a, u5}, []*Ticket{b, c}, 1, ""},
+		{"unranked, already sort there", []*Ticket{a, u5}, []*Ticket{u6, m7}, 2, ""},
+		{"in another order than they sort", []*Ticket{a, u5}, []*Ticket{c, b}, 1, "SPD-3=2 SPD-2=3"},
+		{"no room: numbers the ranked again", []*Ticket{a, rt("SPD-4", rank(1)), c}, []*Ticket{m7, m8}, 1, "SPD-7=2 SPD-8=3 SPD-4=4 SPD-3=5"},
+	} {
+		if got := ranksOf(PlaceAll(x.list, x.moved, x.at)); got != x.want {
+			t.Errorf("%s: got %q, want %q", x.name, got, x.want)
+		}
+	}
+}
+
+func TestPlaceAllKeepsARankThatAlreadyFits(t *testing.T) {
+	a, b := rt("SPD-1", rank(1)), rt("SPD-2", rank(3))
+	stays := rt("SPD-3", rank(2))
+	if got := ranksOf(PlaceAll([]*Ticket{a, b}, []*Ticket{stays}, 1)); got != "" {
+		t.Errorf("got %q, want nothing", got)
+	}
+	between := rt("SPD-4", rank(1.5))
+	if got := ranksOf(PlaceAll([]*Ticket{a, b}, []*Ticket{between, rt("SPD-5", nil)}, 1)); got != "SPD-4=1.7 SPD-5=2.3" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSpreadKeepsTheOrderWithLittleRoom(t *testing.T) {
+	near := math.Nextafter(1, 2)
+	if _, ok := spread(1, near, 1); ok {
+		t.Error("found room between two floats next to each other")
+	}
+	if _, ok := spread(1, 1, 3); ok {
+		t.Error("found room between two equal ranks")
+	}
+	ranks, ok := spread(1, 1.0001, 5)
+	if !ok || !slices.IsSorted(ranks) || ranks[0] <= 1 || ranks[4] >= 1.0001 {
+		t.Errorf("got %v, %v", ranks, ok)
+	}
+}
+
+func TestPlaceAtEnds(t *testing.T) {
+	a, b, c := rt("SPD-1", rank(1)), rt("SPD-2", rank(2)), rt("SPD-3", rank(3))
+	u5, u6, u7 := rt("SPD-5", nil), rt("SPD-6", nil), rt("SPD-7", nil)
+	for _, x := range []struct {
+		name  string
+		place func(list, moved []*Ticket) []RankChange
+		list  []*Ticket
+		moved []*Ticket
+		want  string
+	}{
+		{"top", PlaceAtTop, []*Ticket{a}, []*Ticket{b, c}, "SPD-2=-1 SPD-3=0"},
+		{"top, already there", PlaceAtTop, []*Ticket{c}, []*Ticket{a, b}, ""},
+		{"top, the first is there", PlaceAtTop, []*Ticket{b}, []*Ticket{a, c}, "SPD-3=1.5"},
+		{"top of unranked cards", PlaceAtTop, []*Ticket{u5}, []*Ticket{u6}, "SPD-6=1"},
+		{"bottom", PlaceAtBottom, []*Ticket{c}, []*Ticket{a, b}, "SPD-1=4 SPD-2=5"},
+		{"bottom, already there", PlaceAtBottom, []*Ticket{a}, []*Ticket{b, c}, ""},
+		{"bottom, the last is there", PlaceAtBottom, []*Ticket{b}, []*Ticket{a, c}, "SPD-1=2.5"},
+		{"bottom of unranked cards ranks them", PlaceAtBottom, []*Ticket{a, u6}, []*Ticket{u5}, "SPD-6=2 SPD-5=3"},
+		{"bottom, unranked and last by ID, needs no rank", PlaceAtBottom, []*Ticket{a, u5}, []*Ticket{u6, u7}, ""},
+		{"bottom, the last stays unranked below the others", PlaceAtBottom, []*Ticket{a, u6}, []*Ticket{u5, u7}, "SPD-6=2 SPD-5=3"},
+		{"bottom of an empty list", PlaceAtBottom, nil, []*Ticket{u5, u6}, ""},
+	} {
+		if got := ranksOf(x.place(x.list, x.moved)); got != x.want {
+			t.Errorf("%s: got %q, want %q", x.name, got, x.want)
+		}
 	}
 }

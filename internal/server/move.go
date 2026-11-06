@@ -430,7 +430,7 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 	}
 	if len(added) > 0 {
 		undo()
-		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", id, noun)
+		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", brokenBy(edits, added), noun)
 		res.Problems = added
 		return code, res
 	}
@@ -504,8 +504,8 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, rels []string, id
 		if err != nil {
 			return s.unpushed(wt, id, err)
 		}
-		if !stillHolds(st, edits) {
-			return s.setAside(wt, id, http.StatusConflict, changed, nil)
+		if who := noLongerHolds(st, edits); who != "" {
+			return s.setAside(wt, id, http.StatusConflict, fmt.Sprintf("%s changed on the remote during the %s", who, noun), nil)
 		}
 		if added := newProblems(before.problem, st.problem, rels...); len(added) > 0 {
 			return s.setAside(wt, id, http.StatusUnprocessableEntity,
@@ -523,20 +523,32 @@ func (s *Server) publish(wt *worktree.Worktree, before *state, rels []string, id
 	return s.answer(id, http.StatusOK, moveResponse{Pushed: true, Commit: head})
 }
 
-// stillHolds says whether every ticket in edits still has the values they set.
-func stillHolds(st *state, edits []fileEdit) bool {
+// noLongerHolds is the first ticket in edits that doesn't have the values they
+// set any more, or "" when all of them do.
+func noLongerHolds(st *state, edits []fileEdit) string {
 	for _, e := range edits {
 		t, ok := st.byID[e.t.ID]
 		if !ok {
-			return false
+			return e.t.ID
 		}
 		for _, c := range e.changes {
 			if !reflect.DeepEqual(t.Value(c.field), c.to) {
-				return false
+				return e.t.ID
 			}
 		}
 	}
-	return true
+	return ""
+}
+
+// brokenBy names the tickets in edits that have the problems in added.
+func brokenBy(edits []fileEdit, added []tickets.Problem) string {
+	var ids []string
+	for _, e := range edits {
+		if slices.ContainsFunc(added, func(p tickets.Problem) bool { return p.Path == e.t.Path }) {
+			ids = append(ids, e.t.ID)
+		}
+	}
+	return strings.Join(ids, ", ")
 }
 
 func (s *Server) tryPush(wt *worktree.Worktree) error {

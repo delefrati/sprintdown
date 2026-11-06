@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, post } from "./api";
-import { dropClass, notices, placeTicket, slotAt } from "./moves";
+import { dropClass, notices, placeTicket, placeTickets, slotAt, slotForAll } from "./moves";
 import { board, inOrder, NO_TOKEN, offline, pending, sortedTickets, ticketIndex } from "./store";
 import { answer, boardWith, deferred, testBoard, ticket } from "./testdata";
 import { byRank } from "./tickets";
@@ -183,5 +183,87 @@ describe("dropClass", () => {
     expect(dropClass(3, 2, 3)).toBe("drop-below");
     expect(dropClass(3, 1, 3)).toBeUndefined();
     expect(dropClass(-1, 0, 3)).toBeUndefined();
+  });
+});
+
+describe("slotForAll", () => {
+  const list = ["SPD-1", "SPD-2", "SPD-3", "SPD-4"].map((id) => ticket({ id }));
+  const mids = [10, 30, 50, 70];
+
+  it("leaves the cards out of the neighbours, and lands between the others", () => {
+    expect(slotForAll(list, mids, 60, [list[0]!, list[2]!])).toEqual({ index: 3, after: "SPD-2", before: "SPD-4" });
+  });
+
+  it("is nowhere inside or next to cards already side by side in that order", () => {
+    const cards = [list[1]!, list[2]!];
+    for (const y of [20, 40, 60]) expect(slotForAll(list, mids, y, cards)).toBeNull();
+    expect(slotForAll(list, mids, 0, cards)).toEqual({ index: 0, after: null, before: "SPD-1" });
+    expect(slotForAll(list, mids, 80, cards)).toEqual({ index: 4, after: "SPD-4", before: null });
+  });
+
+  it("gathers cards with others between them, wherever they land", () => {
+    expect(slotForAll(list, mids, 40, [list[0]!, list[2]!])).toEqual({ index: 2, after: "SPD-2", before: "SPD-4" });
+  });
+
+  it("lands anywhere for cards from another list", () => {
+    const other = ticket({ id: "SPD-9", status: "done" });
+    expect(slotForAll(list, mids, 20, [other, list[1]!])).toEqual({ index: 1, after: "SPD-1", before: "SPD-3" });
+  });
+});
+
+describe("placeTickets", () => {
+  const sent = (...ids: string[]) => ids.map((id) => ({ ticket: shown(id), to: { status: "done", sprint: "1" } }));
+
+  it("posts them together, and shows them together in that order while in flight", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(post).mockReturnValue(reply.promise);
+    vi.mocked(api).mockResolvedValue(answer(200, testBoard()));
+    const moving = placeTickets(sent("SPD-10", "SPD-1"), { list: "column", after: "SPD-2", before: null });
+    expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+      list: "column", after: "SPD-2", before: null,
+      cards: [
+        { id: "SPD-10", from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" } },
+        { id: "SPD-1", from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" } },
+      ],
+    });
+    const done = inOrder(sortedTickets.value.filter((t) => t.status === "done")).map((t) => t.id);
+    expect(done).toEqual(["SPD-2", "SPD-10", "SPD-1"]);
+
+    reply.resolve(answer(200, { commit: "abc", pushed: true }));
+    await moving;
+    expect(pending.size).toBe(0);
+    expect(notices.size).toBe(0);
+  });
+
+  it("shows them at the end of their list while in flight", () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    placeTickets([{ ticket: shown("SPD-1"), to: { status: "todo", sprint: "1" } }], { list: "column", at: "top" });
+    expect(pending.get("SPD-1")).toEqual({ to: { status: "todo", sprint: "1" }, list: "column", after: null, before: "SPD-10" });
+    expect(inOrder(sortedTickets.value.filter((t) => t.status === "todo" && t.sprint === "1")).map((t) => t.id)).toEqual(["SPD-1", "SPD-10"]);
+  });
+
+  it("on a conflict, says why under one notice, and every card goes back", async () => {
+    vi.mocked(post).mockResolvedValue(answer(409, { error: 'SPD-1 changed: its status is "done" now, not "todo"' }));
+    vi.mocked(api).mockResolvedValue(answer(200, testBoard()));
+    await placeTickets(sent("SPD-10", "SPD-1"), { list: "column" });
+    expect(pending.size).toBe(0);
+    expect(shown("SPD-10").status).toBe("todo");
+    expect([...notices.values()].map((n) => n.text)).toEqual(['Couldn\'t move SPD-10, SPD-1: SPD-1 changed: its status is "done" now, not "todo".']);
+  });
+
+  it("sends nothing while one of them has a move in flight, or is changed in the clone", async () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    moveTicket(shown("SPD-1"), "status", "done");
+    vi.mocked(post).mockClear();
+    await placeTickets(sent("SPD-10", "SPD-1"), { list: "column" });
+    expect(post).not.toHaveBeenCalled();
+    pending.clear();
+
+    const b = testBoard();
+    b.tickets.find((t) => t.id === "SPD-1")!.local = { remote: null, kinds: ["edited"] };
+    board.value = b;
+    await placeTickets(sent("SPD-10", "SPD-1"), { list: "column" });
+    expect(post).not.toHaveBeenCalled();
+    expect(notices.get("SPD-1")?.text).toContain("Can't move SPD-1");
   });
 });

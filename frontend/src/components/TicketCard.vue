@@ -2,12 +2,14 @@
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import { dragging, onDragStart } from "../moves";
+import { openMenu, selectClick, selected } from "../selection";
 import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
 import { heldText, isDone, localText, ticketPath, waitingOn } from "../tickets";
 import Avatar from "./Avatar.vue";
 
-const { ticket } = defineProps<{ ticket: Ticket }>();
+// list is the list the card shows in, for selecting a range of it.
+const { ticket, list } = defineProps<{ ticket: Ticket; list: Ticket[] }>();
 
 const unknownStatus = computed(() => ticket.status !== "" && !loadedBoard.value.statuses.includes(ticket.status));
 const waiting = computed(() =>
@@ -27,8 +29,9 @@ const held = computed(() => heldText(ticket));
 </script>
 
 <template>
-  <RouterLink class="card" :class="{ pending: moving, local: !!local }" :to="ticketPath(ticket.id)"
+  <RouterLink class="card" :class="{ pending: moving, local: !!local, selected: selected.has(ticket.id) }" :to="ticketPath(ticket.id)"
     :draggable="movable ? 'true' : 'false'" :title="local ? LOCAL_TITLE : undefined"
+    @click="selectClick($event, ticket, list)" @contextmenu="openMenu($event, ticket)"
     @dragstart="onDragStart($event, ticket)" @dragend="dragging = null">
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>
