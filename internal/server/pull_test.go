@@ -25,13 +25,31 @@ func TestPullShowsChangesPushedElsewhere(t *testing.T) {
 	}
 }
 
+// untilTestEnds runs loop in the background. When the test ends, it cancels the
+// loop and waits for it, before the temp dirs made earlier in the test are
+// removed, so a loop still rebasing can't leave files appearing in a folder
+// that's being removed.
+func untilTestEnds(t *testing.T, loop func(ctx context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		loop(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
 func TestPullsOnlyWhileThePageIsOpen(t *testing.T) {
 	e := setupMove(t, nil)
 	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
 	var pulls atomic.Int32
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.s.PullWhileWatched(ctx, 20*time.Millisecond, func(string, error) { pulls.Add(1) })
+	untilTestEnds(t, func(ctx context.Context) {
+		e.s.PullWhileWatched(ctx, 20*time.Millisecond, func(string, error) { pulls.Add(1) })
+	})
 
 	time.Sleep(100 * time.Millisecond)
 	if n := pulls.Load(); n != 0 {
@@ -246,9 +264,9 @@ func TestFollowKeepsTheLastPullsError(t *testing.T) {
 
 func TestFollowsWhileThePageIsOpen(t *testing.T) {
 	e := setupMove(t, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.s.FollowWhileWatched(ctx, 20*time.Millisecond, time.Minute, nil)
+	untilTestEnds(t, func(ctx context.Context) {
+		e.s.FollowWhileWatched(ctx, 20*time.Millisecond, time.Minute, nil)
+	})
 	e.pushFromClone(t, ticket("SPD-1", "review", "1"))
 	deadline := time.Now().Add(5 * time.Second)
 	for board(t, e.ts).Tickets[0].Status != "review" {
