@@ -68,6 +68,65 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"help", "version"}} {
+		code, out, errOut := runArgs(args...)
+		if code != 0 || errOut != "" || !strings.Contains(out, "Commands:") || !strings.Contains(out, "SPRINTDOWN_*") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+}
+
+func TestHelpForACommandIsOnStdout(t *testing.T) {
+	for _, name := range []string{"serve", "check", "token"} {
+		code, out, errOut := runArgs("help", name)
+		if code != 0 || errOut != "" || !strings.Contains(out, "Usage: sprintdown "+name) {
+			t.Errorf("help %s: exit %d, stdout %q, stderr %q", name, code, out, errOut)
+		}
+	}
+	if code, out, errOut := runArgs("help", "nope"); code != 2 || out != "" || !strings.Contains(errOut, `unknown command "nope"`) {
+		t.Errorf("help nope: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCommandHelpSaysWhereSettingsComeFrom(t *testing.T) {
+	for _, name := range []string{"serve", "check"} {
+		if _, _, errOut := runArgs(name, "-h"); !strings.Contains(errOut, "sprintdown.yml and from SPRINTDOWN_*") {
+			t.Errorf("%s -h: stderr %q", name, errOut)
+		}
+	}
+}
+
+func TestCheckHelpLeavesOutServeOnlyFlags(t *testing.T) {
+	_, _, serveHelp := runArgs("serve", "-h")
+	_, _, checkHelp := runArgs("check", "-h")
+	for _, name := range serveOnlyFlags {
+		if !strings.Contains(serveHelp, "  -"+name) {
+			t.Errorf("serve -h doesn't list --%s", name)
+		}
+		if strings.Contains(checkHelp, "  -"+name) {
+			t.Errorf("check -h lists --%s", name)
+		}
+	}
+	for _, name := range []string{"config", "repo", "tickets-dir", "sprints-file", "id-prefix", "id-pattern", "statuses", "done-statuses", "cancelled-statuses"} {
+		if !strings.Contains(checkHelp, "  -"+name) {
+			t.Errorf("check -h doesn't list --%s", name)
+		}
+	}
+}
+
+// check takes every setting, listed in its help or not, and the ones its help
+// leaves out don't change what it finds.
+func TestCheckTakesServeOnlyFlags(t *testing.T) {
+	r := testrepo.New(t).Sprints("- number: 1\n  start: 2026-11-04\n  end: 2026-11-17\n")
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "A", Status: "todo", Sprint: "1"})
+	code, out, errOut := runArgs("check", "--repo", r.Dir, "--avatar-url", "https://example.com/{owner}.png", "--branch", "other",
+		"--no-push", "--people", "alice", "--port", "8801", "--pull-every", "10s", "--remote", "upstream")
+	if code != 0 || out != "ok: 1 tickets, 1 sprints\n" || errOut != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
 func TestWarnIfNoPage(t *testing.T) {
 	var out strings.Builder
 	warnIfNoPage(&out, true)

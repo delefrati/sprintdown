@@ -3,15 +3,15 @@
 A sprint board for tickets that live as markdown files in a git repo.
 
 Each ticket is one `.md` file with YAML frontmatter (`status`, `sprint`, `points`, ...).
-sprintdown reads those files and shows a board, a backlog and ticket pages. Drag a card to
-another column or sprint and it edits that one line in the file, commits and pushes, all
-through your own git. Burndown and velocity come from git history.
+sprintdown reads those files and shows a board, a backlog, charts and ticket pages. Drag a card
+to another column or sprint and it edits the file, commits and pushes, all through your own
+git. Charts such as burndown and velocity come from git history.
 
 The files stay the source of truth. People, scripts and AI agents read and edit them
-directly. sprintdown is just a view onto them that can also move cards.
+directly. sprintdown is just a view onto them that can also change them.
 
-**Status:** `check` works, and `serve` shows a board where you drag a card to another
-column or sprint: it edits that one line, commits and pushes. Charts come next.
+**Status:** `check` validates the tickets. `serve` shows the board, backlog, charts and reports,
+and moves, creates and edits tickets, with each change a commit that it pushes.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
 
@@ -69,18 +69,25 @@ server it started itself, and its output is in `.cache/serve.log`. To run it in 
 foreground instead: `./bin/sprintdown serve --repo ../sprintdown-docs`, then open the URL it
 prints.
 
-It shows the sprint board, a backlog with filters and search, and ticket pages. The board
-shows the branch as it is on the remote: while the page is open, `serve` pulls every 5
-seconds (`--pull-every`), so changes pushed by anyone, including agents, show up on their
-own. Over SSH, its fetches and pushes share one connection, which makes each one about a
-second faster, unless you set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand` yourself.
-Edits you haven't pushed yet don't show.
+It shows the sprint board, a backlog with filters and search, ticket pages, charts (burndown,
+burn-up, cumulative flow, velocity and cycle time), a report for each sprint and epic, and a
+page for new tickets. The board shows the branch as it is on the remote: while the page is
+open, `serve` pulls every 5 seconds (`--pull-every`), so changes pushed by anyone, including
+agents, show up on their own. Over SSH, its fetches and pushes share one connection, which
+makes each one about a second faster, unless you set `GIT_SSH_COMMAND`, `GIT_SSH` or
+`core.sshCommand` yourself.
+
+Over that, the board shows the ticket changes in your clone that aren't pushed yet, committed
+or not. Those cards show as your clone has them, are marked, and can't be moved, and the board
+gives the commands to push or discard the change. Charts use only what's pushed. When your
+clone is on another branch, none of its changes show.
 
 **Settings and the address.** `serve` and `check` read one settings file: `--config <path>`, of
 any name, else `sprintdown.yml` in the folder `--repo` names, else in the current folder. Every
 setting also has a flag and an environment variable, such as `--port` and `SPRINTDOWN_PORT`;
-flags win over the environment, and both over the file. See
-[Configuration](../sprintdown-docs/docs/design.md#configuration).
+flags win over the environment, and both over the file. `sprintdown help serve` lists the flags,
+and `sprintdown help check` those that matter to it, though it takes them all. See
+[Configuration](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#configuration).
 
 Each project is a `serve` of its own, on its own port, so two boards are two tabs. With no port
 set, it comes from a hash of the repo's path, in 20000 to 29999, and stays the same on every
@@ -104,6 +111,21 @@ Drag a card to another column to change its status, or onto a sprint above the c
 including Backlog, to move it there. Each move is one commit, as you, pushed to the branch.
 If the ticket changed meanwhile, or the push fails, the board says so and shows the ticket as
 it is now. `--no-push` keeps the commits local.
+
+Drag a card to a place in its column or the backlog to put it in order. The place is kept in the
+ticket's `rank` field, which agents can edit too.
+
+On the board and the backlog, Ctrl or Cmd and click selects several cards, and Shift and click
+selects a range. Esc or a plain click outside the cards clears the selection. Dragging a selected
+card drags them all. A right-click on a card opens a menu for the selection, or for that card if
+it isn't selected, to send cards to the current sprint, the next sprint or the backlog, or to move
+them to the top or bottom of their list. Each of these is one commit, and if one card can't move,
+none do.
+
+New ticket creates a ticket, and a ticket's page edits its fields and its body, with a preview.
+To cancel a ticket, set its Status there to a cancelled one, which keeps its file and history. It
+leaves the board, charts and reports, and the Backlog lists it only when its Status filter picks
+that status. Tickets that depend on it stop waiting for it. Choosing another status brings it back.
 
 It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints
 carries a token, and the API answers only requests that carry it. The token is kept across

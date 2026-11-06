@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -29,14 +30,26 @@ Usage:
   sprintdown <command> [flags]
 
 Commands:
-  serve     show the board in the browser, where dragging a card moves it
+  serve     show the board in the browser, to move, create and edit tickets
   check     validate every ticket and the sprints file
   token     print the saved token that serve uses
   version   print the version
   help      show this help
 
-Run "sprintdown <command> -h" for a command's flags.
+Run "sprintdown help <command>" for a command's flags.
+
+` + settingsHelp
+
+// settingsHelp says where serve's and check's settings come from.
+const settingsHelp = `serve and check also read settings from sprintdown.yml and from SPRINTDOWN_*
+environment variables, such as SPRINTDOWN_TICKETS_DIR for --tickets-dir. Flags
+win over the environment, and both over the file.
 `
+
+// serveOnlyFlags are the settings flags that change nothing in what check
+// finds. check still takes them, as every setting loads the same way
+// everywhere, but its help leaves them out.
+var serveOnlyFlags = []string{"avatar-url", "branch", "no-push", "people", "port", "pull-every", "remote"}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
@@ -59,7 +72,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
+		return runHelp(args[1:], stdout, stderr, getenv)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
 		return 2
@@ -67,15 +80,46 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	return 0
 }
 
+// runHelp prints the general help, or a command's own on stdout, since it was
+// asked for.
+func runHelp(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	switch args[0] {
+	case "serve", "check", "token":
+		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
+	case "version", "help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
+	return 2
+}
+
+// printFlags lists fs's flags, other than those in hide.
+func printFlags(fs *flag.FlagSet, w io.Writer, hide []string) {
+	shown := flag.NewFlagSet(fs.Name(), flag.ContinueOnError)
+	shown.SetOutput(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		if !slices.Contains(hide, f.Name) {
+			shown.Var(f.Value, f.Name, f.Usage)
+		}
+	})
+	shown.PrintDefaults()
+}
+
 // parseFlags parses the shared settings flags for a command, and any of its
-// own that extra adds. extra may be nil. When flags is nil the command should
-// exit with code.
-func parseFlags(name, about string, args []string, stderr io.Writer, extra func(*flag.FlagSet)) (flags *config.Flags, code int) {
+// own that extra adds. extra may be nil. Its help leaves out the flags in hide.
+// When flags is nil the command should exit with code.
+func parseFlags(name, about string, args []string, stderr io.Writer, hide []string, extra func(*flag.FlagSet)) (flags *config.Flags, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: sprintdown %s [flags]\n\n%s\n\nFlags:\n", name, about)
-		fs.PrintDefaults()
+		printFlags(fs, stderr, hide)
+		fmt.Fprintf(stderr, "\n%s", settingsHelp)
 	}
 	flags = config.AddFlags(fs)
 	if extra != nil {
@@ -140,7 +184,7 @@ func pullReporter(stderr io.Writer, branch string) func(aside string, err error)
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	var newToken bool
-	flags, code := parseFlags("serve", "Show the board, backlog and ticket pages in the browser.", args, stderr, func(fs *flag.FlagSet) {
+	flags, code := parseFlags("serve", "Show the board, backlog, charts, reports and ticket pages in the browser.", args, stderr, nil, func(fs *flag.FlagSet) {
 		fs.BoolVar(&newToken, "new-token", false, "make a new startup token, so pages with the old one stop working")
 	})
 	if flags == nil {
@@ -231,7 +275,7 @@ func runToken(args []string, stdout, stderr io.Writer) int {
 // runCheck prints one line per problem and returns 1 if there are any.
 // Exit code 2 means check couldn't run at all, e.g. a bad settings file.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr, nil)
+	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr, serveOnlyFlags, nil)
 	if flags == nil {
 		return code
 	}
