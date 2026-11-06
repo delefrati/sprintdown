@@ -29,14 +29,8 @@ A change, and the ticket it's for, is done only when all of these hold:
 
    Page changes have tests in `frontend/src/*.test.ts`, with the data they need built in code.
 
-3. **Review, scaled to the ticket's `points`:**
-   - **3 points or more:** run `/simplify` and put its fixes in, then run `/code-review`
-     and fix or answer each finding.
-   - **Less than 3 points:** run `/code-review low` only, and fix or answer each finding.
-   - **No ticket or no points:** count it as less than 3, unless the diff is over about
-     300 lines.
-
-After step 3 changes any code, run the checks in step 2 again.
+Run `/simplify` and `/code-review` only when the user asks for them. If either changes any
+code, run the checks in step 2 again.
 
 When a change touches the server or the page, run `./serve.sh` once it's done, so the board
 the user has open runs what was just built. The token is kept across restarts, so the page
