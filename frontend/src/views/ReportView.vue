@@ -56,7 +56,7 @@ const place = (v: string | null | undefined) => (v == null ? "deleted" : v === "
         <tbody>
           <tr v-for="c in report.changes" :key="c.time + c.ticket.path + c.kind" :class="c.kind">
             <td><time :datetime="new Date(c.time).toISOString()">{{ formatTime(c.time) }}</time></td>
-            <td>{{ c.kind === "added" ? "Added" : "Taken out, to " + place(c.to) }}</td>
+            <td>{{ c.kind === "added" ? "Added" : c.cancelled ? "Cancelled" : "Taken out, to " + place(c.to) }}</td>
             <td><RouterLink :to="ticketPath(c.ticket.id)">{{ c.ticket.id }}</RouterLink> {{ c.ticket.title }}</td>
             <td class="num">{{ c.ticket.points }}</td>
             <td>{{ c.author }}</td>

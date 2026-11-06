@@ -186,6 +186,44 @@ describe("cycleTimes", () => {
   });
 });
 
+describe("cancelled tickets", () => {
+  const r = { from: at(2), to: at(14) - 1 };
+  const h = (): History => ({
+    head: "h",
+    tickets: [
+      ticket("SPD-1", [at(1, 9), f("todo", "1", 2)], [at(3, 12), f("done", "1", 2)]),
+      // Cancelled during the sprint.
+      ticket("SPD-2", [at(1, 9), f("todo", "1", 3)], [at(5, 12), f("cancelled", "1", 3)]),
+      // Cancelled before it, then brought back during it.
+      ticket("SPD-3", [at(1, 9), f("cancelled", "1", 5)], [at(6, 12), f("todo", "1", 5)]),
+    ],
+  });
+
+  it("takes them out of a sprint's scope, without counting them as done", () => {
+    const s = sprintSeries(board(), h(), "1", r);
+    expect(s.map((p) => [p.scope, p.done, p.remaining, p.tickets, p.changed])).toEqual([
+      [5, 0, 5, 2, []],
+      [5, 2, 3, 2, ["SPD-1"]],
+      [2, 2, 0, 1, ["SPD-2"]],
+      [7, 2, 5, 2, ["SPD-3"]],
+      [7, 2, 5, 2, []],
+    ]);
+  });
+
+  it("leaves them out of the cumulative flow", () => {
+    for (const flow of [cumulativeFlow(board(), h(), "1", r), rangeFlow(board(), h(), r)]) {
+      expect(flow[0]!.statuses).toEqual({ todo: { tickets: 2, points: 5 } });
+      expect(flow.flatMap((p) => Object.keys(p.statuses))).not.toContain("cancelled");
+    }
+  });
+
+  it("leaves them out of velocity and cycle times", () => {
+    const history: History = { head: "h", tickets: [ticket("SPD-1", [at(1, 9), f("todo", "1", 2)], [at(3, 12), f("cancelled", "1", 2)])] };
+    expect(velocity(board(), history, at(30))[0]).toMatchObject({ points: 0, tickets: 0 });
+    expect(cycleTimes(board(), history, "1", r)).toEqual({ cycles: [], createdDone: [] });
+  });
+});
+
 describe("axes and numbers", () => {
   it("marks an hour in minutes, a day in hours and a sprint in days", () => {
     const day = timeTicks({ from: at(4), to: at(5) - 1 });
@@ -243,7 +281,7 @@ describe("cumulative flow over days", () => {
 
   it("counts every ticket in each status, whatever its sprint", () => {
     const r = dayRange("2026-11-02", "2026-11-20", at(30))!;
-    const flow = rangeFlow(h, r).map((f) => [new Date(f.time).getDate(), f.statuses]);
+    const flow = rangeFlow(board(), h, r).map((f) => [new Date(f.time).getDate(), f.statuses]);
     expect(flow).toEqual([
       [2, { todo: { tickets: 3, points: 5 } }],
       [3, { todo: { tickets: 2, points: 3 }, done: { tickets: 1, points: 2 } }],

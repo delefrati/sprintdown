@@ -202,6 +202,28 @@ func TestPlaceInASprintsWholeList(t *testing.T) {
 
 // Two cards with the same rank have no room between them, as after two people
 // dropped cards in one gap. The list is numbered again, in one commit.
+// A cancelled ticket isn't in any list, so a drop doesn't write a rank on it.
+func TestPlaceLeavesCancelledTicketsOut(t *testing.T) {
+	e := setupList(t, ticket("SPD-3", "todo", "backlog"), ticket("SPD-4", "cancelled", "backlog"), ticket("SPD-5", "todo", "backlog"))
+	cancelled := e.remote(t, "tickets/SPD-4.md")
+
+	code, res := e.place(t, "SPD-3", `{"from":{"status":"todo","sprint":"backlog","rank":null},"to":{"status":"todo","sprint":"backlog"},"list":"sprint","after":"SPD-5","before":""}`)
+	if code != 200 || !res.Pushed {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	e.wantRank(t, "SPD-5", "1")
+	e.wantRank(t, "SPD-3", "2")
+	if got := e.remote(t, "tickets/SPD-4.md"); got != cancelled {
+		t.Errorf("the cancelled ticket changed:\n%s", got)
+	}
+
+	// The page doesn't list one, so it can't be a neighbour.
+	code, res = e.place(t, "SPD-5", `{"from":{"status":"todo","sprint":"backlog","rank":1},"to":{"status":"todo","sprint":"backlog"},"list":"sprint","after":"SPD-4","before":""}`)
+	if code != http.StatusConflict || !strings.Contains(res.Error, "SPD-4 isn't in that list") {
+		t.Errorf("status %d: %+v", code, res)
+	}
+}
+
 func TestPlaceWithNoRoomNumbersTheListAgain(t *testing.T) {
 	e := setupList(t, rankedTicket("SPD-3", "todo", "1", "1"), rankedTicket("SPD-4", "todo", "1", "1"), rankedTicket("SPD-5", "todo", "1", "1"), ticket("SPD-6", "todo", "1"))
 	head := testrepo.Git(t, e.bare, "rev-parse", "main")

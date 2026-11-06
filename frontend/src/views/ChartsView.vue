@@ -77,7 +77,7 @@ const days = computed({
 });
 const daysRange = computed(() => dayRange(days.value.from, days.value.to, now.value));
 const daysLines = computed(() =>
-  history.value && daysRange.value ? bands(rangeFlow(history.value, daysRange.value), flowBy.value) : []);
+  history.value && daysRange.value ? bands(rangeFlow(b.value, history.value, daysRange.value), flowBy.value) : []);
 
 // changes is the points where something changed, for the table under the
 // charts.

@@ -173,6 +173,123 @@ describe("board", () => {
   });
 });
 
+describe("cancelled tickets", () => {
+  const withCancelled = () => boardWith("SPD-1", { status: "cancelled" });
+
+  it("doesn't show them on the board, in its counts or in its owner filter", async () => {
+    board.value = withCancelled();
+    const { wrapper } = await show("/board/1");
+    expect(columnTitles(wrapper)).toEqual(["todo1 · 1 pts: SPD-10", "in-progress0: ", "done1 · 3 pts: SPD-2", "Unknown status1: SPD-3 · blocked"]);
+    expect(wrapper.text()).not.toContain("cancelled");
+    expect(wrapper.find(".sprint-info").text()).toContain("3 tickets · 3 of 4 points done");
+    expect(wrapper.findAll(".owner-pick").map((o) => o.attributes("aria-label"))).toEqual(["Unassigned"]);
+  });
+
+  it("lists them in the backlog page only when their status is picked", async () => {
+    board.value = withCancelled();
+    const rows = (w: VueWrapper) => w.findAll("tbody tr").map((r) => r.find("td").text());
+    let { wrapper } = await show("/backlog?sprint=all");
+    expect(rows(wrapper)).toEqual(["SPD-2", "SPD-3", "SPD-4", "SPD-10"]);
+    expect(wrapper.find('select[name="status"] option').text()).toBe("Not cancelled");
+    ({ wrapper } = await show("/backlog?sprint=all&status=cancelled"));
+    expect(rows(wrapper)).toEqual(["SPD-1"]);
+    expect(wrapper.find("tbody .status").classes()).toContain("cancelled");
+  });
+
+  it("offers their status in the backlog's filter before any ticket has it", async () => {
+    const { wrapper } = await show("/backlog");
+    expect(wrapper.find('select[name="status"]').findAll("option").map((o) => o.text())).toContain("cancelled");
+  });
+
+  it("can't be dragged in the backlog", async () => {
+    board.value = boardWith("SPD-4", { status: "cancelled" });
+    const { wrapper } = await show("/backlog?status=cancelled");
+    expect(wrapper.find("tbody tr").attributes("draggable")).toBeUndefined();
+  });
+
+  it("doesn't leave a card waiting on one", async () => {
+    board.value = boardWith("SPD-2", { status: "todo" });
+    let { wrapper } = await show("/board/1");
+    expect(card(wrapper, "SPD-1").text()).toContain("waits on SPD-2");
+    board.value = boardWith("SPD-2", { status: "cancelled" });
+    ({ wrapper } = await show("/board/1"));
+    expect(card(wrapper, "SPD-1").text()).not.toContain("waits on");
+  });
+
+  it("isn't listed as a ticket this one blocks", async () => {
+    board.value = boardWith("SPD-4", { status: "cancelled" });
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.text()).not.toContain("SPD-4");
+  });
+
+  it("isn't offered for a new ticket", async () => {
+    const { wrapper } = await show("/new");
+    expect(wrapper.findAll("select option").map((o) => o.text())).not.toContain("cancelled");
+  });
+});
+
+describe("the ticket page's status", () => {
+  const select = (w: VueWrapper) => w.find<HTMLSelectElement>('select[aria-label="Status"]');
+  const statusPage = (fields = {}) => ticketPage({ id: "SPD-1", ...fields });
+  // answering makes the API answer as the server would with the ticket's status
+  // as given.
+  const answering = (status: string) => vi.mocked(api).mockImplementation(async (path: string) =>
+    path === "/api/board" ? answer(200, boardWith("SPD-1", { status })) : answer(200, statusPage({ status })));
+  const load = async (status = "todo") => {
+    answering(status);
+    return (await show("/ticket/SPD-1")).wrapper;
+  };
+
+  it("offers the board's columns, the cancelled statuses and its own", async () => {
+    const wrapper = await load("blocked");
+    expect(select(wrapper).findAll("option").map((o) => o.text())).toEqual(["todo", "in-progress", "done", "cancelled", "blocked"]);
+    expect(select(wrapper).element.value).toBe("blocked");
+  });
+
+  it("cancels the ticket with an edit, and says what that means", async () => {
+    const wrapper = await load();
+    expect(wrapper.find(".fields").text()).not.toContain("Not on the board");
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+    answering("cancelled");
+    await select(wrapper).setValue("cancelled");
+    await flushPromises();
+    expect(vi.mocked(post)).toHaveBeenCalledWith("/api/tickets/SPD-1/edit", { field: "status", from: "todo", to: "cancelled" });
+    expect(select(wrapper).element.value).toBe("cancelled");
+    expect(wrapper.find(".fields").text()).toContain("Not on the board");
+  });
+
+  it("brings a cancelled ticket back", async () => {
+    board.value = boardWith("SPD-1", { status: "cancelled" });
+    const wrapper = await load("cancelled");
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+    answering("in-progress");
+    await select(wrapper).setValue("in-progress");
+    await flushPromises();
+    expect(vi.mocked(post)).toHaveBeenCalledWith("/api/tickets/SPD-1/edit", { field: "status", from: "cancelled", to: "in-progress" });
+    expect(select(wrapper).element.value).toBe("in-progress");
+    expect(wrapper.find(".fields").text()).not.toContain("Not on the board");
+  });
+
+  it("goes back to what it was and says why when the edit fails", async () => {
+    const wrapper = await load();
+    vi.mocked(post).mockResolvedValue(answer(409, { error: "SPD-1 changed" }));
+    await select(wrapper).setValue("cancelled");
+    await flushPromises();
+    expect(select(wrapper).element.value).toBe("todo");
+    expect(wrapper.find(".field-notice").text()).toBe("Couldn't save the status: SPD-1 changed.");
+  });
+
+  it("shows a tag instead when the clone changed the ticket", async () => {
+    const local = { remote: { status: "todo", sprint: "1" }, kinds: ["edited"] };
+    board.value = boardWith("SPD-1", { local } as never);
+    vi.mocked(api).mockResolvedValue(answer(200, statusPage({ local } as never)));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(select(wrapper).exists()).toBe(false);
+    expect(wrapper.find(".fields .status").text()).toBe("todo");
+  });
+});
+
 describe("moves", () => {
   it("drags a card to another column, showing it there while the move is in flight", async () => {
     const reply = deferred<Response>();
@@ -533,7 +650,7 @@ describe("ticket page", () => {
     expect(wrapper.find(".crumbs").text()).toBe("Sprint 1 / SPD-1");
     expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "File"]);
     expect(wrapper.findAll(".fields dd").map((d) => (d.find(".value").exists() ? d.find(".value") : d).text()))
-      .toEqual(["todo", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
+      .toEqual(["todoin-progressdonecancelled", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
     const [deps, blocks] = wrapper.findAll(".deps");
     expect(deps!.text()).toBe("SPD-2 Ticket SPD-2 doneSPD-99doesn't exist");
     expect(blocks!.text()).toBe("SPD-4 Ticket SPD-4 todo");
@@ -928,7 +1045,7 @@ describe("epic report page", () => {
     expect(wrapper.find("svg[aria-label='Burn-up of the epic filters']").exists()).toBe(true);
     expect(rows(wrapper, ".report .open")).toEqual([["SPD-4 Four", "todo", "Backlog", "5"]]);
     expect(rows(wrapper, ".report .blocked")).toEqual([["SPD-2 Two", "todo", "Sprint 2", "3", "SPD-3"]]);
-    expect(wrapper.find(".report .blocked p").text()).toBe("Open tickets that depend on something that isn't done, 3 points.");
+    expect(wrapper.find(".report .blocked p").text()).toBe("Open tickets that depend on something that isn't done or cancelled, 3 points.");
   });
 
   it("says so for an epic no ticket is in", async () => {

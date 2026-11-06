@@ -55,7 +55,7 @@ const sections = computed(() => {
     { key: "open", title: "Open", about: "", waits: false, rows: ts.filter((t) => !t.done && !t.waitsOn.length), none: "No open tickets that can start." },
     {
       key: "blocked", title: "Blocked", waits: true, rows: blocked, none: "Nothing is blocked.",
-      about: "Open tickets that depend on something that isn't done" + (blocked.length ? ", " + pointCount(points(blocked)) + "." : "."),
+      about: "Open tickets that depend on something that isn't done or cancelled" + (blocked.length ? ", " + pointCount(points(blocked)) + "." : "."),
     },
   ];
 });

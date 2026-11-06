@@ -44,6 +44,11 @@ describe("waitingOn", () => {
     const t = ticket({ depends_on: ["SPD-1", "SPD-2", "SPD-99"] });
     expect(waitingOn(b, t.depends_on, (id) => all.get(id)?.status)).toEqual(["SPD-1", "SPD-99"]);
   });
+
+  it("doesn't wait on a cancelled ticket", () => {
+    const statuses: Record<string, string> = { "SPD-1": "cancelled", "SPD-2": "todo" };
+    expect(waitingOn(testBoard(), ["SPD-1", "SPD-2"], (id) => statuses[id])).toEqual(["SPD-2"]);
+  });
 });
 
 describe("timeAgo", () => {

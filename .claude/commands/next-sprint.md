@@ -34,7 +34,8 @@ files. Never trust a ticket list from memory or from earlier in the conversation
 - **Planned sprints:** the planned ones, in order of `start`.
 - **Planned sprint:** the first planned sprint.
 - **Last sprint:** the one with the highest number.
-- **Open ticket:** one whose status isn't in `done_statuses`.
+- **Open ticket:** one whose status isn't in `done_statuses` or `cancelled_statuses` (by
+  default `cancelled`). A cancelled ticket stays where it is, and isn't counted or carried over.
 
 ## 3. Start or create
 
@@ -74,7 +75,7 @@ with the next sprint starting when this one ends, or to stop.
 3. **Carry over:** open tickets from the sprint that's ending come next. Ask about each one,
    or about all of them together if there are many.
 4. **Candidates:** backlog tickets that are ready, meaning all their `depends_on` tickets are
-   done. Also include tickets that will be ready once other picked tickets are done.
+   done or cancelled. Also include tickets that will be ready once other picked tickets are done.
 5. **Order:** put tickets with a `rank` first, lowest rank first, with equal ranks by the
    lowest number. That's the order people set on the board. Then put tickets that more open
    tickets depend on first, then the lowest number.

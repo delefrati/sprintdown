@@ -108,6 +108,7 @@ export interface Board {
   name: string;
   statuses: string[];
   done_statuses: string[];
+  cancelled_statuses: string[];
   current_sprint: number | null;
   sprints: Sprint[];
   tickets: Ticket[];

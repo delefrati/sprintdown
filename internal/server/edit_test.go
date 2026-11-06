@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -90,6 +91,35 @@ func TestEditEachField(t *testing.T) {
 				t.Fatal("the answer has no ticket")
 			}
 		})
+	}
+}
+
+// Cancelling is an edit of the status, which takes a ticket off the board's
+// columns but not out of the repo, and an edit brings it back.
+func TestEditCancelsAndRestoresATicket(t *testing.T) {
+	e := setupEdit(t)
+	code, res := e.edit(t, "SPD-3", "status", "todo", "cancelled")
+	if code != 200 || !res.Pushed || res.Error != "" {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	if got := e.remote(t, "tickets/SPD-3.md") + "\n"; got != strings.Replace(rich, "status: todo\n", "status: cancelled\n", 1) {
+		t.Errorf("the remote has:\n%s", got)
+	}
+	if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != "SPD-3: status todo → cancelled" {
+		t.Errorf("commit %q", got)
+	}
+
+	code, res = e.edit(t, "SPD-3", "status", "cancelled", "in-progress")
+	if code != 200 || !res.Pushed || res.Ticket == nil || res.Ticket.Status != "in-progress" {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+}
+
+// A status that's neither a column nor a cancelled one is still refused.
+func TestEditRefusesAnUnknownStatus(t *testing.T) {
+	e := setupEdit(t)
+	if code, res := e.edit(t, "SPD-3", "status", "todo", "gone"); code != http.StatusUnprocessableEntity {
+		t.Errorf("status %d: %+v", code, res)
 	}
 }
 

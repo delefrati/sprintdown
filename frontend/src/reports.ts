@@ -3,7 +3,7 @@
 // what it didn't finish, and who completed what. The sprint's time is its
 // chart range (see sprintRange): committed means in the sprint at its start,
 // completed means done at its end.
-import { doneFields, eventAt, fieldsAt, inSprint, latestFields, pointsOf, timelines, type Fields, type Range, type Timeline } from "./history";
+import { cancelledFields, doneFields, eventAt, fieldsAt, inSprint, latestFields, pointsOf, timelines, type Fields, type Range, type Timeline } from "./history";
 import { byID, roundPoints } from "./tickets";
 import type { Board, History } from "./types";
 
@@ -17,18 +17,20 @@ export interface ReportTicket {
 }
 
 // ScopeChange is a ticket added to the sprint or taken out of it after its
-// start. to is where a ticket taken out went: a sprint, the backlog, or null
-// when its file was deleted.
+// start, which cancelling it counts as. to is where a ticket taken out went: a
+// sprint, the backlog, or null when its file was deleted.
 export interface ScopeChange {
   time: number;
   author: string;
   kind: "added" | "removed";
   ticket: ReportTicket;
   to?: string | null;
+  cancelled?: boolean;
 }
 
 // Unfinished is a ticket in the sprint at its end without a done status, and
-// the sprint it's in now, or null when it was deleted since.
+// the sprint it's in now, its status when it was cancelled since, or null when
+// it was deleted since.
 export interface Unfinished {
   ticket: ReportTicket;
   status: string;
@@ -57,16 +59,19 @@ function ticketOf(tl: Timeline, f: Fields): ReportTicket {
 // sprintReport is the report for the sprint over r.
 export function sprintReport(b: Board, h: History, sprint: string, r: Range): SprintReport {
   const report: SprintReport = { committed: [], committedDone: [], completed: [], changes: [], unfinished: [], byOwner: [] };
+  // A cancelled ticket counts as out of the sprint.
+  const counted = (f: Fields | null) => inSprint(f, sprint) && !cancelledFields(b, f);
   for (const tl of timelines(h)) {
     const start = fieldsAt(tl, r.from);
     const end = fieldsAt(tl, r.to);
-    if (inSprint(start, sprint)) report.committed.push(ticketOf(tl, start!));
-    if (inSprint(end, sprint)) {
+    if (counted(start)) report.committed.push(ticketOf(tl, start!));
+    if (counted(end)) {
       const t = ticketOf(tl, end!);
       if (doneFields(b, end)) report.completed.push(t);
       else {
         const latest = latestFields(tl);
-        report.unfinished.push({ ticket: t, status: String(end!.status ?? ""), now: latest ? String(latest.sprint ?? "") : null });
+        const now = !latest ? null : String((cancelledFields(b, latest) ? latest.status : latest.sprint) ?? "");
+        report.unfinished.push({ ticket: t, status: String(end!.status ?? ""), now });
       }
     }
 
@@ -77,12 +82,13 @@ export function sprintReport(b: Board, h: History, sprint: string, r: Range): Sp
     let before = start;
     for (const t of times) {
       const e = eventAt(tl, t)!;
-      const was = inSprint(before, sprint), is = inSprint(e.fields, sprint);
+      const was = counted(before), is = counted(e.fields);
       if (is && !was) report.changes.push({ time: t, author: e.author, kind: "added", ticket: ticketOf(tl, e.fields!) });
       if (was && !is) {
         report.changes.push({
           time: t, author: e.author, kind: "removed", ticket: ticketOf(tl, before!),
           to: e.fields ? String(e.fields.sprint ?? "") : null,
+          ...(cancelledFields(b, e.fields) ? { cancelled: true } : {}),
         });
       }
       before = e.fields;

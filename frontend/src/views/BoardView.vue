@@ -7,7 +7,7 @@ import MoveNotices from "../components/MoveNotices.vue";
 import { dragging, dropClass, middles, placeTicket, slotAt } from "../moves";
 import { inOrder, loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
-import { boardPath, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
+import { boardPath, isCancelled, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -63,7 +63,8 @@ const options = computed(() => {
   return opts;
 });
 
-const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value));
+// Cancelled tickets stay in their sprint, but aren't on its board.
+const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !isCancelled(b.value, t.status)));
 
 // tickets are the sprint's tickets the owner filter shows. The columns and the
 // counts are of these.

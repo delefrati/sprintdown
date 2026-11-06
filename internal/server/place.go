@@ -183,11 +183,12 @@ func rankValue(r *float64) any {
 
 // placeList is the tickets of the list req drops t in, without t, in order.
 // Tickets with no ID, or with an ID another ticket has first, can't be written,
-// so they aren't in it.
+// so they aren't in it. Neither are cancelled ones: the page doesn't list them
+// with the others, so a drop leaves them as they are.
 func placeList(st *state, t *tickets.Ticket, req placeRequest) []*tickets.Ticket {
 	var list []*tickets.Ticket
 	for _, x := range st.byID {
-		if x != t && x.Sprint == req.To.Sprint && (req.List == "sprint" || x.Status == req.To.Status) {
+		if x != t && !st.cfg.IsCancelled(x.Status) && x.Sprint == req.To.Sprint && (req.List == "sprint" || x.Status == req.To.Status) {
 			list = append(list, x)
 		}
 	}

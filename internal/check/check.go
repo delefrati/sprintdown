@@ -2,7 +2,7 @@
 //
 //   - the ID matches the file name and the ID pattern;
 //   - required fields (id, title, status, sprint) are present;
-//   - status is one of the configured statuses and sprint exists;
+//   - status is one of the configured or cancelled statuses and sprint exists;
 //   - each sprint's state is planned, active or closed, and one at most is active;
 //   - every depends_on target exists;
 //   - no ticket depends on itself, directly or in a loop;
@@ -32,7 +32,7 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		sprints[s.Number] = true
 	}
 	statuses := map[string]bool{}
-	for _, s := range c.Statuses {
+	for _, s := range c.KnownStatuses() {
 		statuses[s] = true
 	}
 	byID := map[string][]string{} // ID -> paths
@@ -84,7 +84,7 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		case t.Status == "":
 			missing("status", t.Lines["status"])
 		case !statuses[t.Status]:
-			bad(t.Lines["status"], "status %q is not one of the configured statuses: %s", t.Status, strings.Join(c.Statuses, ", "))
+			bad(t.Lines["status"], "status %q is not one of the configured statuses: %s", t.Status, strings.Join(c.KnownStatuses(), ", "))
 		}
 
 		switch {

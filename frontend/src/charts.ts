@@ -2,7 +2,7 @@
 // history": burndown and burn-up per sprint, cumulative flow, velocity, cycle
 // time. These functions take the history, the board for its settings and
 // sprints, and the time now, so tests build all three in code.
-import { doneFields, fieldsAt, inSprint, localDay, pointsOf, sprintRange, startOfDay, timelines, type Fields, type Range } from "./history";
+import { cancelledFields, doneFields, fieldsAt, inSprint, localDay, pointsOf, sprintRange, startOfDay, timelines, type Fields, type Range } from "./history";
 import { isDone, points, roundPoints } from "./tickets";
 import type { Board, History, Sprint } from "./types";
 
@@ -17,7 +17,9 @@ interface Part {
 // one sprint's.
 export type Member = (f: Fields | null) => boolean;
 
-const sprintMember = (sprint: string): Member => (f) => inSprint(f, sprint);
+// A cancelled ticket counts in no series, so cancelling one takes it out of its
+// sprint's scope, as moving it out would.
+const sprintMember = (b: Board, sprint: string): Member => (f) => inSprint(f, sprint) && !cancelledFields(b, f);
 
 function partOf(b: Board, f: Fields | null, member: Member): Part | null {
   if (!member(f)) return null;
@@ -66,7 +68,7 @@ export function changeTimes(series: Point[], flow: Flow[]): number[] {
 // burn-up is scope and done. At each time, only the tickets with an event
 // then are looked at again.
 export function sprintSeries(b: Board, h: History, sprint: string, r: Range): Point[] {
-  return series(b, h, sprintMember(sprint), r);
+  return series(b, h, sprintMember(b, sprint), r);
 }
 
 // workRange is the part of r when the sprint had work: from its first change
@@ -139,16 +141,13 @@ export function flowStatuses(b: Board, flow: Flow[]): string[] {
 // status over r: at its start, at each time a ticket joined or left the
 // sprint or changed status or points, and at its end.
 export function cumulativeFlow(b: Board, h: History, sprint: string, r: Range): Flow[] {
-  return flowOf(h, sprintMember(sprint), r);
+  return flowOf(h, sprintMember(b, sprint), r);
 }
 
-// anyTicket counts every ticket, whatever its sprint.
-const anyTicket: Member = (f) => f != null;
-
-// rangeFlow is the cumulative flow of every ticket, whatever its sprint, over
-// r, such as a range of days.
-export function rangeFlow(h: History, r: Range): Flow[] {
-  return flowOf(h, anyTicket, r);
+// rangeFlow is the cumulative flow of every ticket that isn't cancelled,
+// whatever its sprint, over r, such as a range of days.
+export function rangeFlow(b: Board, h: History, r: Range): Flow[] {
+  return flowOf(h, (f) => f != null && !cancelledFields(b, f), r);
 }
 
 // dayRange is the range from the start of the day from to the end of the day
@@ -199,7 +198,7 @@ export function velocity(b: Board, h: History, now: number): Velocity[] {
   return b.sprints.flatMap((s) => {
     const r = sprintRange(s, now);
     if (!r) return [];
-    const member = sprintMember(String(s.number));
+    const member = sprintMember(b, String(s.number));
     const t = totals(tls.map((tl) => partOf(b, fieldsAt(tl, r.to), member)));
     return [{ sprint: s, points: t.done, tickets: t.doneTickets }];
   });
@@ -219,7 +218,7 @@ export interface Cycle {
 // status, with nothing tracked before, has none: it's in createdDone.
 export function cycleTimes(b: Board, h: History, sprint: string, r: Range): { cycles: Cycle[]; createdDone: string[] } {
   const first = b.statuses[0] ?? "";
-  const member = sprintMember(sprint);
+  const member = sprintMember(b, sprint);
   const cycles: Cycle[] = [];
   const createdDone: string[] = [];
   for (const tl of timelines(h)) {

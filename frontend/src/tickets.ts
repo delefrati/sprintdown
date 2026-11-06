@@ -47,6 +47,12 @@ export function isDone(b: Board, status: string): boolean {
   return b.done_statuses.includes(status);
 }
 
+// isCancelled says whether a status is a cancelled one. A cancelled ticket is
+// neither done nor open: it's left out of the board, the charts and the reports.
+export function isCancelled(b: Board, status: string): boolean {
+  return b.cancelled_statuses.includes(status);
+}
+
 function idNumber(id: string): number {
   const n = parseInt((id.match(/(\d+)$/) || [])[1] ?? "", 10);
   return isNaN(n) ? Infinity : n;
@@ -131,13 +137,14 @@ export function ticketsByID(tickets: Ticket[]): Map<string, Ticket> {
   return m;
 }
 
-// waitingOn lists the tickets in deps that don't exist or aren't done.
+// waitingOn lists the tickets in deps that don't exist or aren't done. A
+// cancelled ticket won't get done, so nothing waits on it.
 // statusOf gives a ticket's status by ID, undefined when there's none, such
 // as the first ticket with that ID's (see ticketsByID).
 export function waitingOn(b: Board, deps: string[], statusOf: (id: string) => string | undefined): string[] {
   return deps.filter((d) => {
     const status = statusOf(d);
-    return status === undefined || !isDone(b, status);
+    return status === undefined || !(isDone(b, status) || isCancelled(b, status));
   });
 }
 

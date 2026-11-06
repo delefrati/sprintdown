@@ -6,7 +6,7 @@
 // A ticket's state at a time is the fields of its last event that had landed
 // by then, as history.Ticket.At has it on the server. Sprint dates are days in
 // local time, the way the sprints file's author meant them.
-import { isDone } from "./tickets";
+import { isCancelled, isDone } from "./tickets";
 import type { Board, History, Sprint } from "./types";
 
 // Range is a span of time, in ms since the epoch, from ≤ t ≤ to.
@@ -98,4 +98,5 @@ export function eventAt(tl: Timeline, at: number): Timeline["events"][number] | 
 export const inSprint = (f: Fields | null, sprint: string) => !!f && String(f.sprint ?? "") === sprint;
 export const inEpic = (f: Fields | null, epic: string) => !!f && String(f.epic ?? "") === epic;
 export const doneFields = (b: Board, f: Fields | null) => !!f && isDone(b, String(f.status ?? ""));
+export const cancelledFields = (b: Board, f: Fields | null) => !!f && isCancelled(b, String(f.status ?? ""));
 export const pointsOf = (f: Fields | null) => (f && typeof f.points === "number" ? f.points : 0);

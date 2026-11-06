@@ -34,9 +34,13 @@ files. Never trust a ticket list from memory or from earlier in the conversation
   active by its dates. There may be none, as between sprints.
 - **Planned sprints:** the planned ones, in order of `start`.
 - **Planned sprint:** the first planned sprint.
-- **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
-- **Ready ticket:** a `todo` ticket whose `depends_on` tickets are all done.
-- **Blocked ticket:** a `todo` ticket with a `depends_on` ticket that isn't done.
+- **Cancelled ticket:** one whose status is in `cancelled_statuses`, by default `cancelled`.
+  It's neither done nor open, so it's left out of every list and count here. A ticket that
+  depends on one doesn't wait on it: for `depends_on`, cancelled counts as done.
+- **Done ticket:** one whose status is in `done_statuses`. Every other ticket that isn't
+  cancelled is **open**.
+- **Ready ticket:** a `todo` ticket whose `depends_on` tickets are all done or cancelled.
+- **Blocked ticket:** a `todo` ticket with a `depends_on` ticket that isn't done or cancelled.
 - **Order:** tickets with a `rank` first, lowest rank first, with equal ranks by the lowest
   number. That's the order people set on the board. Then the others, by how many open tickets
   depend on them, directly or through others, most first. Break ties by the lowest number.

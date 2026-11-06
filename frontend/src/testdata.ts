@@ -30,6 +30,7 @@ export function testBoard(): Board {
     name: "demo",
     statuses: ["todo", "in-progress", "done"],
     done_statuses: ["done"],
+    cancelled_statuses: ["cancelled"],
     current_sprint: 1,
     sprints: [
       { number: 1, start: "2026-11-02", end: "2026-11-13", goal: "First goal" },

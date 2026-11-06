@@ -1,11 +1,11 @@
-// Edits: changing a ticket's title, owner, points, epic or depends_on on its
-// page. The server changes that one line, checks, commits and pushes, as for
+// Edits: changing a ticket's title, status, owner, points, epic or depends_on on
+// its page. The server changes that one line, checks, commits and pushes, as for
 // a move (POST /api/tickets/{id}/edit, see design.md).
 import { postChange, type Notice } from "./moves";
 import type { Ticket } from "./types";
 
 // EditField is a field the ticket page edits.
-export type EditField = "title" | "owner" | "points" | "epic" | "depends_on";
+export type EditField = "title" | "status" | "owner" | "points" | "epic" | "depends_on";
 
 // Value is a field's value as an edit sends it: null for a field that isn't
 // set.

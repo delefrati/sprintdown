@@ -2,11 +2,12 @@
 // report and the charts, so it shows only what's pushed: every epic with its
 // tickets and points, done and total, and the sprints it spans; and for one
 // epic, its burn-up over time, its open tickets, and those blocked by
-// something in depends_on that isn't done. Tickets are in the epic their
+// something in depends_on that isn't done or cancelled. Tickets are in the epic their
 // frontmatter says at each time, so one that moved to another epic counts in
-// the old one until it moved, and in the new one after.
+// the old one until it moved, and in the new one after. A cancelled ticket is
+// in no epic, and nothing waits on it.
 import { series, type Point } from "./charts";
-import { doneFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
+import { cancelledFields, doneFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
 import { byID, points, waitingOn } from "./tickets";
 import type { Board, History } from "./types";
 
@@ -19,8 +20,8 @@ export interface EpicTicket {
   sprint: string;
   points: number;
   done: boolean;
-  // waitsOn is what it depends on that doesn't exist or isn't done, for a
-  // ticket that isn't done itself.
+  // waitsOn is what it depends on that doesn't exist or isn't done or cancelled,
+  // for a ticket that isn't done itself.
   waitsOn: string[];
 }
 
@@ -52,6 +53,7 @@ export function epics(b: Board, h: History): Epic[] {
 
   const groups = new Map<string, EpicTicket[]>();
   for (const { id, path, f } of now.sort(byID)) {
+    if (cancelledFields(b, f)) continue;
     const done = doneFields(b, f);
     const deps = Array.isArray(f.depends_on) ? f.depends_on.map(String) : [];
     const name = String(f.epic ?? "");
@@ -93,5 +95,5 @@ export function epicRange(h: History, epic: string, now: number): Range | null {
 
 // epicSeries is the epic's points and points done over r, for its burn-up.
 export function epicSeries(b: Board, h: History, epic: string, r: Range): Point[] {
-  return series(b, h, (f) => inEpic(f, epic), r);
+  return series(b, h, (f) => inEpic(f, epic) && !cancelledFields(b, f), r);
 }

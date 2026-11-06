@@ -32,7 +32,7 @@ func TestCheckPrintsOneLinePerProblemAndFails(t *testing.T) {
 		t.Errorf("exit %d, want 1", code)
 	}
 	want := "tickets/SPD-1.md: depends_on: SPD-9 doesn't exist\n" +
-		`tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done` + "\n"
+		`tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done, cancelled` + "\n"
 	if out != want {
 		t.Errorf("stdout:\n%s\nwant:\n%s", out, want)
 	}

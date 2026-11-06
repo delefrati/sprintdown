@@ -69,6 +69,22 @@ describe("epicSeries", () => {
     expect(search).toEqual([[at(2, 9), 13], [at(4, 9), 8], [at(4, 12), 0], [at(5), 0]]);
   });
 
+  it("leaves cancelled tickets out, and nothing waits on them", () => {
+    const h: History = {
+      head: "abc",
+      tickets: [
+        ticket("SPD-1", [at(2, 9), f("todo", "filters", 2)], [at(4, 9), f("cancelled", "filters", 2)]),
+        ticket("SPD-2", [at(2, 9), f("todo", "filters", 3, { depends_on: ["SPD-1"] })]),
+        ticket("SPD-3", [at(2, 9), f("cancelled", "search", 5)]),
+      ],
+    };
+    const [only, ...rest] = epics(testBoard(), h);
+    expect(rest).toEqual([]);
+    expect([only!.name, only!.points, only!.tickets.map((t) => [t.id, t.waitsOn])]).toEqual(["filters", 3, [["SPD-2", []]]]);
+    const s = epicSeries(testBoard(), h, "filters", { from: at(3), to: at(5) });
+    expect(s.map((p) => p.scope)).toEqual([5, 3, 3]);
+  });
+
   it("has no range for an epic no ticket was ever in", () => {
     expect(epicRange(history(), "nothing", at(5))).toBeNull();
   });

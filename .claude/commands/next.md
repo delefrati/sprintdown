@@ -38,13 +38,13 @@ first planned sprint, or creates one. Then stop.
 ## 3. Choose the ticket
 
 If the arguments name a ticket ID, take that ticket. If its `depends_on` tickets aren't all
-done, say which ones aren't before starting.
+done or cancelled, say which ones aren't before starting.
 
 Otherwise, pick in this order:
 1. **In progress:** a ticket in the current sprint with status `in-progress` is resumed
    first. If there are several, list them and ask which one.
 2. **Ready:** a `todo` ticket in the current sprint whose `depends_on` tickets all have a
-   done status (`done_statuses` in `sprintdown.yml`).
+   done or cancelled status (`done_statuses` and `cancelled_statuses` in `sprintdown.yml`).
    - Skip tickets owned by someone other than the user. Owners are git host handles. Get
      the user's handle from `gh api user -q .login` if that works, or ask.
    - Take tickets with a `rank` first, lowest rank first, with equal ranks by the lowest
@@ -52,7 +52,8 @@ Otherwise, pick in this order:
    - Among those without a `rank`, prefer a ticket that other open tickets depend on. Break
      ties by the lowest number.
 3. **Nothing ready:** say so.
-   - If every ticket in the current sprint has a done status, say the sprint is complete.
+   - If every ticket in the current sprint has a done or cancelled status (`cancelled_statuses`
+     in `sprintdown.yml`, by default `cancelled`), say the sprint is complete.
    - Otherwise, list the blocked tickets and what each one waits on.
 
    Then ask the user which of these to do. Offer only the ones that apply:

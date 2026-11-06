@@ -61,6 +61,23 @@ describe("sprintReport", () => {
     ]);
   });
 
+  it("counts a cancelled ticket as out of the sprint, and says it was cancelled", () => {
+    const h: History = {
+      head: "abc",
+      tickets: [
+        ticket("SPD-1", [at(1, 9), f("todo", "1", 2)], [at(5, 9), f("cancelled", "1", 2)]),
+        ticket("SPD-2", [at(1, 9), f("cancelled", "1", 3)]),
+        // Not finished at the end, cancelled since.
+        ticket("SPD-3", [at(1, 9), f("todo", "1", 1)], [at(20, 9), f("cancelled", "1", 1)]),
+      ],
+    };
+    const c = sprintReport(testBoard(), h, "1", range);
+    expect(ids(c.committed)).toEqual(["SPD-1", "SPD-3"]);
+    expect(ids(c.completed)).toEqual([]);
+    expect(c.changes.map((x) => [x.kind, x.ticket.id, x.cancelled])).toEqual([["removed", "SPD-1", true]]);
+    expect(c.unfinished.map((u) => [u.ticket.id, u.status, u.now])).toEqual([["SPD-3", "todo", "cancelled"]]);
+  });
+
   it("says a ticket taken out by clearing its sprint went to no sprint", () => {
     const h = history();
     h.tickets.push(ticket("SPD-8", [at(1, 9), f("todo", "1", 1)], [at(5, 9), { title: "T", status: "todo" }]));

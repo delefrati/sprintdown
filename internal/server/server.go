@@ -330,13 +330,14 @@ func headers(h http.Handler) http.Handler {
 // JSON shapes of the API.
 
 type boardJSON struct {
-	Name          string        `json:"name"`
-	Statuses      []string      `json:"statuses"`
-	DoneStatuses  []string      `json:"done_statuses"`
-	CurrentSprint *int          `json:"current_sprint"`
-	Sprints       []sprintJSON  `json:"sprints"`
-	Tickets       []ticketJSON  `json:"tickets"`
-	Problems      []problemJSON `json:"problems"`
+	Name              string        `json:"name"`
+	Statuses          []string      `json:"statuses"`
+	DoneStatuses      []string      `json:"done_statuses"`
+	CancelledStatuses []string      `json:"cancelled_statuses"`
+	CurrentSprint     *int          `json:"current_sprint"`
+	Sprints           []sprintJSON  `json:"sprints"`
+	Tickets           []ticketJSON  `json:"tickets"`
+	Problems          []problemJSON `json:"problems"`
 	// Error is set when the files changed and could not be reloaded. The rest
 	// of the response is then the last good load.
 	Error string `json:"error,omitempty"`
@@ -443,13 +444,14 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 
 	today := s.Now()
 	out := boardJSON{
-		Name:          s.name,
-		Statuses:      st.cfg.Statuses,
-		DoneStatuses:  st.cfg.DoneStatuses,
-		AvatarURL:     st.cfg.AvatarURL,
-		CurrentSprint: tickets.CurrentSprint(st.board.Sprints, today),
-		Sprints:       []sprintJSON{},
-		Tickets:       []ticketJSON{},
+		Name:              s.name,
+		Statuses:          st.cfg.Statuses,
+		DoneStatuses:      st.cfg.DoneStatuses,
+		CancelledStatuses: st.cfg.CancelledStatuses,
+		AvatarURL:         st.cfg.AvatarURL,
+		CurrentSprint:     tickets.CurrentSprint(st.board.Sprints, today),
+		Sprints:           []sprintJSON{},
+		Tickets:           []ticketJSON{},
 	}
 	if err != nil {
 		out.Error = err.Error()

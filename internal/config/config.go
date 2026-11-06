@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,8 +51,11 @@ type Config struct {
 	IDRegexp     *regexp.Regexp
 	Statuses     []string
 	DoneStatuses []string
-	Branch       string
-	Remote       string
+	// CancelledStatuses are valid statuses that aren't board columns. A ticket in
+	// one is kept, but is left out of the board, the charts and the reports.
+	CancelledStatuses []string
+	Branch            string
+	Remote            string
 	// AvatarURL is a URL template with {owner} in it, such as
 	// https://github.com/{owner}.png, for owners' pictures. Empty means
 	// initials only, so no owner's handle leaves the machine.
@@ -88,34 +92,36 @@ func PortFor(repo string) int {
 // Defaults returns the built-in settings, before any file, env var or flag.
 func Defaults() Config {
 	return Config{
-		Repo:         ".",
-		TicketsDir:   "tickets",
-		SprintsFile:  "tickets/sprints.yml",
-		IDPrefix:     "SPD",
-		Statuses:     []string{"todo", "in-progress", "review", "done"},
-		DoneStatuses: []string{"done"},
-		Branch:       "main",
-		Remote:       "origin",
-		PullEvery:    5 * time.Second,
+		Repo:              ".",
+		TicketsDir:        "tickets",
+		SprintsFile:       "tickets/sprints.yml",
+		IDPrefix:          "SPD",
+		Statuses:          []string{"todo", "in-progress", "review", "done"},
+		DoneStatuses:      []string{"done"},
+		CancelledStatuses: []string{"cancelled"},
+		Branch:            "main",
+		Remote:            "origin",
+		PullEvery:         5 * time.Second,
 	}
 }
 
 // settings is one layer of settings: the file, the environment or the flags.
 // Pointers tell "not set" apart from "set to empty".
 type settings struct {
-	Repo         *string        `yaml:"repo"`
-	TicketsDir   *string        `yaml:"tickets_dir"`
-	SprintsFile  *string        `yaml:"sprints_file"`
-	IDPrefix     *string        `yaml:"id_prefix"`
-	IDPattern    *string        `yaml:"id_pattern"`
-	Statuses     *[]string      `yaml:"statuses"`
-	DoneStatuses *[]string      `yaml:"done_statuses"`
-	Branch       *string        `yaml:"branch"`
-	Remote       *string        `yaml:"remote"`
-	AvatarURL    *string        `yaml:"avatar_url"`
-	Port         *int           `yaml:"port"`
-	NoPush       *bool          `yaml:"no_push"`
-	PullEvery    *time.Duration `yaml:"pull_every"`
+	Repo              *string        `yaml:"repo"`
+	TicketsDir        *string        `yaml:"tickets_dir"`
+	SprintsFile       *string        `yaml:"sprints_file"`
+	IDPrefix          *string        `yaml:"id_prefix"`
+	IDPattern         *string        `yaml:"id_pattern"`
+	Statuses          *[]string      `yaml:"statuses"`
+	DoneStatuses      *[]string      `yaml:"done_statuses"`
+	CancelledStatuses *[]string      `yaml:"cancelled_statuses"`
+	Branch            *string        `yaml:"branch"`
+	Remote            *string        `yaml:"remote"`
+	AvatarURL         *string        `yaml:"avatar_url"`
+	Port              *int           `yaml:"port"`
+	NoPush            *bool          `yaml:"no_push"`
+	PullEvery         *time.Duration `yaml:"pull_every"`
 }
 
 // apply sets what the layer sets. Repo is resolved by Load, since what it's
@@ -139,6 +145,9 @@ func (c *Config) apply(l settings) error {
 	if l.DoneStatuses != nil {
 		c.DoneStatuses = *l.DoneStatuses
 	}
+	if l.CancelledStatuses != nil {
+		c.CancelledStatuses = *l.CancelledStatuses
+	}
 	if l.Port != nil {
 		if *l.Port < 1 || *l.Port > 65535 {
 			return fmt.Errorf("port %d: want 1 to 65535", *l.Port)
@@ -158,10 +167,10 @@ func (c *Config) apply(l settings) error {
 type Flags struct {
 	config, repo, ticketsDir, sprintsFile, idPrefix, idPattern,
 	branch, remote, avatarURL optString
-	statuses, doneStatuses optList
-	port                   optInt
-	noPush                 optBool
-	pullEvery              optDuration
+	statuses, doneStatuses, cancelledStatuses optList
+	port                                      optInt
+	noPush                                    optBool
+	pullEvery                                 optDuration
 }
 
 // AddFlags registers a flag for every setting on fs, and --config.
@@ -175,6 +184,7 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	fs.Var(&f.idPattern, "id-pattern", "a regex for ticket IDs, which overrides --id-prefix")
 	fs.Var(&f.statuses, "statuses", "board columns, in order, comma-separated (default todo,in-progress,review,done)")
 	fs.Var(&f.doneStatuses, "done-statuses", "statuses that count as finished, comma-separated (default done)")
+	fs.Var(&f.cancelledStatuses, "cancelled-statuses", "statuses that aren't board columns, for tickets called off, comma-separated (default cancelled)")
 	fs.Var(&f.branch, "branch", "branch that moves are committed to (default main)")
 	fs.Var(&f.remote, "remote", "the git remote (default origin)")
 	fs.Var(&f.avatarURL, "avatar-url", "URL template with {owner} in it for owners' pictures (default: initials only)")
@@ -201,7 +211,7 @@ func (f *Flags) layer() settings {
 	l := settings{
 		Repo: str(f.repo), TicketsDir: str(f.ticketsDir), SprintsFile: str(f.sprintsFile),
 		IDPrefix: str(f.idPrefix), IDPattern: str(f.idPattern),
-		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses),
+		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses), CancelledStatuses: list(f.cancelledStatuses),
 		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL),
 	}
 	if f.port.set {
@@ -229,7 +239,10 @@ func envLayer(getenv func(string) string) (settings, error) {
 			*dst = &v
 		}
 	}
-	for name, dst := range map[string]**[]string{"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses} {
+	for name, dst := range map[string]**[]string{
+		"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses,
+		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses,
+	} {
 		if v := getenv(name); v != "" {
 			list := splitList(v)
 			*dst = &list
@@ -422,7 +435,26 @@ func (c *Config) validate() error {
 			return fmt.Errorf("done_statuses: %q is not in statuses", s)
 		}
 	}
+	for _, s := range c.CancelledStatuses {
+		if s == "" {
+			return fmt.Errorf("cancelled_statuses: empty status")
+		}
+		if known[s] {
+			return fmt.Errorf("cancelled_statuses: %q is also in statuses, which are the board's columns: take it out of one", s)
+		}
+	}
 	return nil
+}
+
+// KnownStatuses is every status a ticket can have: the board's columns, then the
+// cancelled ones.
+func (c *Config) KnownStatuses() []string {
+	return slices.Concat(c.Statuses, c.CancelledStatuses)
+}
+
+// IsCancelled says whether status is a cancelled one.
+func (c *Config) IsCancelled(status string) bool {
+	return slices.Contains(c.CancelledStatuses, status)
 }
 
 // optString, optList, optInt, optDuration and optBool are flag values that

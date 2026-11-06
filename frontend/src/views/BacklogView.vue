@@ -7,7 +7,7 @@ import { dragging, dropClass, middles, onDragStart, placeTicket, slotAt } from "
 import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
-import { ownerText, points, searchText, sprintLabel, ticketPath, uniq } from "../tickets";
+import { isCancelled, ownerText, points, searchText, sprintLabel, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -37,7 +37,8 @@ const options = computed((): Record<Select, [string, string][]> => {
   return {
     sprint: [["backlog", "Backlog"], ["all", "All sprints"],
       ...b.value.sprints.map((s): [string, string] => [String(s.number), sprintLabel(String(s.number))])],
-    status: [["", "Any status"], ...uniq([...b.value.statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s])],
+    status: [["", b.value.cancelled_statuses.length ? "Not cancelled" : "Any status"],
+      ...uniq([...b.value.statuses, ...b.value.cancelled_statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s])],
     owner: [["", "Anyone"], ["-", "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o)])],
     epic: [["", "Any epic"], ["-", "No epic"], ...uniq(ts.map((t) => t.epic)).map((e): [string, string] => [e, e])],
   };
@@ -72,7 +73,8 @@ function value(e: Event): string {
 function matches(t: Ticket, words: string[]): boolean {
   const { sprint, status, owner, epic } = f.value;
   if (sprint !== "all" && t.sprint !== sprint) return false;
-  if (status && t.status !== status) return false;
+  // Cancelled tickets only show when their status is picked.
+  if (status ? t.status !== status : isCancelled(b.value, t.status)) return false;
   if (owner === "-" ? t.owner : owner && t.owner !== owner) return false;
   if (epic === "-" ? t.epic : epic && t.epic !== epic) return false;
   return words.every((w) => searchText(t).includes(w));
@@ -86,9 +88,10 @@ const results = computed(() => {
   return f.value.sprint === "all" ? list : inOrder(list);
 });
 
-// The backlog's rows can be dragged to a place in it.
+// The backlog's rows can be dragged to a place in it. Cancelled tickets have no
+// place in a list (see placeList on the server).
 const orderable = computed(() => f.value.sprint === "backlog");
-const canDrag = (t: Ticket) => orderable.value && !!t.id && !pending.has(t.id);
+const canDrag = (t: Ticket) => orderable.value && !!t.id && !pending.has(t.id) && !isCancelled(b.value, t.status);
 
 // line is where in the list a drop would land, -1 for nowhere.
 const line = ref(-1);

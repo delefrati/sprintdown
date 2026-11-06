@@ -39,7 +39,11 @@ files. Never trust a ticket list from memory or from earlier in the conversation
   active by its dates. There may be none, as between sprints.
 - **Planned sprints:** the planned ones, in order of `start`.
 - **Last sprint:** the one with the highest number.
-- **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
+- **Cancelled ticket:** one whose status is in `cancelled_statuses`, by default `cancelled`.
+  It's neither done nor open, so it's left out of every list and count here. A ticket that
+  depends on one doesn't wait on it: for `depends_on`, cancelled counts as done.
+- **Done ticket:** one whose status is in `done_statuses`. Every other ticket that isn't
+  cancelled is **open**.
 - **Backlog ticket:** an open ticket with `sprint: backlog`.
 - **Unblocks:** how many open tickets depend on a ticket, directly or through others.
 
@@ -84,7 +88,7 @@ Fill the sprints one at a time, in order:
 
 1. **Kept tickets:** the tickets already in a planned sprint come first.
 2. **Ready rule:** a ticket can go in a sprint only if every one of its `depends_on` tickets
-   is done, in the current sprint, or placed in that sprint or an earlier one. Prefer an
+   is done, cancelled, in the current sprint, or placed in that sprint or an earlier one. Prefer an
    earlier one when a sprint would otherwise hold a long chain.
 3. **Order:** tickets that fit the theme come first, if there is one. Then tickets with a
    `rank`, lowest rank first, with equal ranks by the lowest number. That's the order people

@@ -168,6 +168,9 @@ func TestBoardJSON(t *testing.T) {
 	if strings.Join(got.Statuses, ",") != "todo,in-progress,review,done" || strings.Join(got.DoneStatuses, ",") != "done" {
 		t.Errorf("statuses %v, done %v", got.Statuses, got.DoneStatuses)
 	}
+	if strings.Join(got.CancelledStatuses, ",") != "cancelled" {
+		t.Errorf("cancelled statuses %v", got.CancelledStatuses)
+	}
 	if len(got.Sprints) != 2 || got.Sprints[0] != (sprintJSON{Number: 1, Start: "2026-11-04", End: "2026-11-17", Goal: "First", State: "active"}) {
 		t.Errorf("sprints %+v", got.Sprints)
 	}

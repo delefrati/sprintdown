@@ -141,13 +141,32 @@ func TestStatusMustBeKnown(t *testing.T) {
 	tk := ok("SPD-1")
 	tk.Status = "doing"
 	r.Ticket(tk)
-	want(t, run(t, r.Dir), `tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done`)
+	want(t, run(t, r.Dir), `tickets/SPD-1.md:4: status "doing" is not one of the configured statuses: todo, in-progress, review, done, cancelled`)
+}
+
+func TestCancelledStatusIsKnown(t *testing.T) {
+	r := newRepo(t)
+	tk := ok("SPD-1")
+	tk.Status = "cancelled"
+	r.Ticket(tk)
+	want(t, run(t, r.Dir))
+}
+
+func TestCancelledStatusesFromBoardFile(t *testing.T) {
+	r := newRepo(t).Board("cancelled_statuses: [wontfix]\n")
+	tk := ok("SPD-1")
+	tk.Status = "wontfix"
+	r.Ticket(tk)
+	tk = ok("SPD-2")
+	tk.Status = "cancelled"
+	r.Ticket(tk)
+	want(t, run(t, r.Dir), `tickets/SPD-2.md:4: status "cancelled" is not one of the configured statuses: todo, in-progress, review, done, wontfix`)
 }
 
 func TestStatusesFromBoardFile(t *testing.T) {
 	r := newRepo(t).Board("statuses: [open, closed]\ndone_statuses: [closed]\n")
 	r.Ticket(ok("SPD-1"))
-	want(t, run(t, r.Dir), `tickets/SPD-1.md:4: status "todo" is not one of the configured statuses: open, closed`)
+	want(t, run(t, r.Dir), `tickets/SPD-1.md:4: status "todo" is not one of the configured statuses: open, closed, cancelled`)
 }
 
 func TestSprintMustExist(t *testing.T) {

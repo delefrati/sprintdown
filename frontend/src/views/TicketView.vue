@@ -5,13 +5,13 @@ import Avatar from "../components/Avatar.vue";
 import BodyEditor from "../components/BodyEditor.vue";
 import DepList from "../components/DepList.vue";
 import FieldEditor from "../components/FieldEditor.vue";
-import StatusTag from "../components/StatusTag.vue";
+import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
 import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
-import { fieldValue, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
+import { fieldValue, isCancelled, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const id = String(route.params.id); // App keys views by path, so a new ID is a new view
@@ -55,7 +55,7 @@ watchEffect(() => {
 
 const blocks = computed(() => {
   const tk = t.value;
-  return tk ? sortedTickets.value.filter((x) => x.depends_on.includes(tk.id)).map((x) => x.id) : [];
+  return tk ? sortedTickets.value.filter((x) => x.depends_on.includes(tk.id) && !isCancelled(b.value, x.status)).map((x) => x.id) : [];
 });
 // local says how the user's clone has the ticket, when that isn't pushed.
 const local = computed(() => (t.value ? localText(t.value, b.value.local?.remote) : ""));
@@ -72,8 +72,8 @@ const history = computed(() =>
     when: new Date(e.time).toLocaleString(),
   })));
 
-// fields are the rows below the title, after Status, which is a tag. The
-// ones with a field can be edited here.
+// fields are the rows below the title, after Status, which has its own editor.
+// The ones with a field can be edited here.
 const fields = computed((): { label: string; text: string; field?: EditField }[] => {
   const tk = t.value;
   if (!tk) return [];
@@ -118,7 +118,7 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld
     </div>
     <dl class="fields">
       <dt>Status</dt>
-      <dd><StatusTag :status="t.status" /></dd>
+      <dd><StatusEditor :ticket="t" :locked="locked" /></dd>
       <template v-for="f in fields" :key="f.label">
         <dt>{{ f.label }}</dt>
         <dd>
