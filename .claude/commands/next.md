@@ -46,7 +46,10 @@ Otherwise, pick in this order:
    done status (`done_statuses` in `.board.yml`).
    - Skip tickets owned by someone other than the user. Owners are git host handles. Get
      the user's handle from `gh api user -q .login` if that works, or ask.
-   - Prefer a ticket that other open tickets depend on. Break ties by the lowest number.
+   - Take tickets with a `rank` first, lowest rank first, with equal ranks by the lowest
+     number. That's the order people set on the board.
+   - Among those without a `rank`, prefer a ticket that other open tickets depend on. Break
+     ties by the lowest number.
 3. **Nothing ready:** say so.
    - If every ticket in the current sprint has a done status, say the sprint is complete.
    - Otherwise, list the blocked tickets and what each one waits on.

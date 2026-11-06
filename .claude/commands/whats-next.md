@@ -36,8 +36,9 @@ files. Never trust a ticket list from memory or from earlier in the conversation
 - **Done ticket:** one whose status is in `done_statuses`. Every other ticket is **open**.
 - **Ready ticket:** a `todo` ticket whose `depends_on` tickets are all done.
 - **Blocked ticket:** a `todo` ticket with a `depends_on` ticket that isn't done.
-- **Order:** rank tickets by how many open tickets depend on them, directly or through
-  others, most first. Break ties by the lowest number.
+- **Order:** tickets with a `rank` first, lowest rank first, with equal ranks by the lowest
+  number. That's the order people set on the board. Then the others, by how many open tickets
+  depend on them, directly or through others, most first. Break ties by the lowest number.
 - **The user's handle:** owners are git host handles. Get the user's from
   `gh api user -q .login` if that works. If it doesn't, don't ask: show owners as they are.
 

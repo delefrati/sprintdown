@@ -74,7 +74,9 @@ with the next sprint starting when this one ends, or to stop.
    or about all of them together if there are many.
 4. **Candidates:** backlog tickets that are ready, meaning all their `depends_on` tickets are
    done. Also include tickets that will be ready once other picked tickets are done.
-5. **Order:** put tickets that more open tickets depend on first, then the lowest number.
+5. **Order:** put tickets with a `rank` first, lowest rank first, with equal ranks by the
+   lowest number. That's the order people set on the board. Then put tickets that more open
+   tickets depend on first, then the lowest number.
 6. **Owners:** include tickets owned by anyone, and show the owner.
 
 ## 6. Propose it

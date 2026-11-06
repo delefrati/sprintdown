@@ -167,6 +167,10 @@ tickets are in sprintdown's format:
   ends with the next step and the command to run for it, and changes nothing.
   `/whats-next 10` shows up to 10 candidates in each list.
 
+They all follow the order you set by dragging cards on the board: ready tickets with a `rank`
+come first, lowest rank first, and those without one follow, the ones others depend on first.
+A rank doesn't make a blocked ticket ready.
+
 They work in sessions opened in this repo. To have them in every project, link them into
 your user commands folder:
 

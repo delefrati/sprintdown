@@ -85,9 +85,10 @@ Fill the sprints one at a time, in order:
 2. **Ready rule:** a ticket can go in a sprint only if every one of its `depends_on` tickets
    is done, in the current sprint, or placed in that sprint or an earlier one. Prefer an
    earlier one when a sprint would otherwise hold a long chain.
-3. **Order:** tickets that fit the theme come first, if there is one. Then those that unblock
-   the most, then those that help one goal, such as the rest of an epic already in the
-   sprint. Break ties by the lowest number.
+3. **Order:** tickets that fit the theme come first, if there is one. Then tickets with a
+   `rank`, lowest rank first, with equal ranks by the lowest number. That's the order people
+   set on the board. Then those that unblock the most, then those that help one goal, such as
+   the rest of an epic already in the sprint. Break ties by the lowest number.
 4. **Capacity:** stop adding when the next ticket would take the sprint well past capacity,
    and try a smaller ticket that fits. A ticket bigger than the capacity goes in a sprint on
    its own, flagged so the user can split it.
