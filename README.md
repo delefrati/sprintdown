@@ -82,6 +82,15 @@ or not. Those cards show as your clone has them, are marked, and can't be moved,
 gives the commands to push or discard the change. Charts use only what's pushed. When your
 clone is on another branch, none of its changes show.
 
+The Sync button brings your clone level with the remote's branch, and its label says how, such as
+"Sync with origin/main: 2 in, 1 out". This is the one thing that touches your clone, and only when
+you click. If the clone is only behind it fast-forwards, if only ahead it pushes, and if both it
+rebases and then pushes. A pull moves the whole branch, so the page says how many files other than
+tickets come along. It never commits, stashes or resets. If your uncommitted edits get in the way,
+or a rebase hits a conflict, the clone stays as it was and the board says why. There's no button
+when the clone is on another branch, when a merge or rebase is in progress, or when a commit not
+pushed yet changes files outside the tickets folder. The board says which it is.
+
 **Settings and the address.** `serve` and `check` read one settings file: `--config <path>`, of
 any name, else `sprintdown.yml` in the folder `--repo` names, else in the current folder. Every
 setting also has a flag and an environment variable, such as `--port` and `SPRINTDOWN_PORT`;
