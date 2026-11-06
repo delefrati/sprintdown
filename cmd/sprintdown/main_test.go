@@ -44,7 +44,7 @@ func TestCheckPrintsOneLinePerProblemAndFails(t *testing.T) {
 func TestCheckCantRun(t *testing.T) {
 	r := testrepo.New(t).Board("ticket_dir: x\n")
 	if code, _, errOut := runArgs("check", "--repo", r.Dir); code != 2 || !strings.Contains(errOut, "ticket_dir") {
-		t.Errorf("bad .board.yml: exit %d, stderr %q", code, errOut)
+		t.Errorf("bad sprintdown.yml: exit %d, stderr %q", code, errOut)
 	}
 	if code, _, errOut := runArgs("check", "--repo", t.TempDir()); code != 2 || !strings.Contains(errOut, "tickets dir") {
 		t.Errorf("no tickets dir: exit %d, stderr %q", code, errOut)

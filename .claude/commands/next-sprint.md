@@ -10,10 +10,11 @@ given, they're the goal of the sprint.
 
 ## 1. Find the repos
 
-- **Tickets repo:** the folder with a `.board.yml`.
+- **Tickets repo:** the folder with a `sprintdown.yml`. If that file sets `repo`, the tickets
+  repo is there instead, counted from the file.
   1. Try the current folder first.
   2. Then look in its direct subfolders and in its sibling folders.
-  3. If more than one has a `.board.yml`, list them and ask which one.
+  3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
 - **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
   don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
@@ -22,7 +23,7 @@ given, they're the goal of the sprint.
 
 ## 2. Load the board
 
-Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+Read `sprintdown.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
 - **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
@@ -110,8 +111,8 @@ they agree.
   starts using states.
 - **Tickets:** change only the `sprint:` line of each ticket moved in or out. Leave
   `status:` and the rest of the frontmatter alone.
-- **Check:** if a `sprintdown` binary is available, run `sprintdown check --repo <tickets
-  repo>` and fix what it reports.
+- **Check:** if a `sprintdown` binary is available, run `sprintdown check --config <its
+  sprintdown.yml>` and fix what it reports.
 
 ## 8. Finish
 

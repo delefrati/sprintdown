@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
 	"sprintdown/internal/server"
 	"sprintdown/internal/tickets"
+	"sprintdown/internal/worktree"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -149,32 +151,46 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	keepToken(srv, newToken, stderr)
 	c := srv.Config()
 	warnIfNoPage(stderr, srv.PageBuilt())
-	if err := srv.OpenWorktree(""); err != nil {
-		fmt.Fprintf(stderr, "serve: moves are off, showing %s read-only: %v\n", c.Repo, err)
-	}
-	ln, err := net.Listen("tcp", server.Addr(c.Port))
+	// The port comes first: the worktree's lock names it.
+	ln, moved, err := server.Listen(c)
 	if err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 2
 	}
 	addr := ln.Addr().String()
+	srv.Port = ln.Addr().(*net.TCPAddr).Port
+	if moved {
+		fmt.Fprintf(stderr, "serve: the usual port %d is taken, so this is on %d, and the page needs the URL below once\n", config.PortFor(c.Repo), srv.Port)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	fmt.Fprintf(stdout, "sprintdown: serving %s\n", c.Repo)
-	if wt := srv.Worktree(); wt != nil {
+	opened := func(err error) {
+		if err != nil {
+			fmt.Fprintf(stderr, "serve: moves are off, showing %s read-only: %v\n", c.Repo, err)
+			return
+		}
+		wt := srv.Worktree()
 		fmt.Fprintf(stdout, "Moves are committed to %s/%s in %s\n", wt.Remote, wt.Branch, wt.Dir)
 		if wt.Aside != "" {
 			fmt.Fprintf(stderr, "serve: moves from an earlier run conflict with %s/%s; they are kept at %s\n", wt.Remote, wt.Branch, wt.Aside)
 		}
 	}
+	err = srv.OpenWorktree("")
+	opened(err)
+	// Another serve has the worktree: moves come back when it stops.
+	var held *worktree.HeldError
+	if errors.As(err, &held) {
+		go srv.RetryWhileHeld(ctx, "", time.Second, opened)
+	}
 	fmt.Fprintf(stdout, "Open %s (Ctrl+C to stop)\n", srv.URL(addr))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if wt := srv.Worktree(); wt != nil {
-		branch := wt.Remote + "/" + wt.Branch
-		go srv.PullWhileWatched(ctx, c.PullEvery, pullReporter(stderr, branch))
-		// Pushes from the user's clone show within a second, with no fetch.
-		go srv.FollowWhileWatched(ctx, server.FollowEvery, c.PullEvery, pullReporter(stderr, branch))
-	}
+	branch := c.Remote + "/" + c.Branch
+	// While moves are off, these do nothing.
+	go srv.PullWhileWatched(ctx, c.PullEvery, pullReporter(stderr, branch))
+	// Pushes from the user's clone show within a second, with no fetch.
+	go srv.FollowWhileWatched(ctx, server.FollowEvery, c.PullEvery, pullReporter(stderr, branch))
 	if err := srv.Serve(ctx, ln); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
@@ -183,7 +199,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 }
 
 // runCheck prints one line per problem and returns 1 if there are any.
-// Exit code 2 means check couldn't run at all, e.g. a bad .board.yml.
+// Exit code 2 means check couldn't run at all, e.g. a bad settings file.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr, nil)
 	if flags == nil {

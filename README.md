@@ -74,7 +74,23 @@ shows the branch as it is on the remote: while the page is open, `serve` pulls e
 seconds (`--pull-every`), so changes pushed by anyone, including agents, show up on their
 own. Over SSH, its fetches and pushes share one connection, which makes each one about a
 second faster, unless you set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand` yourself.
-Edits you haven't pushed yet don't show. `--port` changes the port.
+Edits you haven't pushed yet don't show.
+
+**Settings and the address.** `serve` and `check` read one settings file: `--config <path>`, of
+any name, else `sprintdown.yml` in the folder `--repo` names, else in the current folder. Every
+setting also has a flag and an environment variable, such as `--port` and `SPRINTDOWN_PORT`;
+flags win over the environment, and both over the file. See
+[Configuration](../sprintdown-docs/docs/design.md#configuration).
+
+Each project is a `serve` of its own, on its own port, so two boards are two tabs. With no port
+set, it comes from a hash of the repo's path, in 20000 to 29999, and stays the same on every
+start. If it's taken, `serve` uses the next free one and says so. A `port` that's set is used as
+it is, and `serve` stops if it's taken. **`8787` is no longer the default**, so a board moves to
+a new address unless its settings set a port. Open the URL `serve` prints once at the new address,
+since a page keeps its token for each port.
+
+A second `serve` on the same repo and branch shows the board read-only, and says which port the
+first is on. It takes over by itself when the first stops, even if it's killed.
 
 The owners' avatars above the columns filter the board: pick one or more to show only their
 tickets, or Unassigned for those with no owner. The counts follow, and the pick stays in the
@@ -125,7 +141,7 @@ networking turned on.
 ```
 
 Prints one line per problem (file, line when known, and the reason) and exits 1 if there are
-any. It exits 2 if it can't run, for example with a bad `.board.yml`. CI in a tickets repo can
+any. It exits 2 if it can't run, for example with a bad `sprintdown.yml`. CI in a tickets repo can
 run it on every push.
 
 ## Check for forbidden words

@@ -281,7 +281,7 @@ func TestUnknownTicketIs404(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")
-	for _, id := range []string{"SPD-2", "..%2F.board.yml", "spd-1"} {
+	for _, id := range []string{"SPD-2", "..%2Fsprintdown.yml", "spd-1"} {
 		if res, _ := get(t, ts.URL+"/api/tickets/"+id); res.StatusCode != 404 {
 			t.Errorf("%s: status %d, want 404", id, res.StatusCode)
 		}
@@ -320,9 +320,9 @@ func TestReloadsWhenFilesChange(t *testing.T) {
 		t.Errorf("after delete: %d tickets", len(got.Tickets))
 	}
 
-	touch(t, r, ".board.yml", "statuses: [todo, in-progress, done]\n")
+	touch(t, r, "sprintdown.yml", "statuses: [todo, in-progress, done]\n")
 	if got := board(t, ts); strings.Join(got.Statuses, ",") != "todo,in-progress,done" {
-		t.Errorf("after .board.yml change: statuses %v", got.Statuses)
+		t.Errorf("after sprintdown.yml change: statuses %v", got.Statuses)
 	}
 }
 
@@ -333,7 +333,7 @@ func TestBadReloadKeepsLastGoodLoad(t *testing.T) {
 	res, _ := get(t, ts.URL+"/api/board")
 	goodTag := res.Header.Get("ETag")
 
-	touch(t, r, ".board.yml", "ticket_dir: x\n")
+	touch(t, r, "sprintdown.yml", "ticket_dir: x\n")
 	got := board(t, ts)
 	if !strings.Contains(got.Error, "ticket_dir") || len(got.Tickets) != 1 {
 		t.Errorf("error %q, tickets %d", got.Error, len(got.Tickets))
@@ -342,7 +342,7 @@ func TestBadReloadKeepsLastGoodLoad(t *testing.T) {
 		t.Errorf("an error must change the ETag, got status %d", res.StatusCode)
 	}
 
-	touch(t, r, ".board.yml", "")
+	touch(t, r, "sprintdown.yml", "")
 	if got := board(t, ts); got.Error != "" {
 		t.Errorf("after fix: error %q", got.Error)
 	}

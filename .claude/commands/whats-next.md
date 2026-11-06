@@ -11,10 +11,11 @@ many candidates in each list instead of 5.
 
 ## 1. Find the repos
 
-- **Tickets repo:** the folder with a `.board.yml`.
+- **Tickets repo:** the folder with a `sprintdown.yml`. If that file sets `repo`, the tickets
+  repo is there instead, counted from the file.
   1. Try the current folder first.
   2. Then look in its direct subfolders and in its sibling folders.
-  3. If more than one has a `.board.yml`, list them and ask which one.
+  3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
 - **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
   don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
@@ -23,7 +24,7 @@ many candidates in each list instead of 5.
 
 ## 2. Load the board
 
-Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+Read `sprintdown.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
 - **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
@@ -77,8 +78,8 @@ Check the tickets repo and the code repo with read-only git commands, such as `g
 - tickets set to a done status that haven't been committed;
 - tickets set to `in-progress` with no related change in the code repo.
 
-If a `sprintdown` binary is available, run `sprintdown check --repo <tickets repo>` and
-report what it finds.
+If a `sprintdown` binary is available, run `sprintdown check --config <its sprintdown.yml>`
+and report what it finds.
 
 Leave out anything that's clean.
 

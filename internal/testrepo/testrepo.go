@@ -50,10 +50,10 @@ func (r *Repo) WriteFile(rel, content string) *Repo {
 	return r
 }
 
-// Board writes .board.yml.
+// Board writes sprintdown.yml.
 func (r *Repo) Board(yaml string) *Repo {
 	r.t.Helper()
-	return r.WriteFile(".board.yml", yaml)
+	return r.WriteFile("sprintdown.yml", yaml)
 }
 
 // Sprints writes the sprints file at its default path, tickets/sprints.yml.
@@ -143,14 +143,14 @@ func SprintdownDocs(t testing.TB) string {
 	switch {
 	case !set || dir == "":
 		dir = filepath.Join(root, "..", "sprintdown-docs")
-		if _, err := os.Stat(filepath.Join(dir, ".board.yml")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "sprintdown.yml")); err != nil {
 			t.Skipf("sprintdown-docs is not checked out next to sprintdown, at %s", dir)
 		}
 	default:
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(root, dir)
 		}
-		if _, err := os.Stat(filepath.Join(dir, ".board.yml")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, "sprintdown.yml")); err != nil {
 			t.Fatalf("SPRINTDOWN_DOCS: no tickets repo at %s: %v", dir, err)
 		}
 	}

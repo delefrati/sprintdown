@@ -9,10 +9,11 @@ This works with any project whose tickets are in sprintdown's format.
 
 ## 1. Find the repos
 
-- **Tickets repo:** the folder with a `.board.yml`.
+- **Tickets repo:** the folder with a `sprintdown.yml`. If that file sets `repo`, the tickets
+  repo is there instead, counted from the file.
   1. Try the current folder first.
   2. Then look in its direct subfolders and in its sibling folders.
-  3. If more than one has a `.board.yml`, list them and ask which one.
+  3. If more than one has a `sprintdown.yml`, list them and ask which one.
   4. If none does, say so and stop.
 - **Code repo:** the one named in the tickets repo's `CLAUDE.md` or `README.md`. If they
   don't name one and the tickets repo is called `<name>-docs`, use the sibling `<name>`
@@ -21,7 +22,7 @@ This works with any project whose tickets are in sprintdown's format.
 
 ## 2. Load the board
 
-Read `.board.yml`, the sprints file, and the frontmatter of every ticket. Use only the
+Read `sprintdown.yml`, the sprints file, and the frontmatter of every ticket. Use only the
 files. Never trust a ticket list from memory or from earlier in the conversation.
 
 - **Sprint state:** a sprint's `state` in the sprints file: `planned`, `active` or
@@ -43,7 +44,7 @@ Otherwise, pick in this order:
 1. **In progress:** a ticket in the current sprint with status `in-progress` is resumed
    first. If there are several, list them and ask which one.
 2. **Ready:** a `todo` ticket in the current sprint whose `depends_on` tickets all have a
-   done status (`done_statuses` in `.board.yml`).
+   done status (`done_statuses` in `sprintdown.yml`).
    - Skip tickets owned by someone other than the user. Owners are git host handles. Get
      the user's handle from `gh api user -q .login` if that works, or ask.
    - Take tickets with a `rank` first, lowest rank first, with equal ranks by the lowest

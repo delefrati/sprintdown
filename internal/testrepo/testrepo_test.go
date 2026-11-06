@@ -73,7 +73,7 @@ func TestWritesFilesWhereTheyBelong(t *testing.T) {
 		WriteFile("tickets/SPD-2.md", "not frontmatter\n")
 
 	for path, want := range map[string]string{
-		".board.yml":          "id_prefix: SPD\n",
+		"sprintdown.yml":      "id_prefix: SPD\n",
 		"tickets/sprints.yml": "- number: 1\n",
 		"tickets/SPD-2.md":    "not frontmatter\n",
 	} {

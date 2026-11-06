@@ -12,7 +12,7 @@ This repo is the sprintdown code. Its design, docs and tickets live in the separ
   internal URLs or text copied from other projects. Examples use made-up names and the
   `SPD` prefix.
 - **Stay generic.** Nothing specific to one team goes in the code. It goes in that team's
-  `.board.yml`.
+  `sprintdown.yml`.
 
 ## Definition of done
 

@@ -119,6 +119,24 @@ func Open(repo, remote, branch, cacheDir string) (*Worktree, error) {
 	return w, nil
 }
 
+// Mirror is where the file at path in the user's clone is in this worktree. ok
+// is false when path isn't in the clone's git repo.
+func (w *Worktree) Mirror(path string) (mirror string, ok bool) {
+	top, err := gitPath(w.clone, "--show-toplevel")
+	if err != nil {
+		return "", false
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(top, filepath.Join(dir, filepath.Base(path)))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.Join(w.Dir, rel), true
+}
+
 // ErrConflict is returned by Pull when commits made here don't apply on top
 // of the remote's branch.
 var ErrConflict = errors.New("the commits not pushed yet conflict with the remote")

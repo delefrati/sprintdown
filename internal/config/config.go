@@ -3,13 +3,18 @@
 // Settings apply in this order, later ones winning:
 //
 //  1. built-in defaults
-//  2. .board.yml at the root of the tickets repo (project settings)
-//  3. SPRINTDOWN_* environment variables (per-person settings only)
-//  4. command-line flags (per-person settings only)
+//  2. the settings file, sprintdown.yml
+//  3. SPRINTDOWN_* environment variables
+//  4. command-line flags
+//
+// Only one settings file is read: --config, else sprintdown.yml in the folder
+// that --repo names, else sprintdown.yml in the current folder.
 package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,12 +30,15 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// FileName is the project settings file at the root of a tickets repo.
-const FileName = ".board.yml"
+// FileName is the settings file looked for in a folder.
+const FileName = "sprintdown.yml"
 
 // Config is the resolved settings.
 type Config struct {
-	// Repo is the absolute path of the tickets repo. Per-person.
+	// File is the absolute path of the settings file, or of where it was looked
+	// for when there is none.
+	File string
+	// Repo is the absolute path of the tickets repo.
 	Repo string
 
 	TicketsDir  string
@@ -42,22 +50,40 @@ type Config struct {
 	IDRegexp     *regexp.Regexp
 	Statuses     []string
 	DoneStatuses []string
-	Branch       string // per-person override allowed
+	Branch       string
 	Remote       string
 	// AvatarURL is a URL template with {owner} in it, such as
 	// https://github.com/{owner}.png, for owners' pictures. Empty means
 	// initials only, so no owner's handle leaves the machine.
 	AvatarURL string
 
-	Port   int  // per-person
-	NoPush bool // per-person
-	// PullEvery is how often serve pulls while the page is open. Per-person.
+	// Port is the local port, 0 when none is set: serve then uses PortFor.
+	Port   int
+	NoPush bool
+	// PullEvery is how often serve pulls while the page is open.
 	PullEvery time.Duration
 }
 
 // MinPullEvery is the shortest pull interval allowed, so a typo such as 10ms
 // doesn't fetch from the git host all the time.
 const MinPullEvery = time.Second
+
+// The range of ports serve picks from when none is set.
+const (
+	FirstPort = 20000
+	LastPort  = 29999
+)
+
+// PortFor is the port for the repo at repo, an absolute path, when none is set:
+// from a hash of the path, so it stays the same on every start. That keeps
+// bookmarks working, and the token, which the page stores for each port.
+func PortFor(repo string) int {
+	if real, err := filepath.EvalSymlinks(repo); err == nil {
+		repo = real
+	}
+	sum := sha256.Sum256([]byte(repo))
+	return FirstPort + int(binary.BigEndian.Uint64(sum[:8])%(LastPort-FirstPort+1))
+}
 
 // Defaults returns the built-in settings, before any file, env var or flag.
 func Defaults() Config {
@@ -70,28 +96,178 @@ func Defaults() Config {
 		DoneStatuses: []string{"done"},
 		Branch:       "main",
 		Remote:       "origin",
-		Port:         8787,
 		PullEvery:    5 * time.Second,
 	}
 }
 
-// Flags holds the per-person command-line flags, and remembers which were set.
-type Flags struct {
-	repo, branch optString
-	port         optInt
-	noPush       optBool
-	pullEvery    optDuration
+// settings is one layer of settings: the file, the environment or the flags.
+// Pointers tell "not set" apart from "set to empty".
+type settings struct {
+	Repo         *string        `yaml:"repo"`
+	TicketsDir   *string        `yaml:"tickets_dir"`
+	SprintsFile  *string        `yaml:"sprints_file"`
+	IDPrefix     *string        `yaml:"id_prefix"`
+	IDPattern    *string        `yaml:"id_pattern"`
+	Statuses     *[]string      `yaml:"statuses"`
+	DoneStatuses *[]string      `yaml:"done_statuses"`
+	Branch       *string        `yaml:"branch"`
+	Remote       *string        `yaml:"remote"`
+	AvatarURL    *string        `yaml:"avatar_url"`
+	Port         *int           `yaml:"port"`
+	NoPush       *bool          `yaml:"no_push"`
+	PullEvery    *time.Duration `yaml:"pull_every"`
 }
 
-// AddFlags registers --repo, --branch, --port, --no-push and --pull-every on fs.
+// apply sets what the layer sets. Repo is resolved by Load, since what it's
+// relative to depends on the layer.
+func (c *Config) apply(l settings) error {
+	set := func(dst *string, src *string) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	set(&c.TicketsDir, l.TicketsDir)
+	set(&c.SprintsFile, l.SprintsFile)
+	set(&c.IDPrefix, l.IDPrefix)
+	set(&c.IDPattern, l.IDPattern)
+	set(&c.Branch, l.Branch)
+	set(&c.Remote, l.Remote)
+	set(&c.AvatarURL, l.AvatarURL)
+	if l.Statuses != nil {
+		c.Statuses = *l.Statuses
+	}
+	if l.DoneStatuses != nil {
+		c.DoneStatuses = *l.DoneStatuses
+	}
+	if l.Port != nil {
+		if *l.Port < 1 || *l.Port > 65535 {
+			return fmt.Errorf("port %d: want 1 to 65535", *l.Port)
+		}
+		c.Port = *l.Port
+	}
+	if l.NoPush != nil {
+		c.NoPush = *l.NoPush
+	}
+	if l.PullEvery != nil {
+		c.PullEvery = *l.PullEvery
+	}
+	return nil
+}
+
+// Flags holds the command-line flags, and remembers which were set.
+type Flags struct {
+	config, repo, ticketsDir, sprintsFile, idPrefix, idPattern,
+	branch, remote, avatarURL optString
+	statuses, doneStatuses optList
+	port                   optInt
+	noPush                 optBool
+	pullEvery              optDuration
+}
+
+// AddFlags registers a flag for every setting on fs, and --config.
 func AddFlags(fs *flag.FlagSet) *Flags {
 	f := &Flags{}
-	fs.Var(&f.repo, "repo", "path to the local clone of the tickets repo (default: current dir)")
-	fs.Var(&f.branch, "branch", "branch that moves are committed to (default: from "+FileName+")")
-	fs.Var(&f.port, "port", "local port (default 8787)")
+	fs.Var(&f.config, "config", "settings file to read (default: "+FileName+" in --repo, or in the current dir)")
+	fs.Var(&f.repo, "repo", "path to the local clone of the tickets repo (default: the settings file's folder)")
+	fs.Var(&f.ticketsDir, "tickets-dir", "folder of the ticket files, from the repo (default tickets)")
+	fs.Var(&f.sprintsFile, "sprints-file", "the sprints file, from the repo (default tickets/sprints.yml)")
+	fs.Var(&f.idPrefix, "id-prefix", "ticket IDs are <prefix>-<number> (default SPD)")
+	fs.Var(&f.idPattern, "id-pattern", "a regex for ticket IDs, which overrides --id-prefix")
+	fs.Var(&f.statuses, "statuses", "board columns, in order, comma-separated (default todo,in-progress,review,done)")
+	fs.Var(&f.doneStatuses, "done-statuses", "statuses that count as finished, comma-separated (default done)")
+	fs.Var(&f.branch, "branch", "branch that moves are committed to (default main)")
+	fs.Var(&f.remote, "remote", "the git remote (default origin)")
+	fs.Var(&f.avatarURL, "avatar-url", "URL template with {owner} in it for owners' pictures (default: initials only)")
+	fs.Var(&f.port, "port", "local port (default: worked out from the repo's path)")
 	fs.Var(&f.noPush, "no-push", "commit locally, don't push")
 	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 5s or 1m (default 5s)")
 	return f
+}
+
+// layer is the flags that were set, as settings.
+func (f *Flags) layer() settings {
+	str := func(o optString) *string {
+		if o.set {
+			return &o.v
+		}
+		return nil
+	}
+	list := func(o optList) *[]string {
+		if o.set {
+			return &o.v
+		}
+		return nil
+	}
+	l := settings{
+		Repo: str(f.repo), TicketsDir: str(f.ticketsDir), SprintsFile: str(f.sprintsFile),
+		IDPrefix: str(f.idPrefix), IDPattern: str(f.idPattern),
+		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses),
+		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL),
+	}
+	if f.port.set {
+		l.Port = &f.port.v
+	}
+	if f.noPush.set {
+		l.NoPush = &f.noPush.v
+	}
+	if f.pullEvery.set {
+		l.PullEvery = &f.pullEvery.v
+	}
+	return l
+}
+
+// envLayer is the environment variables that are set, as settings. An empty
+// variable counts as not set.
+func envLayer(getenv func(string) string) (settings, error) {
+	var l settings
+	for name, dst := range map[string]**string{
+		"SPRINTDOWN_REPO": &l.Repo, "SPRINTDOWN_TICKETS_DIR": &l.TicketsDir, "SPRINTDOWN_SPRINTS_FILE": &l.SprintsFile,
+		"SPRINTDOWN_ID_PREFIX": &l.IDPrefix, "SPRINTDOWN_ID_PATTERN": &l.IDPattern,
+		"SPRINTDOWN_BRANCH": &l.Branch, "SPRINTDOWN_REMOTE": &l.Remote, "SPRINTDOWN_AVATAR_URL": &l.AvatarURL,
+	} {
+		if v := getenv(name); v != "" {
+			*dst = &v
+		}
+	}
+	for name, dst := range map[string]**[]string{"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses} {
+		if v := getenv(name); v != "" {
+			list := splitList(v)
+			*dst = &list
+		}
+	}
+	if v := getenv("SPRINTDOWN_PORT"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_PORT=%q: not a number", v)
+		}
+		l.Port = &p
+	}
+	if v := getenv("SPRINTDOWN_NO_PUSH"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_NO_PUSH=%q: want true or false", v)
+		}
+		l.NoPush = &b
+	}
+	if v := getenv("SPRINTDOWN_PULL_EVERY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_PULL_EVERY=%q: want a duration such as 10s", v)
+		}
+		l.PullEvery = &d
+	}
+	return l, nil
+}
+
+// splitList reads a comma-separated list.
+func splitList(s string) []string {
+	list := []string{}
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			list = append(list, v)
+		}
+	}
+	return list
 }
 
 // WithRepo returns a copy of f with --repo set to dir, so the same settings
@@ -105,127 +281,97 @@ func (f *Flags) WithRepo(dir string) *Flags {
 	return &c
 }
 
+// WithConfig returns a copy of f with --config set to path.
+func (f *Flags) WithConfig(path string) *Flags {
+	c := *f
+	c.config = optString{v: path, set: true}
+	return &c
+}
+
 // Load resolves the settings. f may be nil when there are no flags; getenv is
 // usually os.Getenv.
 func Load(f *Flags, getenv func(string) string) (*Config, error) {
 	if f == nil {
 		f = &Flags{}
 	}
-	c := Defaults()
-
-	// The repo is per-person and says where .board.yml is, so resolve it first.
-	if v := getenv("SPRINTDOWN_REPO"); v != "" {
-		c.Repo = v
-	}
-	if f.repo.set {
-		c.Repo = f.repo.v
-	}
-	abs, err := filepath.Abs(c.Repo)
+	env, err := envLayer(getenv)
 	if err != nil {
-		return nil, fmt.Errorf("repo %q: %w", c.Repo, err)
+		return nil, err
 	}
-	c.Repo = abs
+	flags := f.layer()
+	// A --repo counts from the current folder, in the flag or the environment.
+	given := flags.Repo
+	if given == nil {
+		given = env.Repo
+	}
 
-	if err := c.applyFile(filepath.Join(c.Repo, FileName)); err != nil {
+	c := Defaults()
+	path, required := getenv("SPRINTDOWN_CONFIG"), true
+	if f.config.set {
+		path = f.config.v
+	}
+	if path == "" {
+		folder := "."
+		if given != nil {
+			folder = *given
+		}
+		path, required = filepath.Join(folder, FileName), false
+	}
+	if c.File, err = filepath.Abs(path); err != nil {
+		return nil, fmt.Errorf("settings file %q: %w", path, err)
+	}
+	file, err := readFile(c.File, required)
+	if err != nil {
 		return nil, err
 	}
 
-	if v := getenv("SPRINTDOWN_BRANCH"); v != "" {
-		c.Branch = v
-	}
-	if v := getenv("SPRINTDOWN_PORT"); v != "" {
-		p, err := strconv.Atoi(v)
-		if err != nil {
-			return nil, fmt.Errorf("SPRINTDOWN_PORT=%q: not a number", v)
+	// The repo is given, else the file says where it is, from the file, else it's
+	// the file's folder.
+	c.Repo = filepath.Dir(c.File)
+	if file.Repo != nil && *file.Repo != "" {
+		c.Repo = *file.Repo
+		if !filepath.IsAbs(c.Repo) {
+			c.Repo = filepath.Join(filepath.Dir(c.File), c.Repo)
 		}
-		c.Port = p
 	}
-	if v := getenv("SPRINTDOWN_NO_PUSH"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			return nil, fmt.Errorf("SPRINTDOWN_NO_PUSH=%q: want true or false", v)
-		}
-		c.NoPush = b
+	if given != nil {
+		c.Repo = *given
 	}
-	if v := getenv("SPRINTDOWN_PULL_EVERY"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return nil, fmt.Errorf("SPRINTDOWN_PULL_EVERY=%q: want a duration such as 10s", v)
-		}
-		c.PullEvery = d
+	if c.Repo, err = filepath.Abs(c.Repo); err != nil {
+		return nil, fmt.Errorf("repo %q: %w", c.Repo, err)
 	}
 
-	if f.branch.set {
-		c.Branch = f.branch.v
-	}
-	if f.port.set {
-		c.Port = f.port.v
-	}
-	if f.noPush.set {
-		c.NoPush = f.noPush.v
-	}
-	if f.pullEvery.set {
-		c.PullEvery = f.pullEvery.v
+	for _, l := range []settings{file, env, flags} {
+		if err := c.apply(l); err != nil {
+			return nil, err
+		}
 	}
 	if c.PullEvery < MinPullEvery {
 		return nil, fmt.Errorf("pull interval %s: must be at least %s", c.PullEvery, MinPullEvery)
 	}
-
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
 	return &c, nil
 }
 
-// file mirrors .board.yml. Pointers tell "not set" apart from "set to empty".
-type file struct {
-	TicketsDir   *string   `yaml:"tickets_dir"`
-	SprintsFile  *string   `yaml:"sprints_file"`
-	IDPrefix     *string   `yaml:"id_prefix"`
-	IDPattern    *string   `yaml:"id_pattern"`
-	Statuses     *[]string `yaml:"statuses"`
-	DoneStatuses *[]string `yaml:"done_statuses"`
-	Branch       *string   `yaml:"branch"`
-	Remote       *string   `yaml:"remote"`
-	AvatarURL    *string   `yaml:"avatar_url"`
-}
-
-// applyFile applies .board.yml if it exists. A missing file means all defaults.
-func (c *Config) applyFile(path string) error {
+// readFile reads the settings file at path. A missing file is all defaults,
+// unless it's required: one that was asked for by name must be there.
+func readFile(path string, required bool) (settings, error) {
+	var l settings
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if errors.Is(err, os.ErrNotExist) && !required {
+		return l, nil
 	}
 	if err != nil {
-		return err
+		return l, fmt.Errorf("settings file: %w", err)
 	}
-
-	var fc file
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true) // a typo like "ticket_dir" is an error, not a silent default
-	if err := dec.Decode(&fc); err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%s: %w", FileName, err)
+	if err := dec.Decode(&l); err != nil && !errors.Is(err, io.EOF) {
+		return l, fmt.Errorf("%s: %w", path, err)
 	}
-
-	set := func(dst *string, src *string) {
-		if src != nil {
-			*dst = *src
-		}
-	}
-	set(&c.TicketsDir, fc.TicketsDir)
-	set(&c.SprintsFile, fc.SprintsFile)
-	set(&c.IDPrefix, fc.IDPrefix)
-	set(&c.IDPattern, fc.IDPattern)
-	set(&c.Branch, fc.Branch)
-	set(&c.Remote, fc.Remote)
-	set(&c.AvatarURL, fc.AvatarURL)
-	if fc.Statuses != nil {
-		c.Statuses = *fc.Statuses
-	}
-	if fc.DoneStatuses != nil {
-		c.DoneStatuses = *fc.DoneStatuses
-	}
-	return nil
+	return l, nil
 }
 
 func (c *Config) validate() error {
@@ -276,14 +422,11 @@ func (c *Config) validate() error {
 			return fmt.Errorf("done_statuses: %q is not in statuses", s)
 		}
 	}
-
-	if c.Port < 1 || c.Port > 65535 {
-		return fmt.Errorf("port %d: want 1 to 65535", c.Port)
-	}
 	return nil
 }
 
-// optString, optInt and optBool are flag values that remember whether they were set.
+// optString, optList, optInt, optDuration and optBool are flag values that
+// remember whether they were set.
 
 type optString struct {
 	v   string
@@ -292,6 +435,14 @@ type optString struct {
 
 func (o *optString) String() string     { return o.v }
 func (o *optString) Set(s string) error { o.v, o.set = s, true; return nil }
+
+type optList struct {
+	v   []string
+	set bool
+}
+
+func (o *optList) String() string     { return strings.Join(o.v, ",") }
+func (o *optList) Set(s string) error { o.v, o.set = splitList(s), true; return nil }
 
 type optInt struct {
 	v   int

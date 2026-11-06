@@ -24,7 +24,7 @@ fi
 # Some tests also run against sprintdown-docs when it's checked out next to this
 # repo. Mount it read-only and tell them where it is.
 docs=()
-if [ -f ../sprintdown-docs/.board.yml ]; then
+if [ -f ../sprintdown-docs/sprintdown.yml ]; then
   docs=(-v "$(cd ../sprintdown-docs && pwd)":/sprintdown-docs:ro -e SPRINTDOWN_DOCS=/sprintdown-docs)
 fi
 

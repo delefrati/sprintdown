@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,6 +63,30 @@ func Addr(port int) string {
 	return "127.0.0.1:" + strconv.Itoa(port)
 }
 
+// Listen is the listener for c's port. A port that's set is used as it is, and
+// it's an error when it's taken. With none set, the port comes from the repo's
+// path (config.PortFor), or is the next free one after it, wrapping around in the
+// range. moved says that it isn't the usual one, which the page's stored token
+// is for.
+func Listen(c *config.Config) (ln net.Listener, moved bool, err error) {
+	if c.Port != 0 {
+		ln, err = net.Listen("tcp", Addr(c.Port))
+		if err != nil {
+			return nil, false, fmt.Errorf("port %d is taken, or can't be used: %w", c.Port, err)
+		}
+		return ln, false, nil
+	}
+	first := config.PortFor(c.Repo)
+	size := config.LastPort - config.FirstPort + 1
+	for i := range size {
+		port := config.FirstPort + (first-config.FirstPort+i)%size
+		if ln, err = net.Listen("tcp", Addr(port)); err == nil {
+			return ln, i > 0, nil
+		}
+	}
+	return nil, false, fmt.Errorf("no free port from %d to %d: %w", config.FirstPort, config.LastPort, err)
+}
+
 // Server holds the latest good load of a tickets repo.
 type Server struct {
 	flags  *config.Flags
@@ -71,6 +96,10 @@ type Server struct {
 	// Token is the startup token every API call must carry. It's new on each
 	// start, unless KeepToken reuses a saved one.
 	Token string
+	// Port is the port this server listens on, which the worktree's lock
+	// names, so another serve can say where the board is. Set it before
+	// OpenWorktree.
+	Port int
 	// name is the user's clone's folder name, shown as the board's name.
 	name string
 	// page is the page's files: the built page, or a fake one in tests.
@@ -101,6 +130,8 @@ type Server struct {
 	// while moves are off; movesErr then says why, if OpenWorktree failed.
 	wt       *worktree.Worktree
 	movesErr error
+	// lock is held for as long as wt is ours (see worktree.TakeLock).
+	lock *worktree.Lock
 	// pullErr is why the last pull failed, nil when it worked. The board
 	// shows it, since the tickets are then as of an older pull.
 	pullErr error
@@ -125,7 +156,7 @@ type state struct {
 }
 
 // New loads the repo once. An error means sprintdown can't serve it at all,
-// for example a bad .board.yml; problems in single tickets are not errors.
+// for example a bad settings file; problems in single tickets are not errors.
 func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	token, err := newToken()
 	if err != nil {
@@ -209,8 +240,8 @@ func loadState(cfg *config.Config) (*state, error) {
 	return st, nil
 }
 
-// fingerprint describes .board.yml, the sprints file and the ticket files by
-// name, size and modification time. cfg is nil when no settings have loaded yet.
+// fingerprint describes the settings file, the sprints file and the ticket files
+// by name, size and modification time. cfg is nil when no settings have loaded yet.
 func fingerprint(cfg *config.Config) string {
 	var b strings.Builder
 	stat := func(path string) {
@@ -224,7 +255,7 @@ func fingerprint(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	stat(filepath.Join(cfg.Repo, config.FileName))
+	stat(cfg.File)
 	stat(filepath.Join(cfg.Repo, filepath.FromSlash(cfg.SprintsFile)))
 	dir := filepath.Join(cfg.Repo, filepath.FromSlash(cfg.TicketsDir))
 	stat(dir)

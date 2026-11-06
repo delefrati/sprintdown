@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,27 +12,36 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"sprintdown/internal/config"
 	"sprintdown/internal/tickets"
 	"sprintdown/internal/worktree"
 )
 
-// OpenWorktree turns moves on. It opens sprintdown's worktree of the
+// OpenWorktree turns moves on. It takes the lock on sprintdown's worktree of the
 // configured branch in cacheDir, or in worktree.CacheDir() when cacheDir is
-// empty, and from then on reads the tickets from there, so the board shows
-// what moves change.
+// empty, opens the worktree, and from then on reads the tickets from there, so
+// the board shows what moves change.
 //
 // On error the server stays read-only on the user's clone, and moves answer
-// with the error.
+// with the error. A worktree.HeldError means another serve has the worktree (see
+// RetryWhileHeld).
 func (s *Server) OpenWorktree(cacheDir string) error {
 	c := s.Config()
 	var wt *worktree.Worktree
+	var lock *worktree.Lock
 	var err error
 	if cacheDir == "" {
 		cacheDir, err = worktree.CacheDir()
 	}
 	if err == nil {
-		wt, err = worktree.Open(c.Repo, c.Remote, c.Branch, cacheDir)
+		lock, err = worktree.TakeLock(c.Repo, c.Remote, c.Branch, cacheDir, s.Port)
+	}
+	if err == nil {
+		if wt, err = worktree.Open(c.Repo, c.Remote, c.Branch, cacheDir); err != nil {
+			lock.Release()
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -39,16 +49,71 @@ func (s *Server) OpenWorktree(cacheDir string) error {
 		s.movesErr = err
 		return err
 	}
-	s.wt = wt
-	s.flags = s.flags.WithRepo(wt.Repo)
+	s.wt, s.movesErr = wt, nil
+	s.lock = lock
 	// Watch the worktree from now on, even if its settings don't load below.
 	watch := *c
 	watch.Repo = wt.Repo
+	s.flags, watch.File = settingsIn(wt, c, s.flags)
 	s.watch = &watch
 	// A load error here is shown like any other: the branch is what moves
 	// change, so it's what the board shows, even when it doesn't load.
 	s.err = s.reload()
 	return nil
+}
+
+// settingsIn is the flags that load c's settings once the tickets are read from
+// wt, and the settings file they read. A file in the clone's git repo is read
+// from the worktree, so it's the branch's, as the tickets are. One the branch
+// doesn't have, as it's not committed, or one outside the repo stays where it is.
+func settingsIn(wt *worktree.Worktree, c *config.Config, flags *config.Flags) (*config.Flags, string) {
+	f := flags.WithRepo(wt.Repo)
+	if _, err := os.Stat(c.File); err != nil {
+		// No file: one that comes with a pull is read from the worktree.
+		return f, filepath.Join(wt.Repo, config.FileName)
+	}
+	file := c.File
+	if mirror, ok := wt.Mirror(c.File); ok {
+		if _, err := os.Stat(mirror); err == nil {
+			file = mirror
+		}
+	}
+	return f.WithConfig(file), file
+}
+
+// RetryWhileHeld tries to open the worktree every interval until the other serve
+// that holds its lock has stopped, so moves come back without a restart, or
+// until ctx is done. done, if set, gets the result of the try that ended it.
+func (s *Server) RetryWhileHeld(ctx context.Context, cacheDir string, every time.Duration, done func(error)) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		err := s.OpenWorktree(cacheDir)
+		var held *worktree.HeldError
+		if errors.As(err, &held) {
+			continue
+		}
+		if done != nil {
+			done(err)
+		}
+		return
+	}
+}
+
+// ReleaseWorktree lets go of the worktree's lock, for another serve to take. A
+// process's locks go when it stops, so only tests call this.
+func (s *Server) ReleaseWorktree() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock != nil {
+		s.lock.Release()
+		s.lock = nil
+	}
 }
 
 // Worktree returns where moves are made, or nil while moves are off.

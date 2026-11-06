@@ -368,7 +368,7 @@ func TestBadSettingsOnTheBranchStillWatchTheWorktree(t *testing.T) {
 	user.Ticket(ticket("SPD-1", "todo", "backlog"))
 	user.InitGit()
 	bare := user.WithRemote()
-	testrepo.PushFrom(t, bare, ".board.yml", "ticket_dir: typo\n", "bad settings")
+	testrepo.PushFrom(t, bare, "sprintdown.yml", "ticket_dir: typo\n", "bad settings")
 
 	s, ts := start(t, user.Dir, "2026-11-10")
 	if err := s.OpenWorktree(t.TempDir()); err != nil {
@@ -377,7 +377,7 @@ func TestBadSettingsOnTheBranchStillWatchTheWorktree(t *testing.T) {
 	if b := board(t, ts); !strings.Contains(b.Error, "ticket_dir") {
 		t.Fatalf("board error %q, want the bad setting", b.Error)
 	}
-	fixed := filepath.Join(s.Worktree().Dir, ".board.yml")
+	fixed := filepath.Join(s.Worktree().Dir, "sprintdown.yml")
 	later := time.Now().Add(time.Hour)
 	if err := os.WriteFile(fixed, nil, 0o644); err != nil {
 		t.Fatal(err)

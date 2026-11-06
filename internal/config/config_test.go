@@ -2,7 +2,9 @@ package config
 
 import (
 	"flag"
+	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -53,6 +55,7 @@ func TestDefaultsWithoutFile(t *testing.T) {
 
 	want := Defaults()
 	want.Repo = r.Dir
+	want.File = filepath.Join(r.Dir, FileName)
 	want.IDRegexp = c.IDRegexp
 	if !reflect.DeepEqual(*c, want) {
 		t.Errorf("got  %+v\nwant %+v", *c, want)
@@ -65,7 +68,7 @@ func TestDefaultsWithoutFile(t *testing.T) {
 func TestEmptyFileMeansDefaults(t *testing.T) {
 	r := repoWith(t, "# nothing set\n")
 	c := mustLoad(t, flags(t, "--repo", r.Dir), nil)
-	if c.TicketsDir != "tickets" || c.Branch != "main" || c.Port != 8787 {
+	if c.TicketsDir != "tickets" || c.Branch != "main" || c.Port != 0 {
 		t.Errorf("got %+v", c)
 	}
 }
@@ -113,7 +116,7 @@ func TestIDPatternOverridesPrefix(t *testing.T) {
 }
 
 // TestPrecedence walks one setting of each kind through every layer:
-// defaults < .board.yml < env < flags.
+// defaults < sprintdown.yml < env < flags.
 func TestPrecedence(t *testing.T) {
 	board := "branch: from-file\n"
 	tests := []struct {
@@ -125,8 +128,8 @@ func TestPrecedence(t *testing.T) {
 		port   int
 		noPush bool
 	}{
-		{"defaults", "", nil, nil, "main", 8787, false},
-		{"file", board, nil, nil, "from-file", 8787, false},
+		{"defaults", "", nil, nil, "main", 0, false},
+		{"file", board, nil, nil, "from-file", 0, false},
 		{"env over file", board,
 			map[string]string{"SPRINTDOWN_BRANCH": "from-env", "SPRINTDOWN_PORT": "9000", "SPRINTDOWN_NO_PUSH": "true"},
 			nil, "from-env", 9000, true},
@@ -134,7 +137,7 @@ func TestPrecedence(t *testing.T) {
 			map[string]string{"SPRINTDOWN_BRANCH": "from-env", "SPRINTDOWN_PORT": "9000", "SPRINTDOWN_NO_PUSH": "true"},
 			[]string{"--branch", "from-flag", "--port", "9100", "--no-push=false"}, "from-flag", 9100, false},
 		{"flags over file", board, nil,
-			[]string{"--branch=from-flag", "--no-push"}, "from-flag", 8787, true},
+			[]string{"--branch=from-flag", "--no-push"}, "from-flag", 0, true},
 		{"unset flags leave env alone", board,
 			map[string]string{"SPRINTDOWN_BRANCH": "from-env"},
 			[]string{"--port", "9100"}, "from-env", 9100, false},
@@ -173,7 +176,7 @@ func TestRepoDefaultsToCurrentDir(t *testing.T) {
 		t.Errorf("repo = %s, want %s", c.Repo, r.Dir)
 	}
 	if c.IDPrefix != "CWD" {
-		t.Errorf("didn't read .board.yml from the current dir")
+		t.Errorf("didn't read %s from the current dir", FileName)
 	}
 }
 
@@ -186,11 +189,183 @@ func TestRelativeRepoBecomesAbsolute(t *testing.T) {
 	}
 }
 
-func TestProjectSettingsIgnoreEnv(t *testing.T) {
-	r := repoWith(t, "")
-	c := mustLoad(t, flags(t, "--repo", r.Dir), map[string]string{"SPRINTDOWN_TICKETS_DIR": "other"})
-	if c.TicketsDir != "tickets" {
-		t.Errorf("tickets_dir is a project setting; env must not change it, got %q", c.TicketsDir)
+// TestEverySettingLayers checks each setting: its flag beats its environment
+// variable, which beats the file, which beats the default.
+func TestEverySettingLayers(t *testing.T) {
+	str := func(s string) string { return s }
+	list := func(l []string) string { return strings.Join(l, " ") }
+	tests := []struct {
+		key, flag, env        string
+		file, envVal, flagVal string
+		want                  [3]string // from the file, the env, the flag
+		get                   func(*Config) string
+		def                   string
+	}{
+		{"tickets_dir", "--tickets-dir", "SPRINTDOWN_TICKETS_DIR", "a", "b", "c", [3]string{"a", "b", "c"},
+			func(c *Config) string { return str(c.TicketsDir) }, "tickets"},
+		{"sprints_file", "--sprints-file", "SPRINTDOWN_SPRINTS_FILE", "a.yml", "b.yml", "c.yml", [3]string{"a.yml", "b.yml", "c.yml"},
+			func(c *Config) string { return str(c.SprintsFile) }, "tickets/sprints.yml"},
+		{"id_prefix", "--id-prefix", "SPRINTDOWN_ID_PREFIX", "AA", "BB", "CC", [3]string{"AA", "BB", "CC"},
+			func(c *Config) string { return str(c.IDPrefix) }, "SPD"},
+		{"id_pattern", "--id-pattern", "SPRINTDOWN_ID_PATTERN", "^a$", "^b$", "^c$", [3]string{"^a$", "^b$", "^c$"},
+			func(c *Config) string { return c.IDRegexp.String() }, `^SPD-\d+$`},
+		{"statuses", "--statuses", "SPRINTDOWN_STATUSES", "[done, a]", "done,b", "done, c", [3]string{"done a", "done b", "done c"},
+			func(c *Config) string { return list(c.Statuses) }, "todo in-progress review done"},
+		{"done_statuses", "--done-statuses", "SPRINTDOWN_DONE_STATUSES", "[todo]", "review", "todo,review", [3]string{"todo", "review", "todo review"},
+			func(c *Config) string { return list(c.DoneStatuses) }, "done"},
+		{"branch", "--branch", "SPRINTDOWN_BRANCH", "a", "b", "c", [3]string{"a", "b", "c"},
+			func(c *Config) string { return str(c.Branch) }, "main"},
+		{"remote", "--remote", "SPRINTDOWN_REMOTE", "a", "b", "c", [3]string{"a", "b", "c"},
+			func(c *Config) string { return str(c.Remote) }, "origin"},
+		{"avatar_url", "--avatar-url", "SPRINTDOWN_AVATAR_URL", "https://a/{owner}", "https://b/{owner}", "https://c/{owner}",
+			[3]string{"https://a/{owner}", "https://b/{owner}", "https://c/{owner}"},
+			func(c *Config) string { return str(c.AvatarURL) }, ""},
+		{"port", "--port", "SPRINTDOWN_PORT", "8801", "8802", "8803", [3]string{"8801", "8802", "8803"},
+			func(c *Config) string { return fmt.Sprint(c.Port) }, "0"},
+		{"no_push", "--no-push", "SPRINTDOWN_NO_PUSH", "true", "false", "true", [3]string{"true", "false", "true"},
+			func(c *Config) string { return fmt.Sprint(c.NoPush) }, "false"},
+		{"pull_every", "--pull-every", "SPRINTDOWN_PULL_EVERY", "10s", "20s", "30s", [3]string{"10s", "20s", "30s"},
+			func(c *Config) string { return c.PullEvery.String() }, "5s"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.key, func(t *testing.T) {
+			r := repoWith(t, tc.key+": "+tc.file+"\n")
+			repo := []string{"--repo", r.Dir}
+			if got := tc.get(mustLoad(t, flags(t, "--repo", repoWith(t, "").Dir), nil)); got != tc.def {
+				t.Errorf("default: %q, want %q", got, tc.def)
+			}
+			if got := tc.get(mustLoad(t, flags(t, repo...), nil)); got != tc.want[0] {
+				t.Errorf("file: %q, want %q", got, tc.want[0])
+			}
+			e := map[string]string{tc.env: tc.envVal}
+			if got := tc.get(mustLoad(t, flags(t, repo...), e)); got != tc.want[1] {
+				t.Errorf("env over file: %q, want %q", got, tc.want[1])
+			}
+			args := append(repo, tc.flag+"="+tc.flagVal)
+			if got := tc.get(mustLoad(t, flags(t, args...), e)); got != tc.want[2] {
+				t.Errorf("flag over env: %q, want %q", got, tc.want[2])
+			}
+		})
+	}
+}
+
+// The repo has the same layers, each counting from its own place.
+func TestRepoLayers(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	write(t, filepath.Join(root, "conf", "a.yml"), "repo: ../from-file\n")
+	t.Chdir(root)
+	c := mustLoad(t, flags(t, "--config", "conf/a.yml"), nil)
+	if want := filepath.Join(root, "from-file"); c.Repo != want {
+		t.Errorf("file: %s, want %s", c.Repo, want)
+	}
+	e := map[string]string{"SPRINTDOWN_REPO": "from-env"}
+	c = mustLoad(t, flags(t, "--config", "conf/a.yml"), e)
+	if want := filepath.Join(root, "from-env"); c.Repo != want {
+		t.Errorf("env over file: %s, want %s, from the current folder", c.Repo, want)
+	}
+	c = mustLoad(t, flags(t, "--config", "conf/a.yml", "--repo", "from-flag"), e)
+	if want := filepath.Join(root, "from-flag"); c.Repo != want {
+		t.Errorf("flag over env: %s, want %s, from the current folder", c.Repo, want)
+	}
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// --config with a relative repo, from another folder: the repo counts from the
+// file, wherever the command runs.
+func TestConfigWithARelativeRepoFromAnotherFolder(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	file := filepath.Join(root, "team-boards", "shop.yml")
+	write(t, file, "repo: ../shop\nid_prefix: SHOP\n")
+	elsewhere := filepath.Join(root, "some", "where")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(elsewhere)
+
+	for name, c := range map[string]*Config{
+		"relative flag": mustLoad(t, flags(t, "--config", "../../team-boards/shop.yml"), nil),
+		"absolute flag": mustLoad(t, flags(t, "--config", file), nil),
+		"environment":   mustLoad(t, nil, map[string]string{"SPRINTDOWN_CONFIG": file}),
+	} {
+		if want := filepath.Join(root, "shop"); c.Repo != want || c.IDPrefix != "SHOP" || c.File != file {
+			t.Errorf("%s: repo %s, prefix %s, file %s; want %s, SHOP, %s", name, c.Repo, c.IDPrefix, c.File, want, file)
+		}
+	}
+}
+
+func TestConfigWithoutARepoIsItsFolder(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	file := filepath.Join(root, "board", "any-name.yml")
+	write(t, file, "id_prefix: ANY\n")
+	c := mustLoad(t, flags(t, "--config", file), nil)
+	if c.Repo != filepath.Dir(file) || c.IDPrefix != "ANY" {
+		t.Errorf("repo %s, prefix %s", c.Repo, c.IDPrefix)
+	}
+}
+
+func TestConfigMustExist(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.yml")
+	if _, err := Load(flags(t, "--config", missing), env(nil)); err == nil || !strings.Contains(err.Error(), "nope.yml") {
+		t.Errorf("flag: err = %v", err)
+	}
+	if _, err := Load(nil, env(map[string]string{"SPRINTDOWN_CONFIG": missing})); err == nil {
+		t.Error("env: want an error")
+	}
+}
+
+// Only one file is read: --config over the one in --repo, and the one in --repo
+// over the current folder's. Settings don't merge.
+func TestOnlyOneFileIsRead(t *testing.T) {
+	cwd := repoWith(t, "id_prefix: CWD\nbranch: cwd\n")
+	repo := repoWith(t, "id_prefix: REPO\n")
+	other := filepath.Join(t.TempDir(), "other.yml")
+	write(t, other, "remote: other\n")
+	t.Chdir(cwd.Dir)
+
+	c := mustLoad(t, flags(t, "--repo", repo.Dir), nil)
+	if c.IDPrefix != "REPO" || c.Branch != "main" {
+		t.Errorf("--repo: prefix %s, branch %s; want its file alone", c.IDPrefix, c.Branch)
+	}
+	c = mustLoad(t, flags(t, "--config", other, "--repo", repo.Dir), nil)
+	if c.IDPrefix != "SPD" || c.Branch != "main" || c.Remote != "other" || c.Repo != repo.Dir {
+		t.Errorf("--config: %+v; want that file alone, on that repo", c)
+	}
+}
+
+func TestPortFor(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	if PortFor(a) != PortFor(a) {
+		t.Error("the same path got two ports")
+	}
+	if PortFor(a) == PortFor(b) && PortFor(a+"x") == PortFor(b+"x") {
+		t.Error("different paths keep getting the same port")
+	}
+	for i := range 2000 {
+		if p := PortFor(fmt.Sprintf("/repos/%d", i)); p < FirstPort || p > LastPort {
+			t.Fatalf("port %d is out of range", p)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(a, link); err == nil && PortFor(link) != PortFor(a) {
+		t.Error("a symlink to a repo got another port")
 	}
 }
 
@@ -214,6 +389,8 @@ func TestErrors(t *testing.T) {
 		{"bad no-push", "", map[string]string{"SPRINTDOWN_NO_PUSH": "maybe"}, "SPRINTDOWN_NO_PUSH"},
 		{"bad pull interval", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10"}, "SPRINTDOWN_PULL_EVERY"},
 		{"pull interval too short", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10ms"}, "at least 1s"},
+		{"port out of range in the file", "port: 70000\n", nil, "port 70000"},
+		{"bad pull_every in the file", "pull_every: often\n", nil, "often"},
 		{"avatar_url without {owner}", "avatar_url: https://github.com/me.png\n", nil, "avatar_url"},
 		{"avatar_url that isn't a web URL", "avatar_url: 'javascript:{owner}'\n", nil, "avatar_url"},
 		{"avatar_url without a host", "avatar_url: 'https:///{owner}.png'\n", nil, "avatar_url"},

@@ -56,7 +56,7 @@ has_repo=false
 for a in ${args[@]+"${args[@]}"}; do
   case "$a" in --repo|--repo=*) has_repo=true ;; esac
 done
-if ! $has_repo && [ -f ../sprintdown-docs/.board.yml ]; then
+if ! $has_repo && [ -f ../sprintdown-docs/sprintdown.yml ]; then
   args=(--repo ../sprintdown-docs ${args[@]+"${args[@]}"})
 fi
 

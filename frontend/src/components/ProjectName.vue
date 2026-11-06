@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// ProjectName is the header's place for the project: its name for now, and
-// the project switcher once one sprintdown shows several (SPD-29).
+// ProjectName is the header's place for the project: its name. Each project is
+// a serve of its own, on its own port.
 import { board } from "../store";
 </script>
 
