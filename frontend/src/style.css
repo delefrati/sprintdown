@@ -160,6 +160,7 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .field-editor .edit-locked { font-size: 12px; }
 .field-edit { display: flex; gap: 6px; flex: 1; }
 .field-edit input { flex: 1; min-width: 160px; }
+.field-hint { flex-basis: 100%; margin: 0; font-size: 12px; }
 .banner.field-notice { flex-basis: 100%; margin: 4px 0 0; padding: 4px 8px; }
 .deps li, .history li { margin: 2px 0; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }

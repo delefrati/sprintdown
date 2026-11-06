@@ -143,6 +143,12 @@ type Server struct {
 	// hist is the last history walked from git log.
 	hist historyCache
 
+	// gh is the command that asks GitHub about the repo: the user's own gh, or
+	// a fake one in tests.
+	gh string
+	// collab is the last answer from gh.
+	collab collabCache
+
 	// polled is when the page last asked for the board, in Unix nanoseconds.
 	// The server pulls in the background only while the page is open.
 	polled atomic.Int64
@@ -162,7 +168,7 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token, page: builtPage(), changed: make(chan struct{})}
+	s := &Server{flags: flags, getenv: getenv, Now: time.Now, Token: token, page: builtPage(), gh: "gh", changed: make(chan struct{})}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
@@ -282,6 +288,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
 	mux.HandleFunc("GET /api/history", s.handleHistory)
+	mux.HandleFunc("GET /api/collaborators", s.handleCollaborators)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets/{id}/place", s.handlePlace)
@@ -351,6 +358,8 @@ type boardJSON struct {
 	// AvatarURL is the avatar_url setting: a URL template for owners'
 	// pictures, with {owner} in it. Empty for initials only.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// People is the people setting: handles to suggest for a ticket's owner.
+	People []string `json:"people,omitempty"`
 }
 
 // localJSON sums up the user's clone against the board's branch.
@@ -450,6 +459,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		DoneStatuses:      st.cfg.DoneStatuses,
 		CancelledStatuses: st.cfg.CancelledStatuses,
 		AvatarURL:         st.cfg.AvatarURL,
+		People:            st.cfg.People,
 		CurrentSprint:     tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:           []sprintJSON{},
 		Tickets:           []ticketJSON{},

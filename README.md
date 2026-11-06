@@ -92,6 +92,10 @@ since a page keeps its token for each port.
 A second `serve` on the same repo and branch shows the board read-only, and says which port the
 first is on. It takes over by itself when the first stops, even if it's killed.
 
+The owner box on a ticket's page suggests handles as you type: those on the tickets, a `people`
+list from `sprintdown.yml` if it has one, and the repo's collaborators when the remote is on
+GitHub and your `gh` is logged in. Any other handle still works, and the page says it's new.
+
 The owners' avatars above the columns filter the board: pick one or more to show only their
 tickets, or Unassigned for those with no owner. The counts follow, and the pick stays in the
 URL, so a reload or a shared link keeps it.

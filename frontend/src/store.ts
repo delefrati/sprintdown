@@ -188,6 +188,32 @@ export const now = ref(Date.now());
 
 let getHistory = conditionalGet<History>("/api/history");
 
+// collaborators is who the server says can push to the repo, for the owner box's
+// suggestions: null until it answers, and none when it can't say, which isn't an
+// error. It can take a while, as the server may have to ask the git host.
+export const collaborators = shallowRef<string[] | null>(null);
+let askedCollaborators = false;
+
+// loadCollaborators asks the server once, when an owner box first needs them. Only
+// a request that didn't get through is tried again, the next time one does.
+export async function loadCollaborators(): Promise<void> {
+  if (askedCollaborators) return;
+  askedCollaborators = true;
+  try {
+    const res = await api("/api/collaborators");
+    collaborators.value = (res.ok && (await res.json()).collaborators) || [];
+  } catch {
+    askedCollaborators = false;
+    collaborators.value = [];
+  }
+}
+
+// forgetCollaborators drops the answer, for tests.
+export function forgetCollaborators(): void {
+  collaborators.value = null;
+  askedCollaborators = false;
+}
+
 // forgetHistory drops the history and its ETag, for tests.
 export function forgetHistory(): void {
   history.value = null;

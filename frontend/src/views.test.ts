@@ -8,7 +8,7 @@ import { api, post } from "./api";
 import { notices, placeTicket } from "./moves";
 import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
-import { board, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
+import { board, forgetCollaborators, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticket, ticketPage } from "./testdata";
 import type { History } from "./types";
 
@@ -42,6 +42,7 @@ async function poll(change: (b: ReturnType<typeof testBoard>) => void = () => {}
 beforeEach(() => {
   board.value = testBoard();
   forgetHistory();
+  forgetCollaborators();
   offline.value = "";
   notices.clear();
   pending.clear();
@@ -1163,6 +1164,100 @@ describe("editing a ticket", () => {
     const { wrapper } = await show("/ticket/SPD-1");
     expect(wrapper.find("button.edit").exists()).toBe(false);
     expect(wrapper.findAll(".edit-locked")).toHaveLength(5);
+  });
+});
+
+describe("the owner box's suggestions", () => {
+  const box = (w: VueWrapper) => w.find('input[aria-label="owner"]');
+  const offered = (w: VueWrapper) => w.findAll("#owner-suggestions option").map((o) => o.attributes("value"));
+  const hint = (w: VueWrapper) => w.find(".field-hint");
+  const asked = () => vi.mocked(api).mock.calls.filter(([path]) => path === "/api/collaborators").length;
+  // open shows the ticket page with collaborators answering as given, and opens
+  // the owner box.
+  const open = async (collaborators: () => Promise<Response>) => {
+    board.value = boardWith("SPD-1", { owner: "bob" });
+    board.value.people = ["ana", "bob"];
+    board.value.problems = []; // the test board's own, so only a new banner would show
+    const b = board.value;
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/collaborators" ? collaborators()
+        : path === "/api/board" ? answer(200, b)
+          : answer(200, ticketPage({ id: "SPD-1", owner: "bob" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
+    await flushPromises();
+    return wrapper;
+  };
+
+  it("offers the tickets' owners, the people and the collaborators, in that order", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy", "ana"] }));
+    expect(box(wrapper).attributes("list")).toBe("owner-suggestions");
+    expect(offered(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+  });
+
+  it("offers the rest while the collaborators are on their way", async () => {
+    const later = deferred<Response>();
+    const wrapper = await open(() => later.promise);
+    expect(offered(wrapper)).toEqual(["bo", "bob", "ana"]);
+    later.resolve(answer(200, { collaborators: ["cy"] }));
+    await flushPromises();
+    expect(offered(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+  });
+
+  it.each([
+    ["none", async () => answer(200, { collaborators: [] })],
+    ["a failed answer", async () => answer(500, { error: "no" })],
+    ["no answer", async () => { throw new Error("offline"); }],
+  ])("still offers the rest, with no message, when the server gives %s", async (_name, collaborators) => {
+    const wrapper = await open(collaborators);
+    expect(offered(wrapper)).toEqual(["bo", "bob", "ana"]);
+    expect(wrapper.find(".banner").exists()).toBe(false);
+  });
+
+  it("says a handle that's in none of them is new, and still saves it", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }));
+    expect(hint(wrapper).exists()).toBe(false);
+    await box(wrapper).setValue(" cy ");
+    expect(hint(wrapper).exists()).toBe(false);
+    await box(wrapper).setValue("cyy");
+    expect(hint(wrapper).text()).toContain("New owner");
+    await box(wrapper).setValue("");
+    expect(hint(wrapper).exists()).toBe(false);
+
+    vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true, ticket: ticket({ id: "SPD-1", owner: "cyy" }) }));
+    await box(wrapper).setValue("cyy");
+    await wrapper.find("form.field-edit").trigger("submit");
+    await flushPromises();
+    expect(vi.mocked(post).mock.calls[0]![1]).toMatchObject({ to: "cyy" });
+  });
+
+  it("doesn't call a handle new until the collaborators are in", async () => {
+    const later = deferred<Response>();
+    const wrapper = await open(() => later.promise);
+    await box(wrapper).setValue("cy");
+    expect(hint(wrapper).exists()).toBe(false);
+    later.resolve(answer(200, { collaborators: ["cy"] }));
+    await flushPromises();
+    expect(hint(wrapper).exists()).toBe(false);
+  });
+
+  it("asks for the collaborators only when the box opens, and once", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: [] }));
+    expect(asked()).toBe(1);
+    await wrapper.find("form.field-edit button[type=button]").trigger("click");
+    await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
+    await flushPromises();
+    expect(asked()).toBe(1);
+  });
+
+  it("doesn't ask before an owner box opens, or for another field", async () => {
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
+    await flushPromises();
+    expect(asked()).toBe(0);
+    expect(wrapper.find('input[aria-label="epic"]').attributes("list")).toBeUndefined();
+    expect(wrapper.find("#owner-suggestions").exists()).toBe(false);
   });
 });
 

@@ -125,6 +125,8 @@ export interface Board {
   // The avatar_url setting: a URL template for owners' pictures, with
   // {owner} in it. Missing for initials only.
   avatar_url?: string;
+  // The people setting: handles to suggest for a ticket's owner.
+  people?: string[];
 }
 
 // A drop can change a ticket's status or sprint, on the board's targets.

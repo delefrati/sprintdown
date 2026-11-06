@@ -460,7 +460,7 @@ func TestOnlyMovesTakePOST(t *testing.T) {
 	r := testrepo.New(t)
 	r.Ticket(ticket("SPD-1", "todo", "backlog"))
 	_, ts := start(t, r.Dir, "2026-11-10")
-	for _, path := range []string{"/api/board", "/"} {
+	for _, path := range []string{"/api/board", "/api/collaborators", "/"} {
 		if res, _ := do(t, "POST", ts.URL+path); res.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("POST %s: status %d, want 405", path, res.StatusCode)
 		}

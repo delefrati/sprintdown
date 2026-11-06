@@ -60,6 +60,9 @@ type Config struct {
 	// https://github.com/{owner}.png, for owners' pictures. Empty means
 	// initials only, so no owner's handle leaves the machine.
 	AvatarURL string
+	// People are handles to suggest for a ticket's owner, for a team that wants
+	// a fixed list. Owners stay free text, so it doesn't limit who can be one.
+	People []string
 
 	// Port is the local port, 0 when none is set: serve then uses PortFor.
 	Port   int
@@ -119,6 +122,7 @@ type settings struct {
 	Branch            *string        `yaml:"branch"`
 	Remote            *string        `yaml:"remote"`
 	AvatarURL         *string        `yaml:"avatar_url"`
+	People            *[]string      `yaml:"people"`
 	Port              *int           `yaml:"port"`
 	NoPush            *bool          `yaml:"no_push"`
 	PullEvery         *time.Duration `yaml:"pull_every"`
@@ -148,6 +152,9 @@ func (c *Config) apply(l settings) error {
 	if l.CancelledStatuses != nil {
 		c.CancelledStatuses = *l.CancelledStatuses
 	}
+	if l.People != nil {
+		c.People = *l.People
+	}
 	if l.Port != nil {
 		if *l.Port < 1 || *l.Port > 65535 {
 			return fmt.Errorf("port %d: want 1 to 65535", *l.Port)
@@ -167,10 +174,10 @@ func (c *Config) apply(l settings) error {
 type Flags struct {
 	config, repo, ticketsDir, sprintsFile, idPrefix, idPattern,
 	branch, remote, avatarURL optString
-	statuses, doneStatuses, cancelledStatuses optList
-	port                                      optInt
-	noPush                                    optBool
-	pullEvery                                 optDuration
+	statuses, doneStatuses, cancelledStatuses, people optList
+	port                                              optInt
+	noPush                                            optBool
+	pullEvery                                         optDuration
 }
 
 // AddFlags registers a flag for every setting on fs, and --config.
@@ -188,6 +195,7 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	fs.Var(&f.branch, "branch", "branch that moves are committed to (default main)")
 	fs.Var(&f.remote, "remote", "the git remote (default origin)")
 	fs.Var(&f.avatarURL, "avatar-url", "URL template with {owner} in it for owners' pictures (default: initials only)")
+	fs.Var(&f.people, "people", "handles to suggest for a ticket's owner, comma-separated (default: none)")
 	fs.Var(&f.port, "port", "local port (default: worked out from the repo's path)")
 	fs.Var(&f.noPush, "no-push", "commit locally, don't push")
 	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 5s or 1m (default 5s)")
@@ -212,7 +220,7 @@ func (f *Flags) layer() settings {
 		Repo: str(f.repo), TicketsDir: str(f.ticketsDir), SprintsFile: str(f.sprintsFile),
 		IDPrefix: str(f.idPrefix), IDPattern: str(f.idPattern),
 		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses), CancelledStatuses: list(f.cancelledStatuses),
-		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL),
+		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL), People: list(f.people),
 	}
 	if f.port.set {
 		l.Port = &f.port.v
@@ -241,7 +249,7 @@ func envLayer(getenv func(string) string) (settings, error) {
 	}
 	for name, dst := range map[string]**[]string{
 		"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses,
-		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses,
+		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses, "SPRINTDOWN_PEOPLE": &l.People,
 	} {
 		if v := getenv(name); v != "" {
 			list := splitList(v)
@@ -401,6 +409,12 @@ func (c *Config) validate() error {
 		u, err := url.Parse(strings.ReplaceAll(c.AvatarURL, "{owner}", "x"))
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || !strings.Contains(c.AvatarURL, "{owner}") {
 			return fmt.Errorf("avatar_url %q: want an http or https URL with {owner} in it, such as https://github.com/{owner}.png", c.AvatarURL)
+		}
+	}
+
+	for _, h := range c.People {
+		if h == "" {
+			return fmt.Errorf("people: empty handle")
 		}
 	}
 

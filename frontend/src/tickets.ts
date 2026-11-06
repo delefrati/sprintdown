@@ -153,6 +153,12 @@ export function uniq(values: (string | null | undefined)[]): string[] {
   return [...new Set(values.filter((v): v is string => v !== "" && v != null))].sort();
 }
 
+// ownerSuggestions is the handles the owner box offers, without duplicates: those
+// on the tickets, then the people setting's, then the repo's collaborators.
+export function ownerSuggestions(tickets: Ticket[], people: string[] = [], collaborators: string[] = []): string[] {
+  return [...new Set([...uniq(tickets.map((t) => t.owner)), ...people, ...collaborators])];
+}
+
 // searchText is a ticket's lowercased searchable text, built once per load:
 // each /api/board response brings new ticket objects.
 const searchTexts = new WeakMap<Ticket, string>();

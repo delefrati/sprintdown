@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { byID, fieldValue, localText, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
+import { byID, fieldValue, localText, ownerSuggestions, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
 import { ticket, testBoard } from "./testdata";
+
+describe("ownerSuggestions", () => {
+  const owners = (...names: string[]) => names.map((owner) => ticket({ owner }));
+
+  it("has the tickets' owners, then the people, then the collaborators", () => {
+    expect(ownerSuggestions(owners("zed", "bo"), ["yan", "ana"], ["xi", "cy"])).toEqual(["bo", "zed", "yan", "ana", "xi", "cy"]);
+  });
+
+  it("lists a handle once, where it's first found, and skips tickets with no owner", () => {
+    expect(ownerSuggestions(owners("bo", "", "bo"), ["bo", "ana", "ana"], ["ana", "bo", "cy"])).toEqual(["bo", "ana", "cy"]);
+  });
+
+  it("works from the tickets alone, offline and with no settings", () => {
+    expect(ownerSuggestions(owners("bo"))).toEqual(["bo"]);
+    expect(ownerSuggestions([])).toEqual([]);
+  });
+
+  it("keeps handles that differ in case apart, as owners do", () => {
+    expect(ownerSuggestions(owners("bo"), ["Bo"])).toEqual(["bo", "Bo"]);
+  });
+});
 
 describe("byID", () => {
   it("sorts by prefix, then by number", () => {
