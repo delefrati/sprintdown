@@ -22,6 +22,20 @@ func TokenFile() (string, error) {
 	return filepath.Join(d, "token"), nil
 }
 
+// SavedToken returns the token kept in TokenFile, the one every serve reads
+// when it starts.
+func SavedToken() (string, error) {
+	path, err := TokenFile()
+	if err != nil {
+		return "", err
+	}
+	tok, ok := readToken(path)
+	if !ok {
+		return "", fmt.Errorf("no usable token in %s; sprintdown serve saves one when it starts", path)
+	}
+	return tok, nil
+}
+
 // KeepToken makes the server's token the one saved at path, so a restart
 // doesn't break a page that has it. With renew, or when path holds no token
 // or one others can read, it saves the server's own new token there instead.

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"sprintdown/internal/server"
 	"sprintdown/internal/testrepo"
 )
 
@@ -92,6 +93,52 @@ func TestPullReporterSaysOnlyWhatChanged(t *testing.T) {
 		"serve: moves not pushed yet conflict with origin/main; they are kept at refs/sprintdown/unpushed/1-abc\n"
 	if out.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// useTempCache points the user's cache folder, which holds the token, at a
+// temp dir.
+func useTempCache(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+}
+
+func TestTokenPrintsTheSavedToken(t *testing.T) {
+	useTempCache(t)
+	tok := strings.Repeat("A", 43)
+	path, err := server.TokenFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&server.Server{Token: tok}).KeepToken(path, true); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := runArgs("token"); code != 0 || out != tok+"\n" || errOut != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestTokenWithNoneSaved(t *testing.T) {
+	useTempCache(t)
+	code, out, errOut := runArgs("token")
+	if code != 1 || out != "" || !strings.Contains(errOut, "sprintdown serve") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestTokenTakesNoArguments(t *testing.T) {
+	useTempCache(t)
+	if code, out, _ := runArgs("token", "extra"); code != 2 || out != "" {
+		t.Errorf("extra argument: exit %d, stdout %q", code, out)
+	}
+	if code, out, _ := runArgs("token", "--repo", "x"); code != 2 || out != "" {
+		t.Errorf("--repo: exit %d, stdout %q", code, out)
+	}
+	if code, out, errOut := runArgs("token", "-h"); code != 0 || out != "" || !strings.Contains(errOut, "Usage: sprintdown token") {
+		t.Errorf("-h: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
 

@@ -31,6 +31,7 @@ Usage:
 Commands:
   serve     show the board in the browser, where dragging a card moves it
   check     validate every ticket and the sprints file
+  token     print the saved token that serve uses
   version   print the version
   help      show this help
 
@@ -53,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return runCheck(args[1:], stdout, stderr, getenv)
 	case "serve":
 		return runServe(args[1:], stdout, stderr, getenv)
+	case "token":
+		return runToken(args[1:], stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "help", "-h", "--help":
@@ -195,6 +198,33 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
 	}
+	return 0
+}
+
+// runToken prints the saved token, and nothing else, so scripts can use it.
+// It takes no settings: every serve shares one token, whatever the repo.
+func runToken(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("token", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprint(stderr, "Usage: sprintdown token\n\nPrint the saved token that serve uses.\n")
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "token: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	tok, err := server.SavedToken()
+	if err != nil {
+		fmt.Fprintf(stderr, "token: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, tok)
 	return 0
 }
 
