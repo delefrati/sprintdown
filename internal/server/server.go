@@ -295,7 +295,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/tickets/place", s.handlePlaceAll)
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
-	mux.HandleFunc("POST /api/push", s.handlePush)
+	mux.HandleFunc("POST /api/sync", s.handleSync)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }
@@ -372,11 +372,16 @@ type localJSON struct {
 	// Error says why the clone's changes can't be read. The board then
 	// shows only what's pushed.
 	Error string `json:"error,omitempty"`
-	// Push is the clone's HEAD when the page can push its commits not
-	// pushed yet (POST /api/push), and PushBlocked why it can't, when it
-	// has some.
-	PushCommit  string `json:"push_commit,omitempty"`
-	PushBlocked string `json:"push_blocked,omitempty"`
+	// SyncCommit is the clone's HEAD when the page can bring it level with
+	// the remote's branch (POST /api/sync), and SyncBlocked why it can't. Both
+	// are missing when it's level already. SyncIn and SyncOut are the commits
+	// it hasn't pulled and hasn't pushed, and SyncOther how many files outside
+	// the tickets dir the commits coming in change.
+	SyncCommit  string `json:"sync_commit,omitempty"`
+	SyncIn      int    `json:"sync_in,omitempty"`
+	SyncOut     int    `json:"sync_out,omitempty"`
+	SyncOther   int    `json:"sync_other,omitempty"`
+	SyncBlocked string `json:"sync_blocked,omitempty"`
 }
 
 type sprintJSON struct {

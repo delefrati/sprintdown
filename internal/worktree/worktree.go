@@ -297,24 +297,41 @@ type Clone struct {
 	// Branch is the branch the clone has checked out, "" when its HEAD is
 	// detached.
 	Branch string
+	// InProgress is "merge" or "rebase" when the clone is in the middle of
+	// one, else "".
+	InProgress string
 }
 
 // CloneState reads where the user's clone is, in one git command and with no
 // network.
 func (w *Worktree) CloneState() (Clone, error) {
-	out, err := Git(w.clone, "rev-parse", "HEAD", w.tracking(), "--symbolic-full-name", "HEAD")
+	out, err := Git(w.clone, "rev-parse", "HEAD", w.tracking(), "--symbolic-full-name", "HEAD", "--path-format=absolute",
+		"--git-path", "MERGE_HEAD", "--git-path", "rebase-merge", "--git-path", "rebase-apply")
 	if err != nil {
 		return Clone{}, err
 	}
 	lines := strings.Split(out, "\n")
-	if len(lines) != 3 {
+	if len(lines) != 6 {
 		return Clone{}, fmt.Errorf("worktree: unexpected git rev-parse output in %s: %q", w.clone, out)
 	}
 	branch, _ := strings.CutPrefix(lines[2], "refs/heads/")
 	if branch == "HEAD" {
 		branch = ""
 	}
-	return Clone{Head: lines[0], Tracking: lines[1], Branch: branch}, nil
+	c := Clone{Head: lines[0], Tracking: lines[1], Branch: branch}
+	switch {
+	case exists(lines[4]) || exists(lines[5]):
+		c.InProgress = "rebase"
+	case exists(lines[3]):
+		c.InProgress = "merge"
+	}
+	return c, nil
+}
+
+// exists says whether there's a file or folder at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // CloneChanges returns the files in dir, a folder of the user's tickets repo,
@@ -363,22 +380,40 @@ func (w *Worktree) CloneChanges(c Clone, dir string) ([]CloneChange, error) {
 	return out, nil
 }
 
-// UnpushedFiles returns the files that the clone's commits not pushed yet
-// change, in any of them, relative to the tickets repo, with forward slashes.
-// A file outside the tickets repo starts with ../. ff says whether pushing
-// the clone's HEAD is a fast-forward of the remote's branch as last fetched.
-// When it isn't, files is nil.
-func (w *Worktree) UnpushedFiles(c Clone) (files []string, ff bool, err error) {
-	if _, err := Git(w.clone, "merge-base", "--is-ancestor", c.Tracking, c.Head); err != nil {
-		if strings.Contains(err.Error(), "exit status 1") {
-			return nil, false, nil // not an ancestor: the clone is behind
-		}
-		return nil, false, err
-	}
-	out, err := Git(w.clone, "--no-optional-locks", "log", "--format=", "--name-only", "--no-renames", "-z", c.Tracking+".."+c.Head)
+// CloneCounts says how far the clone is from the remote's branch as last
+// fetched: the commits it hasn't pulled yet, and the ones it hasn't pushed.
+func (w *Worktree) CloneCounts(c Clone) (in, out int, err error) {
+	counts, err := Git(w.clone, "--no-optional-locks", "rev-list", "--left-right", "--count", c.Tracking+"..."+c.Head)
 	if err != nil {
-		return nil, false, err
+		return 0, 0, err
 	}
+	if _, err := fmt.Sscan(counts, &in, &out); err != nil {
+		return 0, 0, fmt.Errorf("worktree: unexpected git rev-list output in %s: %q", w.clone, counts)
+	}
+	return in, out, nil
+}
+
+// UnpushedFiles returns the files that the clone's commits not pushed yet
+// change, in any of them (see commitFiles).
+func (w *Worktree) UnpushedFiles(c Clone) ([]string, error) {
+	return w.commitFiles(c.Tracking + ".." + c.Head)
+}
+
+// UnpulledFiles returns the files that the commits the clone hasn't pulled yet
+// change, in any of them (see commitFiles).
+func (w *Worktree) UnpulledFiles(c Clone) ([]string, error) {
+	return w.commitFiles(c.Head + ".." + c.Tracking)
+}
+
+// commitFiles returns the files that the commits in a range change, relative
+// to the tickets repo, with forward slashes. A file outside the tickets repo
+// starts with ../.
+func (w *Worktree) commitFiles(commits string) ([]string, error) {
+	out, err := Git(w.clone, "--no-optional-locks", "log", "--format=", "--name-only", "--no-renames", "-z", commits)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
 	for _, p := range names(strings.ReplaceAll(out, "\n", "\x00")) {
 		// git log names files from the top of the git repo.
 		rel, ok := strings.CutPrefix(p, w.prefix)
@@ -388,26 +423,44 @@ func (w *Worktree) UnpushedFiles(c Clone) (files []string, ff bool, err error) {
 		files = append(files, rel)
 	}
 	slices.Sort(files)
-	return slices.Compact(files), true, nil
-}
-
-// CloneEdited says whether the user's clone has edits that aren't committed
-// on any of files, relative to the tickets repo.
-func (w *Worktree) CloneEdited(files []string) (bool, error) {
-	if len(files) == 0 {
-		return false, nil
-	}
-	out, err := Git(w.clone, append([]string{"--no-optional-locks", "status", "--porcelain", "--"}, files...)...)
-	return out != "", err
+	return slices.Compact(files), nil
 }
 
 // PushClone pushes commit, from the user's clone, to the branch on the
 // remote, with the user's own git: the worktree's HEAD for a move, or the
-// clone's own commits for the Push button. It moves no branch in the clone,
+// clone's own commits for the Sync button. It moves no branch in the clone,
 // and its working tree stays as it is.
 func (w *Worktree) PushClone(commit string) error {
 	_, err := w.remoteGit("push", "-q", w.Remote, commit+":refs/heads/"+w.Branch)
 	return err
+}
+
+// FastForwardClone moves the user's clone up to the remote's branch as last
+// fetched. It never stashes, whatever the user's git settings, so when
+// uncommitted edits are in the way git refuses and nothing changes.
+func (w *Worktree) FastForwardClone() error {
+	_, err := Git(w.clone, "merge", "-q", "--ff-only", "--no-autostash", w.tracking())
+	return err
+}
+
+// RebaseClone rebases the user's clone onto the remote's branch as last
+// fetched, and returns its new HEAD. It never stashes, whatever the user's git
+// settings, so git refuses when a tracked file has edits, and nothing changes.
+// When a commit doesn't apply, it aborts, so the clone is back where it was,
+// and conflicted names the files, relative to the tickets repo.
+func (w *Worktree) RebaseClone() (head string, conflicted []string, err error) {
+	if _, err = Git(w.clone, "rebase", "-q", "--no-autostash", w.tracking()); err == nil {
+		head, err = Git(w.clone, "rev-parse", "HEAD")
+		return head, nil, err
+	}
+	if !rebasingIn(w.clone) {
+		return "", nil, err // refused, or a hook stopped it: nothing changed
+	}
+	out, _ := Git(w.clone, "--no-optional-locks", "diff", "--name-only", "--diff-filter=U", "-z", "--relative")
+	if _, abortErr := Git(w.clone, "rebase", "--abort"); abortErr != nil {
+		return "", nil, fmt.Errorf("the rebase stopped (%v), and can't be aborted: %w", err, abortErr)
+	}
+	return "", names(out), err
 }
 
 // CloneChange is a file the user's clone changed (see CloneChanges).
@@ -507,12 +560,17 @@ func (w *Worktree) recover() error {
 
 // rebasing reports whether a rebase is in progress in the worktree.
 func (w *Worktree) rebasing() bool {
+	return rebasingIn(w.Dir)
+}
+
+// rebasingIn reports whether a rebase is in progress in the checkout at dir.
+func rebasingIn(dir string) bool {
 	for _, name := range []string{"rebase-merge", "rebase-apply"} {
-		p, err := gitPath(w.Dir, "--git-path", name)
+		p, err := gitPath(dir, "--git-path", name)
 		if err != nil {
 			continue
 		}
-		if _, err := os.Stat(p); err == nil {
+		if exists(p) {
 			return true
 		}
 	}

@@ -7,25 +7,25 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { postChange, type Notice } from "../moves";
 import { board, offline, NO_TOKEN } from "../store";
-import { heldText, ticketCount, ticketPath } from "../tickets";
+import { heldText, syncLabel, syncNote, ticketCount, ticketPath } from "../tickets";
 
 // held are the tickets that show as the user's clone has them, and changed
 // how many.
 const held = computed(() => board.value?.tickets.filter((t) => t.local) ?? []);
 const changed = computed(() => held.value.length);
 
-// The Push button pushes the clone's commits not pushed yet, up to the commit
-// the board showed, when that's safe (see design.md).
-const pushing = ref(false);
-const pushed = shallowRef<Notice | null>(null);
-// A message about a push is about the commit it was for.
-watch(() => board.value?.local?.push_commit, () => { pushed.value = null; });
-async function push(commit: string) {
-  pushing.value = true;
+// The Sync button brings the clone level with the remote's branch, from the
+// commit the board showed, when that's safe (see design.md).
+const syncing = ref(false);
+const synced = shallowRef<Notice | null>(null);
+// A message about a sync is about the commit it was for.
+watch(() => board.value?.local?.sync_commit, () => { synced.value = null; });
+async function sync(commit: string) {
+  syncing.value = true;
   try {
-    pushed.value = await postChange("/api/push", { commit }, { failed: "Couldn't push", done: "Pushed" });
+    synced.value = await postChange("/api/sync", { commit }, { failed: "Couldn't sync", done: "Synced" });
   } finally {
-    pushing.value = false;
+    syncing.value = false;
   }
 }
 </script>
@@ -59,15 +59,15 @@ async function push(commit: string) {
             <template v-if="t.local?.discard">, or to discard it: <code>{{ t.local.discard }}</code></template>
           </li>
         </ul>
-        <p v-if="board.local.push_commit" class="push">
-          <button type="button" :disabled="pushing" @click="push(board.local.push_commit)">
-            {{ pushing ? "Pushing…" : "Push the commits to " + board.local.remote }}
-          </button>
-          <span class="muted">Only ticket changes, as your clone has them committed.</span>
-        </p>
-        <p v-else-if="board.local.push_blocked" class="muted">Can't push from here: {{ board.local.push_blocked }}.</p>
-        <p v-if="pushed" :class="['banner', pushed.kind]">{{ pushed.text }}</p>
       </div>
+      <div v-if="board.local?.sync_commit" class="banner sync">
+        <button type="button" :disabled="syncing" @click="sync(board.local.sync_commit)">
+          {{ syncing ? "Syncing…" : syncLabel(board.local) }}
+        </button>
+        <span v-if="syncNote(board.local)" class="muted">{{ syncNote(board.local) }}</span>
+      </div>
+      <div v-else-if="board.local?.sync_blocked" class="banner sync muted">Can't sync from here: {{ board.local.sync_blocked }}.</div>
+      <div v-if="synced" :class="['banner', synced.kind]">{{ synced.text }}</div>
       <details v-if="board.problems.length" class="banner warn">
         <summary>
           {{ board.problems.length === 1 ? "1 problem in the tickets" : board.problems.length + " problems in the tickets" }}

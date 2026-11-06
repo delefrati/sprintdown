@@ -60,6 +60,7 @@ main { padding: 16px 20px 40px; }
 .banner { margin: 12px 20px 0; padding: 8px 12px; border-radius: 6px; border: 1px solid; }
 .banner.warn { background: var(--warn-bg); border-color: var(--warn-line); }
 .banner.error { background: var(--err-bg); border-color: var(--err-line); }
+.banner.sync { background: var(--panel); border-color: var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .banner ul { margin: 6px 0 0; padding-left: 20px; }
 .banner summary { cursor: pointer; }
 main .banner { margin: 0 0 12px; }

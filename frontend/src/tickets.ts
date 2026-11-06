@@ -1,5 +1,5 @@
 // Helpers for showing tickets, shared by the views.
-import type { Board, Ticket } from "./types";
+import type { Board, Local, Ticket } from "./types";
 
 // ticketPath is a ticket page's route. An empty ID gives a path no route
 // matches, which shows the board.
@@ -193,4 +193,23 @@ export function timeAgo(iso: string, now: number = Date.now()): string {
     if (Math.abs(secs) >= size) return relative.format(Math.trunc(secs / size), unit);
   }
   return "just now";
+}
+
+// syncLabel is the Sync button's label: what a click brings in and sends out.
+export function syncLabel(l: Local): string {
+  return `Sync with ${l.remote}: ${l.sync_in ?? 0} in, ${l.sync_out ?? 0} out`;
+}
+
+// syncNote says what a sync goes through, beyond the label, or "" when there's
+// nothing to add.
+export function syncNote(l: Local): string {
+  const parts: string[] = [];
+  if (l.sync_out) {
+    parts.push(l.sync_in
+      ? `Your commits are rebased onto ${l.remote}, then pushed: only ticket changes go out.`
+      : "Only ticket changes go out, as your clone has them committed.");
+  }
+  if (l.sync_other === 1) parts.push("1 file other than tickets comes along too.");
+  else if (l.sync_other) parts.push(`${l.sync_other} files other than tickets come along too.`);
+  return parts.join(" ");
 }

@@ -38,10 +38,8 @@ type localView struct {
 	// remoteName is the remote alone, such as origin, for the commands that
 	// push a change.
 	remoteName string
-	// push is the clone's HEAD when the board can push its commits not
-	// pushed yet, and pushBlocked why it can't, when it has some (see
-	// pushable).
-	push, pushBlocked string
+	// sync is what the Sync button can do (see syncable).
+	sync cloneSync
 	// changed maps the path of each ticket file the clone changed to how
 	// the clone has it.
 	changed map[string]localFile
@@ -86,13 +84,16 @@ func (s *Server) local(cfg *config.Config) *localView {
 	if s.lastLocal != nil && s.lastLocal.print == v.print {
 		return s.lastLocal
 	}
+	if v.err == nil {
+		v.sync.blocked = v.notSyncable()
+	}
 	if v.onBranch() {
 		v.changed, v.err = readChanged(wt, v.clone, cfg)
-		if v.err == nil {
-			// Only the Push button depends on this, so an error only stops it.
+		if v.err == nil && v.sync.blocked == "" {
+			// Only the Sync button depends on this, so an error only stops it.
 			var err error
-			if v.push, v.pushBlocked, err = pushable(wt, v, cfg); err != nil {
-				v.pushBlocked = "can't tell what the commits not pushed yet change: " + err.Error()
+			if v.sync, err = syncable(wt, v.clone, cfg); err != nil {
+				v.sync = cloneSync{blocked: "can't tell what the commits change: " + err.Error()}
 			}
 		}
 		if v.err != nil {
@@ -286,11 +287,13 @@ func (v *localView) json() *localJSON {
 	if v == nil {
 		return nil
 	}
-	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch(),
-		PushCommit: v.push, PushBlocked: v.pushBlocked}
+	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch()}
 	if v.err != nil {
 		out.Error = strings.TrimSuffix(v.err.Error(), ".")
+		return out
 	}
+	out.SyncCommit, out.SyncIn, out.SyncOut, out.SyncOther = v.sync.commit, v.sync.in, v.sync.out, v.sync.other
+	out.SyncBlocked = v.sync.blocked
 	return out
 }
 
@@ -334,51 +337,76 @@ func (v *localView) problems(st *state, shown []shownTicket) []problemJSON {
 	})
 }
 
-// pushable says whether the board can push the clone's commits not pushed
-// yet: it returns the clone's HEAD when it can, or why it can't, or neither
-// when there are none. It can only when every commit not pushed yet changes
-// only files in the tickets dir, none of the tickets they change has edits
-// that aren't committed, and the push is a fast-forward of the remote's
-// branch as last fetched. Then the push carries nothing but ticket changes,
-// and the clone's working tree isn't touched.
-func pushable(wt *worktree.Worktree, v *localView, cfg *config.Config) (push, blocked string, err error) {
-	committed := false
-	for _, f := range v.changed {
-		committed = committed || f.how.Committed
-	}
-	if !committed {
-		return "", "", nil
-	}
-	files, ff, err := wt.UnpushedFiles(v.clone)
-	if err != nil {
-		return "", "", err
-	}
-	if !ff {
-		return "", fmt.Sprintf("your clone is behind %s, so a push wouldn't go in: pull first", v.remote), nil
-	}
-	dir := path.Clean(cfg.TicketsDir)
-	for _, p := range files {
-		if strings.HasPrefix(p, "../") || (dir != "." && !strings.HasPrefix(p, dir+"/")) {
-			return "", fmt.Sprintf("a commit not pushed yet also changes %s, outside %s", p, dir), nil
-		}
-		if f, ok := v.changed[p]; ok && (f.how.Edited || f.how.New) {
-			return "", fmt.Sprintf("%s has edits that aren't committed", p), nil
-		}
-	}
-	// Files that aren't tickets, such as the sprints file, too.
-	if edited, err := wt.CloneEdited(files); err != nil || edited {
-		return "", "the files the commits not pushed yet change have edits that aren't committed", err
-	}
-	return v.clone.Head, "", nil
+// cloneSync is what the Sync button can do with the user's clone, as of when
+// the board read it.
+type cloneSync struct {
+	// commit is the clone's HEAD when the button can sync, and blocked why it
+	// can't. Both are "" when the clone is level with the remote's branch.
+	commit, blocked string
+	// in and out are the commits the clone hasn't pulled and hasn't pushed.
+	// other is how many files outside the tickets dir the commits coming in
+	// change, as a pull moves the whole branch.
+	in, out, other int
 }
 
-// handlePush is POST /api/push with {"commit": ...}: push the user's
-// clone's commits not pushed yet, up to that commit, the page's Push button.
-// It reads the clone again, and pushes only when the board still could, and
-// the clone's HEAD is still the commit the page showed. A rejected push is
-// reported, and nothing is retried.
-func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
-	wt := s.openWorktree(w, "pushing from your clone is off")
+// notSyncable says what stops the button whatever the clone's commits are, or
+// "" when nothing does. A rebase comes first, since HEAD is detached during one.
+func (v *localView) notSyncable() string {
+	switch {
+	case v.clone.InProgress != "":
+		return "a " + v.clone.InProgress + " is in progress in your clone"
+	case v.clone.Branch == "":
+		return "your clone's HEAD is detached, not on " + v.branch
+	case v.clone.Branch != v.branch:
+		return "your clone is on " + v.clone.Branch + ", not " + v.branch
+	}
+	return ""
+}
+
+// syncable says what the button can do for a clone that's on the board's
+// branch, with no merge or rebase in progress. It can when every commit not
+// pushed yet changes only files in the tickets dir, so what goes out is nothing
+// but ticket changes.
+func syncable(wt *worktree.Worktree, c worktree.Clone, cfg *config.Config) (cloneSync, error) {
+	in, out, err := wt.CloneCounts(c)
+	if err != nil || (in == 0 && out == 0) {
+		return cloneSync{}, err
+	}
+	dir := path.Clean(cfg.TicketsDir)
+	pushing, err := wt.UnpushedFiles(c)
+	if err != nil {
+		return cloneSync{}, err
+	}
+	for _, p := range pushing {
+		if outsideDir(p, dir) {
+			return cloneSync{blocked: fmt.Sprintf("a commit not pushed yet also changes %s, outside %s", p, dir)}, nil
+		}
+	}
+	pulling, err := wt.UnpulledFiles(c)
+	if err != nil {
+		return cloneSync{}, err
+	}
+	other := 0
+	for _, p := range pulling {
+		if outsideDir(p, dir) {
+			other++
+		}
+	}
+	return cloneSync{commit: c.Head, in: in, out: out, other: other}, nil
+}
+
+// outsideDir says whether p, relative to the tickets repo, is outside dir, a
+// folder of it.
+func outsideDir(p, dir string) bool {
+	return strings.HasPrefix(p, "../") || (dir != "." && !strings.HasPrefix(p, dir+"/"))
+}
+
+// handleSync is POST /api/sync with {"commit": ...}: bring the user's clone
+// level with the remote's branch, the page's Sync button. It fetches, reads
+// the clone again, and acts only when the board still could, and the clone's
+// HEAD is still the commit the page showed. Nothing is retried.
+func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
+	wt := s.openWorktree(w, "syncing your clone is off")
 	if wt == nil {
 		return
 	}
@@ -386,39 +414,77 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
 		Commit string `json:"commit"`
 	}
 	if err := decode(w, r, 4<<10, &req); err != nil || req.Commit == "" {
-		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad push: send the commit the page showed"})
+		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad sync: send the commit the page showed"})
 		return
 	}
-	if code, res := s.pushClone(wt, req.Commit); code != http.StatusOK {
-		writeJSON(w, code, res)
+	if err := wt.Fetch(); err != nil {
+		writeJSON(w, http.StatusBadGateway, moveResponse{Error: fmt.Sprintf("can't fetch, so nothing changed: %v", err)})
 		return
 	}
-	_, _ = s.Follow() // the push moved the remote-tracking ref: show it now
-	writeJSON(w, http.StatusOK, moveResponse{Pushed: true, Commit: req.Commit})
+	code, res := s.syncClone(wt, req.Commit)
+	_, _ = s.Follow() // the fetch or the push moved the remote-tracking ref: show it now
+	writeJSON(w, code, res)
 }
 
-// pushClone checks again that the board can push the clone's commits, up to
-// commit, and pushes them. It takes turns with moves. Follow, after it, takes
-// that turn itself, so it's called once this has let go.
-func (s *Server) pushClone(wt *worktree.Worktree, commit string) (int, moveResponse) {
+// syncClone checks again that the board can sync the clone from commit, and
+// does it: a fast-forward when it's only behind, a push when it's only ahead,
+// and a rebase, then a push, when it's both. It takes turns with moves. Follow,
+// after it, takes that turn itself, so it's called once this has let go.
+func (s *Server) syncClone(wt *worktree.Worktree, commit string) (int, moveResponse) {
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
 	st, _, _ := s.current()
 	v := s.local(st.cfg)
 	switch {
 	case v == nil || v.err != nil:
-		return fail(http.StatusConflict, "can't read your clone, so nothing was pushed")
-	case !v.onBranch():
-		return fail(http.StatusConflict, "your clone isn't on %s, so nothing was pushed", v.branch)
-	case v.pushBlocked != "":
-		return fail(http.StatusConflict, "can't push from here: %s", v.pushBlocked)
-	case v.push != commit:
-		return fail(http.StatusConflict, "your clone changed since the page read it, so nothing was pushed: look again")
+		return fail(http.StatusConflict, "can't read your clone, so nothing changed")
+	case v.sync.blocked != "":
+		return fail(http.StatusConflict, "can't sync from here: %s", v.sync.blocked)
+	case v.clone.Head != commit:
+		return fail(http.StatusConflict, "your clone changed since the page read it, so nothing changed: look again")
+	case v.sync.commit == "":
+		return fail(http.StatusConflict, "your clone is level with %s, so there's nothing to sync", v.remote)
+	}
+	if v.sync.out == 0 {
+		if err := wt.FastForwardClone(); err != nil {
+			return fail(http.StatusConflict, "can't pull into your clone, so nothing changed: %v", err)
+		}
+		return http.StatusOK, moveResponse{Commit: v.clone.Tracking}
+	}
+	if v.sync.in > 0 {
+		head, conflicted, err := wt.RebaseClone()
+		switch {
+		case len(conflicted) > 0:
+			return fail(http.StatusConflict, "%s conflicts with %s, so nothing changed. To do it by hand: %s", v.names(conflicted), v.remote, v.byHand())
+		case err != nil:
+			return fail(http.StatusConflict, "can't rebase your clone, so nothing changed: %v", err)
+		}
+		commit = head
 	}
 	if err := wt.PushClone(commit); err != nil {
-		// Most likely the remote moved on: fetch, so the board says to pull.
-		_ = wt.Fetch()
+		_ = wt.Fetch() // most likely the remote moved on: show how far
+		if v.sync.in > 0 {
+			return fail(http.StatusBadGateway, "your clone is rebased onto %s, and keeps that, but can't push: %v. Sync again to push it", v.remote, err)
+		}
 		return fail(http.StatusBadGateway, "can't push: %v", err)
 	}
-	return http.StatusOK, moveResponse{}
+	return http.StatusOK, moveResponse{Pushed: true, Commit: commit}
+}
+
+// names says which tickets paths are, by ID where the clone's file has one.
+func (v *localView) names(paths []string) string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if f, ok := v.changed[p]; ok && f.ticket != nil && f.ticket.ID != "" {
+			out = append(out, f.ticket.ID)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// byHand is the commands that do by hand a rebase the button gave up on.
+func (v *localView) byHand() string {
+	return "git rebase " + shellArg(v.remote) + ", fix the conflict, git rebase --continue, then git push " + shellArg(v.remoteName) + " " + shellArg(v.branch)
 }

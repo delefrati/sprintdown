@@ -1503,37 +1503,79 @@ describe("problems from changes not pushed yet", () => {
   });
 });
 
-describe("the Push button", () => {
-  function heldBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
-    const remote = { ...testBoard().tickets.find((t) => t.id === "SPD-1")!, body: "" };
-    const b = boardWith("SPD-1", { status: "done", local: { remote, kinds: ["committed"], push: "git push origin main" } });
+describe("the Sync button", () => {
+  function syncBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
+    const b = testBoard();
     b.local = { remote: "origin/main", branch: "main", other_branch: false, ...local };
     return b;
   }
 
-  it("pushes the commit the board showed", async () => {
-    board.value = heldBoard({ push_commit: "abc123" });
-    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, commit: "abc123" }));
+  it("syncs from the commit the board showed", async () => {
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 2, sync_out: 1 });
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, commit: "def456" }));
     vi.mocked(api).mockResolvedValue(answer(304));
     const { wrapper } = await show("/board/1");
-    await wrapper.find("#banners .push button").trigger("click");
+    const button = wrapper.find("#banners .sync button");
+    expect(button.text()).toBe("Sync with origin/main: 2 in, 1 out");
+    await button.trigger("click");
     await flushPromises();
-    expect(post).toHaveBeenCalledWith("/api/push", { commit: "abc123" });
+    expect(post).toHaveBeenCalledWith("/api/sync", { commit: "abc123" });
     expect(wrapper.find("#banners .banner.error").exists()).toBe(false);
   });
 
-  it("says why there's no button, and what the server answered", async () => {
-    board.value = heldBoard({ push_blocked: "a commit not pushed yet also changes README.md, outside tickets" });
+  it("shows for a clone that's only behind, with no ticket changed in it", async () => {
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 3 });
     const { wrapper } = await show("/board/1");
-    expect(wrapper.find("#banners .push").exists()).toBe(false);
-    expect(wrapper.find("#banners").text()).toContain("Can't push from here: a commit not pushed yet also changes README.md, outside tickets.");
-    board.value = heldBoard({ push_commit: "abc123" });
+    expect(wrapper.find("#banners .sync button").text()).toBe("Sync with origin/main: 3 in, 0 out");
+    expect(wrapper.find("#banners").text()).not.toContain("changed in your clone");
+  });
+
+  it("says what a sync goes through", async () => {
+    board.value = syncBoard({ sync_commit: "abc123", sync_out: 1 });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync").text()).toContain("Only ticket changes go out");
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 1, sync_out: 1 });
     await flushPromises();
-    vi.mocked(post).mockResolvedValue(answer(409, { error: "your clone changed since the page read it, so nothing was pushed: look again" }));
+    expect(wrapper.find("#banners .sync").text()).toContain("rebased onto origin/main");
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 2 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync .muted").exists()).toBe(false);
+  });
+
+  it("says when files other than tickets come along", async () => {
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 2, sync_other: 1 });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync").text()).toContain("1 file other than tickets comes along too.");
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 2, sync_other: 3 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync").text()).toContain("3 files other than tickets come along too.");
+  });
+
+  it("says why there's no button, and what the server answered", async () => {
+    board.value = syncBoard({ sync_blocked: "a commit not pushed yet also changes README.md, outside tickets" });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync button").exists()).toBe(false);
+    expect(wrapper.find("#banners").text()).toContain("Can't sync from here: a commit not pushed yet also changes README.md, outside tickets.");
+    board.value = syncBoard({ sync_commit: "abc123", sync_in: 1, sync_out: 1 });
+    await flushPromises();
+    vi.mocked(post).mockResolvedValue(answer(409, { error: "SPD-1 conflicts with origin/main, so nothing changed" }));
     vi.mocked(api).mockResolvedValue(answer(304));
-    await wrapper.find("#banners .push button").trigger("click");
+    await wrapper.find("#banners .sync button").trigger("click");
     await flushPromises();
-    expect(wrapper.find("#banners .banner.error").text()).toContain("Couldn't push: your clone changed since the page read it");
+    expect(wrapper.find("#banners .banner.error").text()).toContain("Couldn't sync: SPD-1 conflicts with origin/main");
+  });
+
+  it("says why on another branch", async () => {
+    board.value = syncBoard({ branch: "spike", other_branch: true, sync_blocked: "your clone is on spike, not main" });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync button").exists()).toBe(false);
+    expect(wrapper.find("#banners").text()).toContain("Can't sync from here: your clone is on spike, not main.");
+  });
+
+  it("offers nothing when the clone is level", async () => {
+    board.value = syncBoard({});
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync").exists()).toBe(false);
   });
 });
 
