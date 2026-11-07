@@ -18,6 +18,11 @@ const changed = computed(() => held.value.length);
 // commit the board showed, when that's safe (see design.md).
 const syncing = ref(false);
 const synced = shallowRef<Notice | null>(null);
+// Auto-pull is about to do what the button would, so the button would only flash.
+const pullsItself = computed(() => {
+  const l = board.value?.local;
+  return !!l?.auto_pull && !l.auto_pull_why && !l.sync_out;
+});
 // A message about a sync is about the commit it was for.
 watch(() => board.value?.local?.sync_commit, () => { synced.value = null; });
 async function sync(commit: string) {
@@ -60,7 +65,7 @@ async function sync(commit: string) {
           </li>
         </ul>
       </div>
-      <div v-if="board.local?.sync_commit" class="banner sync">
+      <div v-if="board.local?.sync_commit && !pullsItself" class="banner sync">
         <button type="button" :disabled="syncing" @click="sync(board.local.sync_commit)">
           {{ syncing ? "Syncing…" : syncLabel(board.local) }}
         </button>

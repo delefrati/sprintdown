@@ -413,9 +413,14 @@ func (w *Worktree) commitFiles(commits string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return w.fromTop(names(strings.ReplaceAll(out, "\n", "\x00"))), nil
+}
+
+// fromTop turns files named from the top of the git repo into sorted files
+// relative to the tickets repo. A file outside the tickets repo starts with ../.
+func (w *Worktree) fromTop(paths []string) []string {
 	var files []string
-	for _, p := range names(strings.ReplaceAll(out, "\n", "\x00")) {
-		// git log names files from the top of the git repo.
+	for _, p := range paths {
 		rel, ok := strings.CutPrefix(p, w.prefix)
 		if !ok {
 			rel = "../" + p // outside the tickets repo
@@ -423,7 +428,31 @@ func (w *Worktree) commitFiles(commits string) ([]string, error) {
 		files = append(files, rel)
 	}
 	slices.Sort(files)
-	return slices.Compact(files), nil
+	return slices.Compact(files)
+}
+
+// InTheWayOfPull returns the files a pull would change that have uncommitted
+// edits, staged or not, or that are new and not tracked. git refuses to pull over
+// those. Paths are relative to the tickets repo, with forward slashes.
+func (w *Worktree) InTheWayOfPull(c Clone) ([]string, error) {
+	pulling, err := w.UnpulledFiles(c)
+	if err != nil || len(pulling) == 0 {
+		return nil, err
+	}
+	among := func(args ...string) ([]string, error) {
+		args = append(append([]string{"--no-optional-locks", "--literal-pathspecs"}, args...), "--")
+		out, err := Git(w.clone, append(args, pulling...)...)
+		return names(out), err
+	}
+	edited, err := among("diff", "--name-only", "--no-renames", "-z", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	added, err := among("ls-files", "--full-name", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return w.fromTop(append(edited, added...)), nil
 }
 
 // PushClone pushes commit, from the user's clone, to the branch on the
@@ -441,6 +470,12 @@ func (w *Worktree) PushClone(commit string) error {
 func (w *Worktree) FastForwardClone() error {
 	_, err := Git(w.clone, "merge", "-q", "--ff-only", "--no-autostash", w.tracking())
 	return err
+}
+
+// CloneStatus is git status of the whole clone, for telling whether anything in
+// it changed. It runs no command that takes git's locks.
+func (w *Worktree) CloneStatus() (string, error) {
+	return Git(w.clone, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal")
 }
 
 // RebaseClone rebases the user's clone onto the remote's branch as last

@@ -51,6 +51,7 @@ func (s *Server) OpenWorktree(cacheDir string) error {
 	}
 	s.wt, s.movesErr = wt, nil
 	s.lock = lock
+	s.autoPull = autoPullSaved(wt)
 	// Watch the worktree from now on, even if its settings don't load below.
 	watch := *c
 	watch.Repo = wt.Repo

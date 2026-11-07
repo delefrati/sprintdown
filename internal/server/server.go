@@ -115,6 +115,9 @@ type Server struct {
 	// beforePush, when set, runs before each push. Tests use it to push from
 	// another clone in between.
 	beforePush func()
+	// autoPullRefused is the last pull into the clone that git refused (see
+	// autopull.go). Under moveMu.
+	autoPullRefused autoPullRefusal
 
 	mu sync.Mutex
 	// watch says which files to watch: the settings of the last load attempt
@@ -135,6 +138,10 @@ type Server struct {
 	// pullErr is why the last pull failed, nil when it worked. The board
 	// shows it, since the tickets are then as of an older pull.
 	pullErr error
+	// autoPull is the board's Auto-pull switch, and autoPullWhy why it isn't
+	// pulling, "" when nothing's in the way (see autopull.go).
+	autoPull    bool
+	autoPullWhy string
 	// localMu guards lastLocal, the last read of the user's clone, whose
 	// changes not pushed yet the board shows (see local.go).
 	localMu   sync.Mutex
@@ -199,6 +206,9 @@ func (s *Server) current() (*state, string, error) {
 	}
 	if s.pullErr != nil {
 		tag += "\x00pull: " + s.pullErr.Error()
+	}
+	if s.autoPull {
+		tag += "\x00auto-pull: " + s.autoPullWhy
 	}
 	return s.state, tag, s.err
 }
@@ -296,6 +306,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/tickets", s.handleCreate)
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
 	mux.HandleFunc("POST /api/sync", s.handleSync)
+	mux.HandleFunc("POST /api/auto-pull", s.handleAutoPull)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	return headers(guard(addr, s.Token, mux))
 }
@@ -382,6 +393,10 @@ type localJSON struct {
 	SyncOut     int    `json:"sync_out,omitempty"`
 	SyncOther   int    `json:"sync_other,omitempty"`
 	SyncBlocked string `json:"sync_blocked,omitempty"`
+	// AutoPull is the Auto-pull switch (POST /api/auto-pull), and AutoPullWhy
+	// why it isn't pulling while it's on: what's in the way, or why a pull failed.
+	AutoPull    bool   `json:"auto_pull"`
+	AutoPullWhy string `json:"auto_pull_why,omitempty"`
 }
 
 type sprintJSON struct {
@@ -476,6 +491,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	if s.pullErr != nil {
 		out.PullError = s.pullErr.Error()
 	}
+	autoPull, autoPullWhy := s.autoPull, s.autoPullWhy
 	s.mu.Unlock()
 	for _, sp := range st.board.Sprints {
 		out.Sprints = append(out.Sprints, sprintJSON{
@@ -489,6 +505,9 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Problems = loc.problems(st, shown)
 	out.Local = loc.json()
+	if out.Local != nil {
+		out.Local.AutoPull, out.Local.AutoPullWhy = autoPull, autoPullWhy
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

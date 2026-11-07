@@ -140,6 +140,10 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-pick { padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; line-height: 0; }
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
 .owner-filter .clear { padding: 0 8px; font-size: 12px; }
+.auto-pull { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
+.auto-pull-switch { padding: 0 8px; font-size: 12px; }
+.auto-pull-switch.on { background: var(--pill); border-color: var(--accent); font-weight: 600; }
+.auto-pull .banner { margin: 0; padding: 2px 8px; }
 
 /* The ticket body's editor. */
 .body-editor textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace; }

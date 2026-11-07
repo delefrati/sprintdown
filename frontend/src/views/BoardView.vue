@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import AutoPull from "../components/AutoPull.vue";
 import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
 import MoveNotices from "../components/MoveNotices.vue";
@@ -189,6 +190,7 @@ function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
       </button>
       <button v-if="picked.size" type="button" class="clear" @click="setPicked(new Set())">Clear</button>
     </div>
+    <AutoPull />
   </div>
   <div v-if="sprintTargets.length" class="sprint-targets" :class="{ dragging }">
     <span class="muted">Drop a card here to move it to</span>

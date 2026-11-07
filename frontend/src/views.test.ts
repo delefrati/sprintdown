@@ -1579,6 +1579,87 @@ describe("the Sync button", () => {
   });
 });
 
+describe("the Auto-pull switch", () => {
+  function pullBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
+    const b = testBoard();
+    b.local = { remote: "origin/main", branch: "main", other_branch: false, ...local };
+    return b;
+  }
+  const button = (wrapper: VueWrapper) => wrapper.find(".auto-pull button");
+
+  it("is off until the server says it's on", async () => {
+    board.value = pullBoard({ auto_pull: false });
+    const { wrapper } = await show("/board/1");
+    expect(button(wrapper).text()).toBe("Auto-pull: off");
+    expect(button(wrapper).attributes("aria-checked")).toBe("false");
+  });
+
+  it("isn't offered on a read-only board", async () => {
+    board.value = testBoard();
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".auto-pull").exists()).toBe(false);
+  });
+
+  it("turns on and off, and shows what the server answers, as every tab does", async () => {
+    board.value = pullBoard({ auto_pull: false });
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: false }));
+    vi.mocked(api).mockResolvedValue(answer(200, pullBoard({ auto_pull: true }), { ETag: '"on"' }));
+    const { wrapper } = await show("/board/1");
+    await button(wrapper).trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/auto-pull", { on: true });
+    expect(button(wrapper).text()).toBe("Auto-pull: on");
+    expect(button(wrapper).attributes("aria-checked")).toBe("true");
+
+    vi.mocked(api).mockResolvedValue(answer(200, pullBoard({ auto_pull: false }), { ETag: '"off"' }));
+    await button(wrapper).trigger("click");
+    await flushPromises();
+    expect(post).toHaveBeenLastCalledWith("/api/auto-pull", { on: false });
+    expect(button(wrapper).text()).toBe("Auto-pull: off");
+  });
+
+  it("says why it isn't pulling, next to the switch", async () => {
+    board.value = pullBoard({ auto_pull: true, auto_pull_why: "your clone is on spike, not main" });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".auto-pull").text()).toContain("Not pulling: your clone is on spike, not main.");
+  });
+
+  it("says nothing while it's pulling, or off", async () => {
+    board.value = pullBoard({ auto_pull: true });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".auto-pull").text()).toBe("Auto-pull: on");
+  });
+
+  it("says so when it can't be changed, and stays as it was", async () => {
+    board.value = pullBoard({ auto_pull: false });
+    vi.mocked(post).mockResolvedValue(answer(500, { error: "can't save the setting, so nothing changed: disk full" }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    const { wrapper } = await show("/board/1");
+    await button(wrapper).trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".auto-pull .banner.error").text()).toContain("can't save the setting");
+    expect(button(wrapper).text()).toBe("Auto-pull: off");
+  });
+
+  it("hides the Sync button only while it's about to do the same", async () => {
+    board.value = pullBoard({ auto_pull: true, sync_commit: "abc123", sync_in: 1 });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync").exists()).toBe(false);
+
+    board.value = pullBoard({ auto_pull: true, auto_pull_why: "can't pull into your clone", sync_commit: "abc123", sync_in: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync button").exists()).toBe(true);
+
+    board.value = pullBoard({ auto_pull: true, auto_pull_why: "your clone has commits not pushed yet", sync_commit: "abc123", sync_in: 1, sync_out: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync button").exists()).toBe(true);
+
+    board.value = pullBoard({ auto_pull: true, sync_commit: "abc123", sync_out: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync button").exists()).toBe(true);
+  });
+});
+
 describe("selecting several cards", () => {
   // The board's sprint 1 has three cards to do and two done, sprint 2 is planned,
   // and the backlog has three.

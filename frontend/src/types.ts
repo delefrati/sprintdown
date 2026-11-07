@@ -66,6 +66,10 @@ export interface Local {
   sync_out?: number;
   sync_other?: number;
   sync_blocked?: string;
+  // auto_pull is the Auto-pull switch (POST /api/auto-pull), and auto_pull_why
+  // why it isn't pulling while it's on.
+  auto_pull?: boolean;
+  auto_pull_why?: string;
 }
 
 // HistoryEvent is one commit that created, changed or deleted a ticket file
