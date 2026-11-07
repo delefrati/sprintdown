@@ -9,7 +9,7 @@ import EpicsView from "./views/EpicsView.vue";
 import NewTicketView from "./views/NewTicketView.vue";
 
 // Routes live in the URL's hash, so the server only serves one page:
-// #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>, #/charts/<sprint>,
+// #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>?tab=history, #/charts/<sprint>,
 // #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new. A route with
 // meta.nav has a link in the navigation (see pages.ts).
 export function createAppRouter(history: RouterHistory = createWebHashHistory()) {

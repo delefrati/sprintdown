@@ -117,13 +117,14 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .status.done { color: var(--done); }
 .status.cancelled { color: var(--muted); text-decoration: line-through; }
 
-.ticket { max-width: 860px; }
+.ticket { max-width: 860px; overflow-wrap: break-word; }
 .crumbs { margin: 0; color: var(--muted); }
 .ticket h1 { margin: 4px 0 12px; font-size: 22px; }
-.ticket h2 { font-size: 14px; margin: 16px 0 4px; }
-.fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .fields dt { color: var(--muted); }
 .fields dd { margin: 0; }
+.ticket .fields { align-items: baseline; }
+.ticket .fields .deps { padding-left: 0; list-style: none; }
 .deps, .history { margin: 0; padding-left: 20px; }
 /* Owners' avatars: initials on a colour from the handle, or a picture. */
 .avatar { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
@@ -150,7 +151,8 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .body-tabs, .body-actions { display: flex; gap: 6px; margin: 6px 0; }
 .body-tabs button.on { background: var(--pill); font-weight: 600; }
 .body-editor .theirs pre { white-space: pre-wrap; padding: 8px; border: 1px solid var(--warn-line); border-radius: 6px; }
-.body-editor button.edit { margin-top: 8px; padding: 0 8px; font-size: 12px; }
+/* Text wraps around it, so it covers none, and it stays in view down a long body. */
+.body-editor > button.edit { float: right; position: sticky; top: 8px; z-index: 1; margin: 8px 8px 0 8px; padding: 0 8px; font-size: 12px; }
 
 /* The New ticket form. */
 .new-ticket { display: grid; gap: 10px; max-width: 640px; }
@@ -159,19 +161,34 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 
 /* A field and its Edit button, or its edit box, on the ticket page. */
 .field-editor { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.field-editor .value { min-width: 0; max-width: calc(100% - 72px); } /* leaves room for the button beside it */
 .field-editor .value h1 { margin: 0; }
 .field-editor.title { margin: 4px 0 12px; }
 .field-editor button.edit { padding: 0 8px; font-size: 12px; }
 .field-editor .edit-locked { font-size: 12px; }
-.field-edit { display: flex; gap: 6px; flex: 1; }
-.field-edit input { flex: 1; min-width: 160px; }
+/* A field's button, or its "can't edit", shows while the pointer is over the
+   field or the keyboard focus is on it. It's see-through rather than gone, so it
+   stays in the Tab order and the field doesn't shift. Where there's no pointer to
+   hover with, as on a touch screen, it always shows. */
+@media (hover: hover) {
+  .field-editor .edit, .field-editor .edit-locked, .body-editor > .edit { opacity: 0; }
+  .field-editor:hover .edit, .field-editor:hover .edit-locked,
+  .field-editor:focus-within .edit, .field-editor:focus-within .edit-locked,
+  .fields dt:hover + dd .edit, .fields dt:hover + dd .edit-locked,
+  .body-editor:hover > .edit, .body-editor:focus-within > .edit { opacity: 1; }
+}
+.ticket-tabs { display: flex; gap: 4px; margin: 20px 0 12px; border-bottom: 1px solid var(--line); }
+.ticket-tabs button { margin-bottom: -1px; padding: 4px 12px; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); }
+.ticket-tabs button.on { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.field-edit { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.field-edit input { flex: 1 1 160px; min-width: 0; }
 .field-hint { flex-basis: 100%; margin: 0; font-size: 12px; }
 .banner.field-notice { flex-basis: 100%; margin: 4px 0 0; padding: 4px 8px; }
 .deps li, .history li { margin: 2px 0; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 20px; }
 .markdown pre { background: var(--pill); padding: 10px; border-radius: 6px; overflow-x: auto; }
-.markdown table { border-collapse: collapse; }
+.markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
 
 /* moves: drag a card to another column or sprint */

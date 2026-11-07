@@ -39,5 +39,6 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    css: { include: /style\.css/ }, // tests ask the real stylesheet what its rules do
   },
 });

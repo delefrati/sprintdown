@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch, watchEffect } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import { computed, ref, shallowRef, watch, watchEffect } from "vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import Avatar from "../components/Avatar.vue";
 import BodyEditor from "../components/BodyEditor.vue";
 import DepList from "../components/DepList.vue";
@@ -14,6 +14,7 @@ import type { TicketPage } from "../types";
 import { fieldValue, isCancelled, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
+const router = useRouter();
 const id = String(route.params.id); // App keys views by path, so a new ID is a new view
 // notice is what the page says about the ticket's last change made here, such
 // as a new ticket's ID that was taken (see NewTicketView).
@@ -89,6 +90,31 @@ const fields = computed((): { label: string; text: string; field?: EditField }[]
 
 // locked says why the ticket can't be edited here, when it can't.
 const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld(t.value, "edit") : undefined));
+
+// tabs are the sections below the fields, one showing at a time. The tab is in
+// the URL, so a reload or a shared link keeps it, and it leaves no entry in the
+// browser's history, as the charts' choices don't. Both stay in the page while
+// hidden, so going to another tab doesn't lose a body being edited.
+type Tab = "body" | "history";
+const tabs = computed((): { name: Tab; label: string }[] => [
+  { name: "body", label: "Body" },
+  { name: "history", label: history.value.length ? `History (${history.value.length})` : "History" },
+]);
+const tab = computed((): Tab => (route.query.tab === "history" ? "history" : "body"));
+function pick(name: Tab) {
+  router.replace({ query: { ...route.query, tab: name === "body" ? undefined : name } });
+}
+// The arrow keys, Home and End go from tab to tab, and only the open tab is in
+// the page's Tab order, as is usual for tabs.
+const tabButtons = ref<HTMLElement[]>([]);
+function tabKey(e: KeyboardEvent, i: number) {
+  const last = tabs.value.length - 1;
+  const to = ({ ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i === 0 ? last : i - 1, Home: 0, End: last } as Record<string, number>)[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  pick(tabs.value[to]!.name);
+  tabButtons.value[to]?.focus();
+}
 </script>
 
 <template>
@@ -129,28 +155,39 @@ const locked = computed(() => (t.value?.local ? "Can't edit it here: " + whyHeld
           <template v-else>{{ f.text }}</template>
         </dd>
       </template>
+      <dt>Depends on</dt>
+      <dd>
+        <FieldEditor :ticket="t" field="depends_on" :locked="locked">
+          <DepList :ids="t.depends_on" />
+        </FieldEditor>
+      </dd>
+      <dt>Blocks</dt>
+      <dd><DepList :ids="blocks" /></dd>
       <dt>File</dt>
       <dd><code>{{ t.path }}</code></dd>
     </dl>
-    <h2>Depends on</h2>
-    <FieldEditor :ticket="t" field="depends_on" :locked="locked">
-      <DepList :ids="t.depends_on" />
-    </FieldEditor>
-    <h2>Blocks</h2>
-    <DepList :ids="blocks" />
-    <h2>History</h2>
-    <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>
-    <ul v-else-if="history.length" class="history">
-      <li v-for="e in history" :key="e.commit">
-        <span class="what">{{ e.what }}</span>
-        <span class="muted">{{ " by " + e.author + ", " }}<time :datetime="e.time" :title="e.when">{{ e.ago }}</time></span>
-      </li>
-    </ul>
-    <p v-else class="muted">Not committed yet.</p>
-    <hr>
-    <BodyEditor :ticket="t" :locked="locked">
-      <!-- Rendered by the server from markdown, with raw HTML left out. -->
-      <div class="markdown" v-html="t.body_html"></div>
-    </BodyEditor>
+    <div class="ticket-tabs" role="tablist" aria-label="Sections of the ticket">
+      <button v-for="(s, i) in tabs" :id="'ticket-tab-' + s.name" :key="s.name" ref="tabButtons" type="button" role="tab"
+        :class="{ on: tab === s.name }" :aria-selected="tab === s.name" :aria-controls="'ticket-panel-' + s.name"
+        :tabindex="tab === s.name ? 0 : -1" @click="pick(s.name)" @keydown="tabKey($event, i)">
+        {{ s.label }}
+      </button>
+    </div>
+    <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
+      <BodyEditor :ticket="t" :locked="locked">
+        <!-- Rendered by the server from markdown, with raw HTML left out. -->
+        <div class="markdown" v-html="t.body_html"></div>
+      </BodyEditor>
+    </div>
+    <div v-show="tab === 'history'" id="ticket-panel-history" role="tabpanel" aria-labelledby="ticket-tab-history" tabindex="0">
+      <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>
+      <ul v-else-if="history.length" class="history">
+        <li v-for="e in history" :key="e.commit">
+          <span class="what">{{ e.what }}</span>
+          <span class="muted">{{ " by " + e.author + ", " }}<time :datetime="e.time" :title="e.when">{{ e.ago }}</time></span>
+        </li>
+      </ul>
+      <p v-else class="muted">Not committed yet.</p>
+    </div>
   </article>
 </template>

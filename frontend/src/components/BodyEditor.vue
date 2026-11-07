@@ -3,7 +3,7 @@
 // edits the markdown in place, with a preview the server renders as the
 // ticket page does. The save carries the body as the page saw it: when the
 // file's body changed since, it's a conflict, and both versions show.
-import { ref, shallowRef } from "vue";
+import { nextTick, ref, shallowRef } from "vue";
 import { post } from "../api";
 import { sendChange, type Notice } from "../moves";
 import { serverIndex } from "../store";
@@ -63,8 +63,17 @@ async function showPreview() {
 // same says whether two bodies read back the same from a ticket file.
 const same = (a: string, b: string) => a.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "") === b.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 
-function cancel() {
+// stop ends the edit, with the focus back on the Edit body button, so the
+// keyboard carries on from here and not from the top of the page.
+const editButton = ref<HTMLButtonElement | null>(null);
+async function stop() {
   editing.value = false;
+  await nextTick();
+  editButton.value?.focus();
+}
+
+function cancel() {
+  void stop();
   notice.value = null;
   theirs.value = null;
 }
@@ -80,7 +89,7 @@ async function save() {
       { field: "body", from: base, to: text.value }, { failed: "Couldn't save the body", done: "Saved the body" });
     notice.value = n;
     if (!n || n.kind === "warn") {
-      editing.value = false;
+      void stop();
     } else if (answer?.ticket && (answer.ticket.body ?? "") !== base) {
       theirs.value = answer.ticket.body ?? ""; // no body is left out of the answer
       base = theirs.value;
@@ -112,9 +121,9 @@ async function save() {
       </div>
     </template>
     <template v-else>
+      <button v-if="!locked" ref="editButton" type="button" class="edit" aria-label="Edit body" @click="start">Edit body</button>
       <slot />
       <p v-if="notice" :class="['banner', notice.kind]">{{ notice.text }}</p>
-      <button v-if="!locked" type="button" class="edit" aria-label="Edit body" @click="start">Edit body</button>
     </template>
   </div>
 </template>

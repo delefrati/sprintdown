@@ -11,6 +11,7 @@ import { createAppRouter } from "./router";
 import { board, forgetCollaborators, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticket, ticketPage } from "./testdata";
 import type { History } from "./types";
+import styles from "./style.css?raw";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
@@ -649,12 +650,10 @@ describe("ticket page", () => {
     expect(api).toHaveBeenCalledWith("/api/tickets/SPD-1");
     expect(wrapper.find("h1").text()).toBe("Ticket SPD-1");
     expect(wrapper.find(".crumbs").text()).toBe("Sprint 1 / SPD-1");
-    expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "File"]);
+    expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "Depends on", "Blocks", "File"]);
     expect(wrapper.findAll(".fields dd").map((d) => (d.find(".value").exists() ? d.find(".value") : d).text()))
-      .toEqual(["todoin-progressdonecancelled", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}', "tickets/SPD-1.md"]);
-    const [deps, blocks] = wrapper.findAll(".deps");
-    expect(deps!.text()).toBe("SPD-2 Ticket SPD-2 doneSPD-99doesn't exist");
-    expect(blocks!.text()).toBe("SPD-4 Ticket SPD-4 todo");
+      .toEqual(["todoin-progressdonecancelled", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}',
+        "SPD-2 Ticket SPD-2 doneSPD-99doesn't exist", "SPD-4 Ticket SPD-4 todo", "tickets/SPD-1.md"]);
     expect(wrapper.find(".markdown").html()).toContain("<p>Body</p>");
     expect(document.title).toBe("SPD-1 Ticket SPD-1 · sprintdown");
   });
@@ -1070,6 +1069,178 @@ describe("epic report page", () => {
   });
 });
 
+describe("the ticket page's tabs", () => {
+  const entry = { commit: "a1", time: new Date().toISOString(), author: "Ana", kind: "created" as const, changes: [], fields: {} };
+  const panel = (wrapper: VueWrapper, name: string) => wrapper.find<HTMLElement>("#ticket-panel-" + name);
+  const open = (wrapper: VueWrapper) => wrapper.findAll<HTMLElement>('[role="tabpanel"]')
+    .filter((p) => p.element.style.display !== "none").map((p) => p.attributes("id"));
+  const tabButton = (wrapper: VueWrapper, name: string) => wrapper.find("#ticket-tab-" + name);
+  async function page(path = "/ticket/SPD-1") {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", history: [entry] })));
+    return show(path);
+  }
+
+  it("has the body first, open, then the history", async () => {
+    const { wrapper, router } = await page();
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(["Body", "History (1)"]);
+    expect(wrapper.findAll('[role="tabpanel"]').map((p) => p.attributes("id"))).toEqual(["ticket-panel-body", "ticket-panel-history"]);
+    expect(open(wrapper)).toEqual(["ticket-panel-body"]);
+    expect(tabButton(wrapper, "body").attributes("aria-selected")).toBe("true");
+    expect(tabButton(wrapper, "history").attributes("aria-selected")).toBe("false");
+    expect(tabButton(wrapper, "history").attributes("aria-controls")).toBe("ticket-panel-history");
+    expect(panel(wrapper, "history").attributes("aria-labelledby")).toBe("ticket-tab-history");
+    expect(router.currentRoute.value.query).toEqual({});
+  });
+
+  it("keeps the tab in the URL, with no fetch and no new history entry", async () => {
+    const { wrapper, router } = await page();
+    const calls = vi.mocked(api).mock.calls.length;
+    const replace = vi.spyOn(router, "replace");
+    await tabButton(wrapper, "history").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1?tab=history");
+    expect(replace).toHaveBeenCalled();
+    expect(open(wrapper)).toEqual(["ticket-panel-history"]);
+    expect(tabButton(wrapper, "history").attributes("aria-selected")).toBe("true");
+    expect(vi.mocked(api).mock.calls.length).toBe(calls);
+
+    await tabButton(wrapper, "body").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+    expect(open(wrapper)).toEqual(["ticket-panel-body"]);
+  });
+
+  it("opens the tab a reload or a shared link names", async () => {
+    const { wrapper } = await page("/ticket/SPD-1?tab=history");
+    expect(open(wrapper)).toEqual(["ticket-panel-history"]);
+    expect(wrapper.find(".history").text()).toContain("Created by Ana");
+  });
+
+  it("opens the body for a tab it doesn't know", async () => {
+    const { wrapper } = await page("/ticket/SPD-1?tab=nope");
+    expect(open(wrapper)).toEqual(["ticket-panel-body"]);
+  });
+
+  it("says when the history is empty, or can't be read, with no count", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", history: [] })));
+    const { wrapper } = await show("/ticket/SPD-1?tab=history");
+    expect(tabButton(wrapper, "history").text()).toBe("History");
+    expect(panel(wrapper, "history").text()).toBe("Not committed yet.");
+  });
+
+  it("moves between tabs with the keyboard, with only the open tab in the Tab order", async () => {
+    const { wrapper, router } = await page();
+    expect(tabButton(wrapper, "body").attributes("tabindex")).toBe("0");
+    expect(tabButton(wrapper, "history").attributes("tabindex")).toBe("-1");
+    for (const [key, query] of [["ArrowRight", "history"], ["ArrowRight", undefined], ["ArrowLeft", "history"], ["Home", undefined], ["End", "history"]] as const) {
+      await tabButton(wrapper, router.currentRoute.value.query.tab === "history" ? "history" : "body").trigger("keydown", { key });
+      await flushPromises();
+      expect(router.currentRoute.value.query.tab, key).toBe(query);
+    }
+    expect(tabButton(wrapper, "history").attributes("tabindex")).toBe("0");
+    expect(tabButton(wrapper, "body").attributes("tabindex")).toBe("-1");
+  });
+
+  it("doesn't lose a body being edited on the way to another tab", async () => {
+    const { wrapper } = await page();
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await wrapper.find('textarea[aria-label="body"]').setValue("Still typing");
+    await tabButton(wrapper, "history").trigger("click");
+    await flushPromises();
+    await tabButton(wrapper, "body").trigger("click");
+    await flushPromises();
+    expect(wrapper.find<HTMLTextAreaElement>('textarea[aria-label="body"]').element.value).toBe("Still typing");
+  });
+
+  it("keeps the edit button above a long body, in reach without scrolling", async () => {
+    const { wrapper } = await page();
+    const editor = wrapper.find("#ticket-panel-body .body-editor");
+    expect(editor.element.firstElementChild?.getAttribute("aria-label")).toBe("Edit body");
+  });
+});
+
+// The rules are in the stylesheet, so these ask a real one what they do.
+describe("the ticket page's buttons", () => {
+  let sheet: HTMLStyleElement;
+  beforeEach(() => {
+    sheet = document.createElement("style");
+    sheet.textContent = styles;
+    document.head.append(sheet);
+  });
+  afterEach(() => sheet.remove());
+
+  const opacity = (el: Element) => getComputedStyle(el).opacity;
+
+  // The test DOM has no :hover or :focus-within, so these read as written; a
+  // browser check is what shows them working.
+  const shows = (what: string) => {
+    for (const on of [":hover", ":focus-within"]) expect(styles).toContain(".field-editor" + on + " " + what);
+  };
+
+  it("hide each field's button, for the pointer or the focus to show", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    const { wrapper } = await show("/ticket/SPD-1", document.body);
+    const buttons = wrapper.findAll<HTMLButtonElement>("button.edit");
+    expect(buttons.map((b) => b.attributes("aria-label"))).toEqual(
+      ["Edit title", "Edit owner", "Edit points", "Edit epic", "Edit depends_on", "Edit body"]);
+    for (const b of buttons) {
+      expect(opacity(b.element), b.attributes("aria-label")).toBe("0");
+      expect(b.attributes("tabindex"), "a button stays in the Tab order").toBeUndefined();
+      expect(b.element.hidden).toBe(false);
+    }
+    shows(".edit");
+    for (const on of [":hover", ":focus-within"]) expect(styles).toContain(".body-editor" + on + " > .edit");
+    expect(styles, "the field's label counts as the field").toContain(".fields dt:hover + dd .edit");
+  });
+
+  it("get the focus back when an edit ends, so the keyboard keeps its place", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, commit: "abc" }));
+    const { wrapper } = await show("/ticket/SPD-1", document.body);
+    const focused = () => document.activeElement?.getAttribute("aria-label");
+
+    await wrapper.find('button[aria-label="Edit points"]').trigger("click");
+    await flushPromises();
+    expect(focused()).toBe("points");
+    await wrapper.find('input[aria-label="points"]').trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(focused(), "after Escape").toBe("Edit points");
+
+    await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('input[aria-label="owner"]').setValue("someone-new");
+    await wrapper.find(".field-edit").trigger("submit");
+    await flushPromises();
+    expect(post).toHaveBeenCalled();
+    expect(focused(), "after saving").toBe("Edit owner");
+
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await flushPromises();
+    await wrapper.findAll(".body-actions button")[1]!.trigger("click");
+    await flushPromises();
+    expect(focused(), "after cancelling the body").toBe("Edit body");
+  });
+
+  it("treat \"can't edit\" the same way, and it can be reached by keyboard", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304)
+      : answer(200, ticketPage({ ...board.value!.tickets[1]!, local: { remote: null } })));
+    const { wrapper } = await show("/ticket/SPD-1", document.body);
+    const locked = wrapper.findAll<HTMLElement>(".edit-locked");
+    expect(locked).toHaveLength(6);
+    for (const l of locked) {
+      expect(opacity(l.element)).toBe("0");
+      expect(l.attributes("tabindex")).toBe("0");
+    }
+    shows(".edit-locked");
+  });
+
+  it("always show where there's nothing to hover with, as on a touch screen", () => {
+    expect(styles).toMatch(/@media \(hover: hover\) \{\s*\.field-editor \.edit,[^{]*\{ opacity: 0; \}/);
+    const outside = styles.replace(/@media \(hover: hover\) \{[\s\S]*?\n\}/, "");
+    expect(outside).not.toMatch(/\.edit[^{}]*\{[^}]*opacity: 0/);
+  });
+});
+
 describe("editing a ticket", () => {
   // edit opens the editor for label on the ticket page, types text and saves.
   async function edit(wrapper: VueWrapper, label: string, text: string) {
@@ -1163,7 +1334,7 @@ describe("editing a ticket", () => {
       : answer(200, ticketPage({ ...board.value!.tickets[1]!, local: { remote: null } })));
     const { wrapper } = await show("/ticket/SPD-1");
     expect(wrapper.find("button.edit").exists()).toBe(false);
-    expect(wrapper.findAll(".edit-locked")).toHaveLength(5);
+    expect(wrapper.findAll(".edit-locked")).toHaveLength(6);
   });
 });
 

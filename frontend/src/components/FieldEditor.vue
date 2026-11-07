@@ -20,6 +20,15 @@ const text = ref("");
 const busy = ref(false);
 const notice = shallowRef<Notice | null>(null);
 const box = ref<HTMLInputElement | null>(null);
+const editButton = ref<HTMLButtonElement | null>(null);
+
+// stop ends the edit, with the focus back on the Edit button, so the keyboard
+// carries on from this field and not from the top of the page.
+async function stop() {
+  editing.value = false;
+  await nextTick();
+  editButton.value?.focus();
+}
 
 // server is the ticket as the server last sent it, which an edit changes. An
 // answer updates it at once, before the page fetches the ticket again, so an
@@ -46,7 +55,7 @@ async function start() {
 }
 
 function cancel() {
-  if (!busy.value) editing.value = false;
+  if (!busy.value) void stop();
 }
 
 async function submit() {
@@ -57,7 +66,7 @@ async function submit() {
     busy.value = false;
   }
   // A change saved but not pushed yet is still saved.
-  if (!notice.value || notice.value.kind === "warn") editing.value = false;
+  if (!notice.value || notice.value.kind === "warn") void stop();
 }
 </script>
 
@@ -73,8 +82,8 @@ async function submit() {
     </form>
     <template v-else>
       <div class="value"><slot /></div>
-      <button v-if="!locked" type="button" class="edit" :aria-label="'Edit ' + field" @click="start">Edit</button>
-      <span v-else class="edit-locked muted" :title="locked">can't edit</span>
+      <button v-if="!locked" ref="editButton" type="button" class="edit" :aria-label="'Edit ' + field" @click="start">Edit</button>
+      <span v-else class="edit-locked muted" :title="locked" tabindex="0">can't edit</span>
     </template>
     <p v-if="editing && isNew" class="field-hint muted">New owner: no ticket, people list or collaborator has this handle.</p>
     <p v-if="notice" :class="['banner', 'field-notice', notice.kind]">{{ notice.text }}</p>

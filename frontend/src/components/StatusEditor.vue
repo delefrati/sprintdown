@@ -42,7 +42,7 @@ async function save() {
 
 <template>
   <div class="field-editor">
-    <span v-if="locked" :title="locked"><StatusTag :status="ticket.status" /> <span class="muted">can't edit</span></span>
+    <span v-if="locked" :title="locked"><StatusTag :status="ticket.status" /> <span class="edit-locked muted" tabindex="0">can't edit</span></span>
     <select v-else v-model="chosen" aria-label="Status" :disabled="busy" @change="save">
       <option v-for="s in options" :key="s" :value="s">{{ s }}</option>
     </select>
