@@ -360,7 +360,8 @@ tickets are in sprintdown's format:
   ready, it asks whether to add a backlog ticket to the sprint, or to start or create a
   sprint with `/next-sprint`. At the end it commits only the files the ticket's work changed,
   lists the other uncommitted files it left out, and asks before pushing commits that were
-  already waiting to go out.
+  already waiting to go out. When a commit or push fails partway, `/next SPD-5` picks up the
+  landing: it skips the repos that landed and lands the rest, with the ticket's `done` last.
 - `/next-sprint`: start the next sprint. It either starts one already planned in the sprints
   file or creates one. It proposes dates, a goal and tickets, and changes nothing until you
   agree. `/next-sprint <goal>` sets the goal.

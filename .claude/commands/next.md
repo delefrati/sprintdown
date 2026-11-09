@@ -46,6 +46,11 @@ first planned sprint, or creates one. Then stop.
 If the arguments name a ticket ID, take that ticket. If its `depends_on` tickets aren't all
 done or cancelled, say which ones aren't before starting.
 
+**A landing to finish:** when the named ticket's file has an uncommitted change to a done
+status in the tickets repo, and its last committed status isn't a done one, an earlier finish
+stopped partway. Go to step 7 instead of step 4: it makes no start commit and doesn't redo the
+work.
+
 Otherwise, pick in this order:
 1. **In progress:** a ticket in the current sprint with status `in-progress` is resumed
    first. If there are several, list them and ask which one.
@@ -137,4 +142,26 @@ When the ticket's "Done when" is met:
    ticket's work changed, naming each one, never with `git add -A`, `git add .` or
    `git commit -a`. A repo has landed once its push succeeds. If a commit or push fails, or the
    user leaves a repo unpushed, stop there, say which repos have landed and which haven't, and
-   leave the ticket's `done` uncommitted.
+   leave the ticket's `done` uncommitted. Say that `/next <ID>` picks up from there.
+
+## 7. Pick up a stopped landing
+
+For a ticket step 3 found with a landing to finish. Its code repos are the ones from step 4,
+without presenting the ticket or committing a start.
+
+1. **Where each repo stands:** fetch each code repo, then sort it by the ticket's commits,
+   the ones whose message starts with `<ID>:` and that came after the ticket's start commit:
+   - **Landed:** its upstream has the ticket's commit, and none of the ticket's changes are
+     left uncommitted. Skip it.
+   - **Committed, not pushed:** the ticket's commit is there but not on the upstream. It only
+     needs its push.
+   - **Not committed:** the ticket's changes are still uncommitted. It needs its commit,
+     `<ID>: <what>`, and its push. Its uncommitted files are the ones to propose for the
+     commit; the user's go-ahead confirms which are the ticket's.
+2. **Show it:** where each repo stands and what's left to do in it, and the ticket's
+   `<ID>: done` last. Show what step 6 shows for the repos with something left: the diff
+   still to commit, other uncommitted files and unpushed commits.
+3. **Wait for the go-ahead,** as in step 6.
+4. **Land the rest** as in step 6: the code repos that aren't landed first, in the same
+   order, and the ticket's `<ID>: done` last. The same rules hold when a commit or push
+   fails again.
