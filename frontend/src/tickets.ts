@@ -27,10 +27,10 @@ export function epicPath(epic: string): string {
   return "/reports/epic" + (epic ? "/" + encodeURIComponent(epic) : "");
 }
 
-// sprintPath is where a sprint's tickets are listed: the backlog page for the
-// backlog, else the sprint's board.
+// sprintPath is where a sprint's tickets are listed: the List for the backlog,
+// else the sprint's board.
 export function sprintPath(sprint: string): string {
-  return sprint === "backlog" ? "/backlog" : boardPath(sprint);
+  return sprint === "backlog" ? "/list?scope=backlog" : boardPath(sprint);
 }
 
 export function ownerText(owner: string): string {
@@ -86,6 +86,11 @@ export function points(ts: { points?: number | null }[]): number {
 
 export function roundPoints(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+// pointCount is "1 point" or "n points".
+export function pointCount(n: number): string {
+  return n + (n === 1 ? " point" : " points");
 }
 
 // ticketCount is "1 ticket" or "n tickets".

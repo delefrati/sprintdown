@@ -3,14 +3,14 @@
 A sprint board for tickets that live as markdown files in a git repo.
 
 Each ticket is one `.md` file with YAML frontmatter (`status`, `sprint`, `points`, ...).
-sprintdown reads those files and shows a board, a backlog, charts and ticket pages. Drag a card
+sprintdown reads those files and shows a board, a list, charts and ticket pages. Drag a card
 to another column or sprint and it edits the file, commits and pushes, all through your own
 git. Charts such as burndown and velocity come from git history.
 
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also change them.
 
-**Status:** `check` validates the tickets. `serve` shows the board, backlog, charts and reports,
+**Status:** `check` validates the tickets. `serve` shows the board, list, charts and reports,
 and moves, creates and edits tickets, with each change a commit that it pushes.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
@@ -75,11 +75,16 @@ the URL and names the log. The log is in sprintdown's cache folder, one for each
 branch, readable only by you, and starts over on each start. If this project's `serve` is already
 running, it starts nothing and prints that one's URL. Stop it with `sprintdown stop`.
 
+The List, at `#/list`, groups the tickets by sprint, with a section for each sprint in the scope and
+one for the backlog, each with its tickets and points. It opens on Open, the active and planned sprints
+and the backlog. All adds the closed sprints, or you can pick one sprint. Drag a row to reorder its
+section, and click a header to fold it. Old `#/backlog` links still work.
+
 The board's picker lists every sprint with its state, then Backlog, and opens on the current sprint.
 A closed sprint can be looked at but not rearranged: its cards can't be dragged or selected, and it
 takes no drops. Its tickets can still be edited on their own pages.
 
-It shows the sprint board, a backlog with filters and search, ticket pages, charts (burndown,
+It shows the sprint board, a list with filters and search, ticket pages, charts (burndown,
 burn-up, cumulative flow, velocity and cycle time), a report for each sprint and epic, and a
 page for new tickets. The board shows the branch as it is on the remote: while the page is
 open, `serve` pulls every 5 seconds (`--pull-every`), so changes pushed by anyone, including
@@ -154,10 +159,10 @@ If the ticket changed meanwhile, or the push fails, the board says so and shows 
 it is now (see [When there's a conflict](#when-theres-a-conflict)). `--no-push` keeps the commits
 local.
 
-Drag a card to a place in its column or the backlog to put it in order. The place is kept in the
+Drag a card to a place in its column or its section of the List to put it in order. The place is kept in the
 ticket's `rank` field, which agents can edit too.
 
-On the board and the backlog, Ctrl or Cmd and click selects several cards, and Shift and click
+On the board and the List, Ctrl or Cmd and click selects several cards, and Shift and click
 selects a range. Esc or a plain click outside the cards clears the selection. Dragging a selected
 card drags them all. A right-click on a card opens a menu for the selection, or for that card if
 it isn't selected, to send cards to the current sprint, the next sprint or the backlog, or to move
@@ -166,7 +171,7 @@ none do.
 
 New ticket creates a ticket, and a ticket's page edits its fields and its body, with a preview.
 To cancel a ticket, set its Status there to a cancelled one, which keeps its file and history. It
-leaves the board, charts and reports, and the Backlog lists it only when its Status filter picks
+leaves the board, charts and reports, and the List shows it only when its Status filter picks
 that status. Tickets that depend on it stop waiting for it. Choosing another status brings it back.
 
 It listens on 127.0.0.1 only and rejects requests from other sites. The URL it prints

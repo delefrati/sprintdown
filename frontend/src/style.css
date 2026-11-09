@@ -131,6 +131,11 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .tickets th { font-size: 12px; color: var(--muted); font-weight: 600; }
 .tickets td.id { white-space: nowrap; }
 .tickets td.num { text-align: right; }
+.section-head th { background: var(--pill); padding: 0; }
+.section-toggle { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 6px 10px; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.section-name { font-weight: 600; }
+.section-toggle::before { content: "▾"; color: var(--muted); }
+.section-toggle[aria-expanded="false"]::before { content: "▸"; }
 .status { padding: 0 6px; border-radius: 10px; background: var(--pill); white-space: nowrap; }
 .status.done { color: var(--done); }
 .status.cancelled { color: var(--muted); text-decoration: line-through; }

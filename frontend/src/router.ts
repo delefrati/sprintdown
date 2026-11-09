@@ -1,7 +1,7 @@
 import { createRouter, createWebHashHistory, type RouterHistory } from "vue-router";
 import "./pages"; // the routes' meta.nav type
 import BoardView from "./views/BoardView.vue";
-import BacklogView from "./views/BacklogView.vue";
+import ListView from "./views/ListView.vue";
 import TicketView from "./views/TicketView.vue";
 import ChartsView from "./views/ChartsView.vue";
 import ReportView from "./views/ReportView.vue";
@@ -10,7 +10,7 @@ import NewTicketView from "./views/NewTicketView.vue";
 import SettingsView from "./views/SettingsView.vue";
 
 // Routes live in the URL's hash, so the server only serves one page:
-// #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>?tab=history, #/charts/<sprint>,
+// #/board/<sprint>, #/list?<filters>, #/ticket/<ID>?tab=history, #/charts/<sprint>,
 // #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new, #/settings. A route with
 // meta.nav has a link in the navigation (see pages.ts).
 export function createAppRouter(history: RouterHistory = createWebHashHistory()) {
@@ -21,7 +21,16 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         path: "/board/:sprint?", name: "board", component: BoardView, alias: "/",
         meta: { nav: { label: "Board", to: "/board", order: 10 } },
       },
-      { path: "/backlog", name: "backlog", component: BacklogView, meta: { nav: { label: "Backlog", order: 20 } } },
+      { path: "/list", name: "list", component: ListView, meta: { nav: { label: "List", order: 20 } } },
+      // An old link to the Backlog page keeps its filters. It opened on the
+      // backlog, and its sprint filter is now the scope.
+      {
+        path: "/backlog",
+        redirect: (to) => {
+          const { sprint, ...rest } = to.query;
+          return { path: "/list", query: { ...rest, scope: sprint ?? "backlog" } };
+        },
+      },
       {
         path: "/charts/:sprint?", name: "charts", component: ChartsView,
         meta: { nav: { label: "Charts", to: "/charts", order: 30 } },

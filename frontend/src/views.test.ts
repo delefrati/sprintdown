@@ -83,12 +83,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
+    expect(navText(wrapper)).toEqual(["Board*", "List", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
+    expect(navText(wrapper)).toEqual(["Board", "List*", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
+    expect(navText(wrapper)).toEqual(["Board", "List", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -113,11 +113,11 @@ describe("shell", () => {
       nav: { label: "Reports", order: 70 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports"]);
+    expect(navText(wrapper)).toEqual(["Board*", "List", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports"]);
     await wrapper.findAll("nav a")[7]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "List", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -189,9 +189,9 @@ describe("cancelled tickets", () => {
 
   it("lists them in the backlog page only when their status is picked", async () => {
     board.value = withCancelled();
-    const rows = (w: VueWrapper) => w.findAll("tbody tr").map((r) => r.find("td").text());
+    const rows = (w: VueWrapper) => w.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text());
     let { wrapper } = await show("/backlog?sprint=all");
-    expect(rows(wrapper)).toEqual(["SPD-2", "SPD-3", "SPD-4", "SPD-10"]);
+    expect(rows(wrapper)).toEqual(["SPD-2", "SPD-3", "SPD-10", "SPD-4"]);
     expect(wrapper.find('select[name="status"] option').text()).toBe("Not cancelled");
     ({ wrapper } = await show("/backlog?sprint=all&status=cancelled"));
     expect(rows(wrapper)).toEqual(["SPD-1"]);
@@ -206,7 +206,7 @@ describe("cancelled tickets", () => {
   it("can't be dragged in the backlog", async () => {
     board.value = boardWith("SPD-4", { status: "cancelled" });
     const { wrapper } = await show("/backlog?status=cancelled");
-    expect(wrapper.find("tbody tr").attributes("draggable")).toBeUndefined();
+    expect(wrapper.find("tbody.rows tr:not(.no-tickets)").attributes("draggable")).toBeUndefined();
   });
 
   it("doesn't leave a card waiting on one", async () => {
@@ -540,22 +540,20 @@ describe("ordering the backlog", () => {
     const more = [{ id: "SPD-5" }, { id: "SPD-6", rank: 1 }].map((f) => ({ ...b.tickets[4]!, ...f, path: "tickets/" + f.id + ".md" }));
     return { ...b, tickets: [...b.tickets, ...more] };
   }
-  const rows = (w: VueWrapper) => w.findAll("tbody tr").map((r) => r.find(".id").text());
-  const row = (w: VueWrapper, id: string) => w.findAll("tbody tr").find((r) => r.find(".id").text() === id)!;
+  const rows = (w: VueWrapper) => w.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find(".id").text());
+  const row = (w: VueWrapper, id: string) => w.findAll("tbody.rows tr:not(.no-tickets)").find((r) => r.find(".id").text() === id)!;
 
-  it("lists the backlog by rank, and all sprints by ID", async () => {
+  it("lists the backlog by rank", async () => {
     board.value = backlog();
-    let { wrapper } = await show("/backlog");
+    const { wrapper } = await show("/backlog");
     expect(rows(wrapper)).toEqual(["SPD-6", "SPD-4", "SPD-5"]);
-    ({ wrapper } = await show("/backlog?sprint=all"));
-    expect(rows(wrapper).slice(0, 2)).toEqual(["SPD-1", "SPD-2"]);
   });
 
   it("drags a row to a place in the backlog, across its statuses", async () => {
     vi.mocked(post).mockReturnValue(new Promise(() => {}));
     board.value = backlog();
     const { wrapper } = await show("/backlog");
-    const body = wrapper.find("tbody");
+    const body = wrapper.find("tbody.rows");
     layOut(body, "tr");
     await row(wrapper, "SPD-5").trigger("dragstart");
     await body.trigger("dragover", { clientY: 10 });
@@ -571,14 +569,14 @@ describe("ordering the backlog", () => {
     expect(row(wrapper, "SPD-5").attributes("draggable")).toBeUndefined();
   });
 
-  it("only drags rows on the backlog's own list", async () => {
+  it("drags rows in any section that isn't closed", async () => {
     board.value = backlog();
     let { wrapper } = await show("/backlog");
     expect(row(wrapper, "SPD-5").attributes("draggable")).toBe("true");
     ({ wrapper } = await show("/backlog?sprint=1"));
-    expect(row(wrapper, "SPD-1").attributes("draggable")).toBeUndefined();
+    expect(row(wrapper, "SPD-1").attributes("draggable")).toBe("true");
     ({ wrapper } = await show("/backlog?sprint=all"));
-    expect(row(wrapper, "SPD-5").attributes("draggable")).toBeUndefined();
+    expect(row(wrapper, "SPD-5").attributes("draggable")).toBe("true");
   });
 
   it("shows why a move failed", async () => {
@@ -586,7 +584,7 @@ describe("ordering the backlog", () => {
     vi.mocked(api).mockResolvedValue(answer(304));
     board.value = backlog();
     const { wrapper } = await show("/backlog");
-    const body = wrapper.find("tbody");
+    const body = wrapper.find("tbody.rows");
     layOut(body, "tr");
     await row(wrapper, "SPD-5").trigger("dragstart");
     await body.trigger("drop", { clientY: 10 });
@@ -682,8 +680,8 @@ describe("changes in the clone not pushed yet", () => {
 describe("backlog", () => {
   it("filters from the URL, falling back when a value no longer exists", async () => {
     const { wrapper } = await show("/backlog?sprint=all&owner=ana&epic=gone");
-    expect(wrapper.findAll("tbody tr").map((r) => r.find("td").text())).toEqual(["SPD-1"]);
-    expect(wrapper.find("tbody tr td:last-child").text()).toBe("SPD-2");
+    expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text())).toEqual(["SPD-1"]);
+    expect(wrapper.find("tbody.rows tr:not(.no-tickets) td:last-child").text()).toBe("SPD-2");
     expect((wrapper.find('select[name="epic"]').element as HTMLSelectElement).value).toBe("");
     expect(wrapper.find(".summary").text()).toBe("1 of 5 tickets · 2 points");
   });
@@ -691,35 +689,257 @@ describe("backlog", () => {
   it("lists every dependency, comma-separated", async () => {
     board.value!.tickets[3]!.depends_on = ["SPD-1", "SPD-2"];
     const { wrapper } = await show("/backlog?sprint=all&status=blocked");
-    expect(wrapper.find("tbody tr td:last-child").text()).toBe("SPD-1, SPD-2");
-  });
-
-  it("lists closed sprints in their own group in the Sprint filter", async () => {
-    board.value = { ...testBoard(), sprints: testBoard().sprints.map((s, i) => ({ ...s, state: i === 0 ? "closed" : "active" })) };
-    const { wrapper } = await show("/backlog?sprint=1");
-    const select = wrapper.find('select[name="sprint"]');
-    expect(select.findAll(":scope > option").map((o) => o.text())).toEqual(["Backlog", "All sprints", "Sprint 2"]);
-    expect(select.find("optgroup").attributes("label")).toBe("Closed sprints");
-    expect(select.findAll("optgroup option").map((o) => o.text())).toEqual(["Sprint 1"]);
-    expect((select.element as HTMLSelectElement).value).toBe("1");
+    expect(wrapper.find("tbody.rows tr:not(.no-tickets) td:last-child").text()).toBe("SPD-1, SPD-2");
   });
 
   it("searches the body too, and keeps the filters in the URL", async () => {
-    const { wrapper, router } = await show("/backlog?sprint=all");
+    const { wrapper, router } = await show("/list?scope=all");
     await wrapper.find('input[type="search"]').setValue("saved FILTERS");
     await flushPromises();
-    expect(router.currentRoute.value.query).toEqual({ sprint: "all", q: "saved FILTERS" });
-    expect(wrapper.findAll("tbody tr").map((r) => r.find("td").text())).toEqual(["SPD-1"]);
+    expect(router.currentRoute.value.query).toEqual({ scope: "all", q: "saved FILTERS" });
+    expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text())).toEqual(["SPD-1"]);
 
-    await wrapper.find('select[name="sprint"]').setValue("backlog");
+    await wrapper.find('select[name="scope"]').setValue("backlog");
     await flushPromises();
-    expect(router.currentRoute.value.query).toEqual({ q: "saved FILTERS" });
-    expect(wrapper.find("tbody").text()).toBe("No tickets match these filters");
+    expect(router.currentRoute.value.query).toEqual({ scope: "backlog", q: "saved FILTERS" });
+    expect(wrapper.find("tbody.rows").text()).toBe("No tickets match these filters");
 
     await wrapper.find("button").trigger("click");
     await flushPromises();
-    expect(router.currentRoute.value.fullPath).toBe("/backlog");
-    expect(wrapper.findAll("tbody tr").map((r) => r.find("td").text())).toEqual(["SPD-4"]);
+    expect(router.currentRoute.value.fullPath).toBe("/list");
+    expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text())).toEqual(["SPD-1", "SPD-2", "SPD-3", "SPD-10", "SPD-4"]);
+  });
+});
+
+describe("the List", () => {
+  function listBoard() {
+    const b = testBoard();
+    b.current_sprint = 2;
+    b.sprints = [
+      { number: 1, start: "2026-10-01", end: "2026-10-14", goal: "", state: "closed" },
+      { number: 2, start: "2026-11-01", end: "2026-11-14", goal: "", state: "active" },
+      { number: 3, start: "2026-12-01", end: "2026-12-14", goal: "", state: "planned" },
+    ];
+    b.tickets = [
+      ticket({ id: "SPD-1", sprint: "1", points: 2 }), ticket({ id: "SPD-2", sprint: "1", status: "done" }),
+      ticket({ id: "SPD-3", sprint: "2", points: 3 }), ticket({ id: "SPD-4", sprint: "2", status: "done", points: 1, rank: 1 }),
+      ticket({ id: "SPD-5", sprint: "2" }), ticket({ id: "SPD-6", sprint: "backlog", owner: "ana" }),
+    ];
+    b.problems = [];
+    return b;
+  }
+  const ROW = "tbody.rows tr:not(.no-tickets)";
+  const names = (w: VueWrapper) => w.findAll(".section-name").map((n) => n.text());
+  const totals = (w: VueWrapper) => w.findAll(".section-totals").map((n) => n.text());
+  const ids = (w: VueWrapper) => w.findAll("tbody.rows").map((b) => b.findAll(ROW).map((r) => r.find(".id").text()));
+  const row = (w: VueWrapper, id: string) => w.findAll(ROW).find((r) => r.find(".id").text() === id)!;
+  const section = (w: VueWrapper, name: string) => {
+    const i = names(w).findIndex((n) => n.startsWith(name));
+    return w.findAll("tbody.rows")[i]!;
+  };
+  const selected = (w: VueWrapper) => w.findAll("tbody.rows tr.selected").map((r) => r.find(".id").text());
+  const menuItem = (w: VueWrapper, label: string) => w.findAll(".selection-menu button").find((x) => x.text().startsWith(label))!;
+
+  beforeEach(() => {
+    board.value = listBoard();
+    dragging.value = null;
+  });
+
+  it("is in the navigation, and opens on Open", async () => {
+    const { wrapper, router } = await show("/list");
+    expect(wrapper.find("nav a.active").text()).toBe("List");
+    expect((wrapper.find('select[name="scope"]').element as HTMLSelectElement).value).toBe("open");
+    expect(router.currentRoute.value.fullPath).toBe("/list");
+  });
+
+  it("offers the presets, then the board's choices", async () => {
+    const { wrapper } = await show("/list");
+    expect(wrapper.find('select[name="scope"]').findAll("option").map((o) => o.text())).toEqual([
+      "Open", "All", "Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (planned)", "Backlog",
+    ]);
+  });
+
+  it("shows the active and planned sprints and the backlog on Open", async () => {
+    const { wrapper } = await show("/list");
+    expect(names(wrapper)).toEqual(["Sprint 2 (current)", "Sprint 3 (planned)", "Backlog"]);
+    expect(wrapper.text()).not.toContain("SPD-1");
+  });
+
+  it("adds the closed sprints on All, and keeps the backlog to its own tickets", async () => {
+    const { wrapper } = await show("/list?scope=all");
+    expect(names(wrapper)).toEqual(["Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (planned)", "Backlog"]);
+    expect(ids(wrapper)[3]).toEqual(["SPD-6"]);
+  });
+
+  for (const [scope, name, want] of [["1", "Sprint 1 (closed)", ["SPD-1", "SPD-2"]], ["2", "Sprint 2 (current)", ["SPD-4", "SPD-3", "SPD-5"]], ["3", "Sprint 3 (planned)", []], ["backlog", "Backlog", ["SPD-6"]]] as const) {
+    it(`shows only ${name} when that's the scope`, async () => {
+      const { wrapper } = await show("/list?scope=" + scope);
+      expect(names(wrapper)).toEqual([name]);
+      expect(ids(wrapper)).toEqual([want]);
+    });
+  }
+
+  it("falls back to Open for a scope that no longer exists", async () => {
+    const { wrapper } = await show("/list?scope=gone");
+    expect((wrapper.find('select[name="scope"]').element as HTMLSelectElement).value).toBe("open");
+  });
+
+  it("orders each section by rank, and totals it", async () => {
+    const { wrapper } = await show("/list");
+    expect(ids(wrapper)).toEqual([["SPD-4", "SPD-3", "SPD-5"], [], ["SPD-6"]]);
+    expect(totals(wrapper)).toEqual(["3 tickets · 4 points", "0 tickets · 0 points", "1 ticket · 0 points"]);
+  });
+
+  it("totals what the filters leave", async () => {
+    const { wrapper } = await show("/list?status=done");
+    expect(totals(wrapper)[0]).toBe("1 ticket · 1 point");
+  });
+
+  it("still shows a section with no tickets", async () => {
+    const { wrapper } = await show("/list");
+    expect(section(wrapper, "Sprint 3").find(".no-tickets").text()).toBe("No tickets");
+  });
+
+  it("has no Sprint column", async () => {
+    const { wrapper } = await show("/list");
+    expect(wrapper.findAll("thead th").map((h) => h.text())).toEqual(["ID", "Title", "Status", "Owner", "Points", "Epic", "Depends on"]);
+  });
+
+  it("gives a sprint the file doesn't have a section before Backlog", async () => {
+    board.value!.tickets.push(ticket({ id: "SPD-7", sprint: "9" }));
+    const { wrapper } = await show("/list");
+    expect(names(wrapper)).toEqual(["Sprint 2 (current)", "Sprint 3 (planned)", "Sprint 9 (not in the sprints file)", "Backlog"]);
+    expect(ids(wrapper)[2]).toEqual(["SPD-7"]);
+  });
+
+  it("collapses a section from its header, with every section starting open and nothing in the URL", async () => {
+    const { wrapper, router } = await show("/list");
+    expect(wrapper.findAll("tbody.rows")).toHaveLength(3);
+    const toggle = wrapper.findAll(".section-toggle")[0]!;
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    await toggle.trigger("click");
+    expect(wrapper.findAll("tbody.rows")).toHaveLength(2);
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(names(wrapper)).toHaveLength(3);
+    expect(router.currentRoute.value.fullPath).toBe("/list");
+    await toggle.trigger("click");
+    expect(wrapper.findAll("tbody.rows")).toHaveLength(3);
+  });
+
+  it("reorders a row in its own section, with several showing", async () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    const { wrapper } = await show("/list");
+    const body = section(wrapper, "Sprint 2");
+    layOut(body, "tr");
+    await row(wrapper, "SPD-5").trigger("dragstart");
+    await body.trigger("dragover", { clientY: 110 });
+    expect(row(wrapper, "SPD-3").classes()).toContain("drop-above");
+    await body.trigger("drop", { clientY: 110 });
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/tickets/SPD-5/place", {
+      from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "2" },
+      list: "sprint", after: "SPD-4", before: "SPD-3",
+    });
+    expect(ids(wrapper)[0]).toEqual(["SPD-4", "SPD-5", "SPD-3"]);
+  });
+
+  it("doesn't take a row from another section", async () => {
+    const { wrapper } = await show("/list");
+    await row(wrapper, "SPD-3").trigger("dragstart");
+    const other = section(wrapper, "Backlog");
+    const over = new Event("dragover", { bubbles: true, cancelable: true });
+    other.element.dispatchEvent(over);
+    await other.trigger("drop", { clientY: 0 });
+    await flushPromises();
+    expect(over.defaultPrevented).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("selects within a section, and a Shift range stays in it", async () => {
+    const { wrapper } = await show("/list");
+    await row(wrapper, "SPD-4").trigger("click", { ctrlKey: true });
+    await row(wrapper, "SPD-5").trigger("click", { shiftKey: true });
+    expect(selected(wrapper)).toEqual(["SPD-4", "SPD-3", "SPD-5"]);
+    await row(wrapper, "SPD-6").trigger("click", { shiftKey: true });
+    expect(selected(wrapper)).toEqual(["SPD-4", "SPD-3", "SPD-5", "SPD-6"]);
+  });
+
+  it("moves to the top of the row's own section from the menu", async () => {
+    vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    const { wrapper } = await show("/list");
+    await row(wrapper, "SPD-5").trigger("contextmenu");
+    await menuItem(wrapper, "Move to the top").trigger("click");
+    await flushPromises();
+    expect(vi.mocked(post).mock.lastCall).toEqual(["/api/tickets/place", {
+      list: "sprint", at: "top",
+      cards: [{ id: "SPD-5", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "2" } }],
+    }]);
+  });
+
+  it("leaves a collapsed section's rows out of the selection", async () => {
+    const { wrapper } = await show("/list");
+    await row(wrapper, "SPD-3").trigger("click", { ctrlKey: true });
+    expect(selected(wrapper)).toEqual(["SPD-3"]);
+    await wrapper.findAll(".section-toggle")[0]!.trigger("click");
+    await wrapper.findAll(".section-toggle")[0]!.trigger("click");
+    await flushPromises();
+    expect(selected(wrapper)).toEqual([]);
+  });
+
+  describe("a closed sprint's section", () => {
+    it("has rows that can't be dragged", async () => {
+      const { wrapper } = await show("/list?scope=all");
+      expect(row(wrapper, "SPD-1").attributes("draggable")).toBeUndefined();
+      await row(wrapper, "SPD-1").trigger("dragstart");
+      expect(dragging.value).toBeNull();
+    });
+
+    it("has rows that can't be selected and have no menu", async () => {
+      const { wrapper } = await show("/list?scope=all");
+      await row(wrapper, "SPD-1").trigger("click", { ctrlKey: true });
+      await row(wrapper, "SPD-1").trigger("contextmenu");
+      expect(selected(wrapper)).toEqual([]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+    });
+
+    it("takes no drop", async () => {
+      const { wrapper } = await show("/list?scope=all");
+      dragging.value = board.value!.tickets[0]!;
+      const body = section(wrapper, "Sprint 1");
+      const over = new Event("dragover", { bubbles: true, cancelable: true });
+      body.element.dispatchEvent(over);
+      await body.trigger("drop", { clientY: 0 });
+      await flushPromises();
+      expect(over.defaultPrevented).toBe(false);
+      expect(post).not.toHaveBeenCalled();
+      dragging.value = null;
+    });
+
+    it("still links to its tickets", async () => {
+      const { wrapper } = await show("/list?scope=1");
+      expect(row(wrapper, "SPD-1").find("a").attributes("href")).toContain("/ticket/SPD-1");
+    });
+  });
+
+  describe("an old link to the Backlog page", () => {
+    for (const [from, to] of [
+      ["/backlog", "/list?scope=backlog"],
+      ["/backlog?sprint=all", "/list?scope=all"],
+      ["/backlog?sprint=1&owner=ana&q=x", "/list?owner=ana&q=x&scope=1"],
+      ["/backlog?status=done&epic=-", "/list?status=done&epic=-&scope=backlog"],
+    ] as const) {
+      it(`${from} opens ${to}`, async () => {
+        const { router } = await show(from);
+        expect(router.currentRoute.value.fullPath).toBe(to);
+      });
+    }
+
+    it("shows what it showed", async () => {
+      const { wrapper } = await show("/backlog?owner=ana");
+      expect(names(wrapper)).toEqual(["Backlog"]);
+      expect(ids(wrapper)).toEqual([["SPD-6"]]);
+      expect((wrapper.find('select[name="owner"]').element as HTMLSelectElement).value).toBe("ana");
+    });
   });
 });
 
@@ -795,7 +1015,7 @@ describe("ticket page", () => {
   it("says why it couldn't load the ticket", async () => {
     vi.mocked(api).mockResolvedValue(answer(404, { error: "no ticket SPD-77" }));
     const { wrapper } = await show("/ticket/SPD-77");
-    expect(wrapper.find("main").text()).toBe("Couldn't load SPD-77: no ticket SPD-77Back to the backlog");
+    expect(wrapper.find("main").text()).toBe("Couldn't load SPD-77: no ticket SPD-77Back to the list");
     expect(document.title).toBe("SPD-77 · sprintdown");
   });
 });
@@ -2162,12 +2382,12 @@ describe("selecting several cards", () => {
 
     it("clears it on the Backlog page, where a click on a row doesn't", async () => {
       const { wrapper } = await showCards("/backlog");
-      const row = wrapper.findAll("tbody tr").find((x) => x.find(".id").text() === "SPD-6")!;
+      const row = wrapper.findAll("tbody.rows tr:not(.no-tickets)").find((x) => x.find(".id").text() === "SPD-6")!;
       await row.trigger("click", { ctrlKey: true });
       await row.find("td:nth-child(2)").trigger("click");
-      expect(wrapper.findAll("tbody tr.selected").length).toBe(1);
+      expect(wrapper.findAll("tbody.rows tr.selected").length).toBe(1);
       await wrapper.find(".summary").trigger("click");
-      expect(wrapper.findAll("tbody tr.selected").length).toBe(0);
+      expect(wrapper.findAll("tbody.rows tr.selected").length).toBe(0);
     });
   });
 
@@ -2391,9 +2611,9 @@ describe("selecting several cards", () => {
     });
   });
 
-  describe("on the Backlog page", () => {
-    const row = (w: VueWrapper, id: string) => w.findAll("tbody tr").find((x) => x.find(".id").text() === id)!;
-    const rows = (w: VueWrapper) => w.findAll("tbody tr.selected").map((x) => x.find(".id").text());
+  describe("on the List", () => {
+    const row = (w: VueWrapper, id: string) => w.findAll("tbody.rows tr:not(.no-tickets)").find((x) => x.find(".id").text() === id)!;
+    const rows = (w: VueWrapper) => w.findAll("tbody.rows tr.selected").map((x) => x.find(".id").text());
 
     it("acts on its own rows after coming from the board", async () => {
       const { wrapper, router } = await showCards();
@@ -2421,7 +2641,7 @@ describe("selecting several cards", () => {
       const { wrapper } = await showCards("/backlog");
       await row(wrapper, "SPD-7").trigger("click", { ctrlKey: true });
       await row(wrapper, "SPD-8").trigger("click", { ctrlKey: true });
-      const body = wrapper.find("tbody");
+      const body = wrapper.find("tbody.rows");
       layOut(body, "tr");
       await row(wrapper, "SPD-7").trigger("dragstart");
       await body.trigger("dragover", { clientY: 10 });
@@ -2448,12 +2668,10 @@ describe("selecting several cards", () => {
       }]);
     });
 
-    it("can't select rows while it doesn't show the backlog", async () => {
+    it("selects in any section that isn't closed", async () => {
       const { wrapper } = await showCards("/backlog?sprint=all");
       await row(wrapper, "SPD-1").trigger("click", { ctrlKey: true });
-      await row(wrapper, "SPD-1").trigger("contextmenu");
-      expect(rows(wrapper)).toEqual([]);
-      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+      expect(rows(wrapper)).toEqual(["SPD-1"]);
     });
   });
 });

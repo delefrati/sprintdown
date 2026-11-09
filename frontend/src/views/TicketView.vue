@@ -120,7 +120,7 @@ function tabKey(e: KeyboardEvent, i: number) {
 <template>
   <template v-if="error">
     <p>Couldn't load {{ id }}: {{ error }}</p>
-    <p><RouterLink to="/backlog?sprint=all">Back to the backlog</RouterLink></p>
+    <p><RouterLink to="/list?scope=all">Back to the list</RouterLink></p>
   </template>
   <p v-else-if="!t" class="muted">Loading {{ id }}…</p>
   <article v-else class="ticket">

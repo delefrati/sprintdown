@@ -77,7 +77,7 @@ export function useSelection(lists: () => Ticket[][]): void {
   };
   const onClick = (e: MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (!(e.target as Element).closest(".card, .tickets tbody tr, .selection-menu")) clearSelection();
+    if (!(e.target as Element).closest(".card, .tickets tbody.rows tr, .selection-menu")) clearSelection();
   };
   onMounted(() => {
     document.addEventListener("keydown", onKey);
@@ -158,7 +158,7 @@ function endItem(b: Board, label: string, cards: Ticket[], all: Ticket[], list: 
 
 // menuItems is the right-click menu for cards, the selection in the order shown.
 // list says what a card's own list is on this page: its status column, or the
-// whole sprint on the Backlog page.
+// whole sprint on the List.
 export function menuItems(b: Board, cards: Ticket[], all: Ticket[], list: PlaceAll["list"]): MenuItem[] {
   const current = b.current_sprint != null ? String(b.current_sprint) : null;
   return [
