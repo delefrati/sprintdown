@@ -30,6 +30,15 @@ function history(): History {
   };
 }
 
+describe("sprintReport and epic tickets", () => {
+  it("leaves one out, even if it says it's in the sprint", () => {
+    const h = history();
+    const epic = { title: "Filters", type: "epic" };
+    h.tickets.push(ticket("SPD-30", [at(1, 9), { ...f("todo", "1", 21), ...epic }], [at(5, 9), { ...f("done", "1", 21), ...epic }]));
+    expect(sprintReport(testBoard(), h, "1", range)).toEqual(sprintReport(testBoard(), history(), "1", range));
+  });
+});
+
 describe("sprintReport", () => {
   const r = sprintReport(testBoard(), history(), "1", range);
   const ids = (ts: { id: string }[]) => ts.map((t) => t.id);

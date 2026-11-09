@@ -10,7 +10,7 @@ import { openMenu, selectClick, selected, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
-import { isCancelled, isClosedSprint, ownerText, pointCount, points, searchText, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
+import { inNoList, isCancelled, isClosedSprint, isEpic, ownerText, pointCount, points, searchText, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -31,8 +31,11 @@ function fromURL(k: Filter): string {
   return first ?? ""; // a key with no value, as in ?status
 }
 
+// work is every ticket but the epics, which aren't work in a sprint.
+const work = computed(() => b.value.tickets.filter((t) => !isEpic(t)));
+
 const options = computed((): Record<Select, [string, string][]> => {
-  const ts = b.value.tickets;
+  const ts = work.value;
   // A sprint the sprints file doesn't have is a choice while its tickets are there.
   const scope = fromURL("scope");
   const shown = ts.some((t) => t.sprint === scope) ? scope : "backlog";
@@ -73,6 +76,7 @@ function value(e: Event): string {
 
 function matches(t: Ticket, words: string[]): boolean {
   const { status, owner, epic } = f.value;
+  if (isEpic(t)) return false;
   // Cancelled tickets only show when their status is picked.
   if (status ? t.status !== status : isCancelled(b.value, t.status)) return false;
   if (owner === "-" ? t.owner : owner && t.owner !== owner) return false;
@@ -126,7 +130,7 @@ function toggle(key: string) {
 
 // A row can be dragged to a place in its section. Cancelled tickets have no place
 // in a list (see placeList on the server), and a closed sprint's rows don't move.
-const movable = (t: Ticket, s: Section) => !s.closed && !!t.id && !isCancelled(b.value, t.status);
+const movable = (t: Ticket, s: Section) => !s.closed && !!t.id && !inNoList(b.value, t);
 const canDrag = (t: Ticket, s: Section) => movable(t, s) && !pending.has(t.id);
 
 // Only rows that can be dragged can be selected, within what's showing.
@@ -232,7 +236,7 @@ function dragEnd() {
   </div>
   <SprintStrip />
   <MoveNotices />
-  <p class="muted summary">{{ results.length }} of {{ b.tickets.length }} tickets · {{ pointCount(points(results)) }}</p>
+  <p class="muted summary">{{ results.length }} of {{ work.length }} tickets · {{ pointCount(points(results)) }}</p>
   <table class="tickets">
     <thead>
       <tr><th v-for="h in HEADERS" :key="h">{{ h }}</th></tr>

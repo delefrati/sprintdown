@@ -71,18 +71,28 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
         {{ shown.doneTickets }} of {{ ticketCount(shown.tickets.length) }} · {{ shown.donePoints }} of {{ shown.points }} points done
       </span>
       <span class="muted">{{ spans(shown.sprints) }}</span>
+      <span v-if="shown.ticket" class="epic-ticket">
+        <RouterLink :to="ticketPath(shown.ticket.id)">{{ shown.ticket.id }}</RouterLink>
+        <StatusTag :status="shown.ticket.status" />
+      </span>
     </template>
   </SprintToolbar>
   <p v-if="waiting" :class="{ muted: waiting.muted }">{{ waiting.text }}</p>
 
   <div v-else-if="!epic" class="report">
     <table v-if="all.length" class="tickets epics">
-      <thead><tr><th>Epic</th><th>Tickets done</th><th>Points done</th><th>Sprints</th></tr></thead>
+      <thead><tr><th>Epic</th><th>Ticket</th><th>Tickets done</th><th>Points done</th><th>Sprints</th></tr></thead>
       <tbody>
         <tr v-for="e in all" :key="e.name">
           <td>
             <RouterLink v-if="e.name" :to="epicPath(e.name)">{{ e.name }}</RouterLink>
             <span v-else class="muted">No epic</span>
+          </td>
+          <td class="epic-ticket">
+            <template v-if="e.ticket">
+              <RouterLink :to="ticketPath(e.ticket.id)">{{ e.ticket.id }}</RouterLink>
+              <StatusTag :status="e.ticket.status" />
+            </template>
           </td>
           <td class="num">{{ e.doneTickets }} of {{ e.tickets.length }}</td>
           <td class="num">{{ e.donePoints }} of {{ e.points }}</td>

@@ -5,9 +5,10 @@
 // something in depends_on that isn't done or cancelled. Tickets are in the epic their
 // frontmatter says at each time, so one that moved to another epic counts in
 // the old one until it moved, and in the new one after. A cancelled ticket is
-// in no epic, and nothing waits on it.
+// in no epic, and nothing waits on it. An epic ticket isn't one of an epic's
+// tickets, or one of those without an epic: it's what backs its epic, by title.
 import { series, type Point } from "./charts";
-import { cancelledFields, doneFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
+import { cancelledFields, doneFields, epicFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
 import { byID, points, waitingOn } from "./tickets";
 import type { Board, History } from "./types";
 
@@ -28,6 +29,9 @@ export interface EpicTicket {
 // Epic is one epic's totals now. Its name is "" for the tickets without one.
 export interface Epic {
   name: string;
+  // ticket is the epic ticket with this title, if there is one, whose status says
+  // whether the epic is closed.
+  ticket?: { id: string; status: string; closed: boolean };
   tickets: EpicTicket[]; // by ID
   points: number;
   donePoints: number;
@@ -37,8 +41,9 @@ export interface Epic {
   sprints: string[];
 }
 
-// epics is every epic, by name, with the tickets without one last. Tickets
-// are as last committed, and deleted ones are left out.
+// epics is every epic, by name, with the tickets without one last: each label a
+// ticket carries, and each epic ticket even with no tickets yet. Tickets are as
+// last committed, and deleted ones are left out.
 export function epics(b: Board, h: History): Epic[] {
   const now = timelines(h).flatMap((tl) => {
     const f = latestFields(tl);
@@ -52,7 +57,15 @@ export function epics(b: Board, h: History): Epic[] {
   }
 
   const groups = new Map<string, EpicTicket[]>();
+  const backing = new Map<string, NonNullable<Epic["ticket"]>>();
   for (const { id, path, f } of now.sort(byID)) {
+    if (epicFields(f)) {
+      const title = String(f.title ?? "");
+      if (title && !backing.has(title)) {
+        backing.set(title, { id, status: String(f.status ?? ""), closed: doneFields(b, f) || cancelledFields(b, f) });
+      }
+      continue;
+    }
     if (cancelledFields(b, f)) continue;
     const done = doneFields(b, f);
     const deps = Array.isArray(f.depends_on) ? f.depends_on.map(String) : [];
@@ -68,12 +81,15 @@ export function epics(b: Board, h: History): Epic[] {
     });
   }
 
+  for (const name of backing.keys()) if (!groups.has(name)) groups.set(name, []);
+
   const order = new Map(b.sprints.map((s, i) => [String(s.number), i]));
   const rank = (s: string) => (s === "backlog" ? Infinity : order.get(s) ?? order.size);
   return [...groups].map(([name, tickets]): Epic => {
     const done = tickets.filter((t) => t.done);
     return {
       name, tickets,
+      ...(backing.has(name) ? { ticket: backing.get(name)! } : {}),
       points: points(tickets),
       donePoints: points(done),
       doneTickets: done.length,

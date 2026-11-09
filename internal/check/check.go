@@ -41,6 +41,13 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 			byID[t.ID] = append(byID[t.ID], t.Path)
 		}
 	}
+	// A label couldn't say which of two epics with one title it means.
+	epics := map[string][]string{} // title -> paths
+	for _, t := range b.Tickets {
+		if t.IsEpic() && t.Title != "" {
+			epics[t.Title] = append(epics[t.Title], t.Path)
+		}
+	}
 	loops := dependencyLoops(b.Tickets)
 
 	for _, t := range b.Tickets {
@@ -52,6 +59,19 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		missing := func(field string, line int) {
 			if !t.Invalid[field] {
 				bad(line, "%s is missing", field)
+			}
+		}
+
+		// An epic's title is its label, so it's unique among the epics.
+		if t.IsEpic() {
+			if paths := epics[t.Title]; len(paths) > 1 {
+				var others []string
+				for _, p := range paths {
+					if p != t.Path {
+						others = append(others, p)
+					}
+				}
+				bad(t.Lines["title"], "epic title %q is also used by %s", t.Title, strings.Join(others, ", "))
 			}
 		}
 

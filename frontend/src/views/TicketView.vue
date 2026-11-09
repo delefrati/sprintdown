@@ -11,7 +11,7 @@ import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
-import { fieldValue, isCancelled, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
+import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -163,6 +163,10 @@ function tabKey(e: KeyboardEvent, i: number) {
       </dd>
       <dt>Blocks</dt>
       <dd><DepList :ids="blocks" /></dd>
+      <template v-if="isEpic(t)">
+        <dt>Epic report</dt>
+        <dd><RouterLink class="epic-report" :to="epicPath(t.title)">{{ t.title }}</RouterLink></dd>
+      </template>
       <dt>File</dt>
       <dd><code>{{ t.path }}</code></dd>
     </dl>

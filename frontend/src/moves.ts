@@ -5,7 +5,7 @@ import { computed, reactive, shallowRef } from "vue";
 import { post } from "./api";
 import { selected, selectedTickets, sendTo, type Sent } from "./selection";
 import { board, inOrder, NO_TOKEN, offline, pending, refreshBoard, setTicket, sortedTickets } from "./store";
-import { heldText, isCancelled, localText, ticketCount } from "./tickets";
+import { heldText, inNoList, localText, ticketCount } from "./tickets";
 import type { Place, PlaceAll, Problem, Ticket } from "./types";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
@@ -240,7 +240,7 @@ function inFlight(sent: Sent[], where: PlaceAll): Map<string, Place> {
     } else if (where.at) {
       const others = inOrder(sortedTickets.value.filter((t) => t.sprint === to.sprint
         && (where.list === "sprint" || t.status === to.status)
-        && !ids.has(t.id) && !isCancelled(board.value!, t.status)));
+        && !ids.has(t.id) && !inNoList(board.value!, t)));
       after = where.at === "bottom" ? others.at(-1)?.id ?? null : null;
       before = where.at === "top" ? others[0]?.id ?? null : null;
     }

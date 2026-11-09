@@ -33,6 +33,8 @@ files. Never trust a ticket list from memory or from earlier in the conversation
 - **Current sprint:** the active sprint, and one the file marks `active` before one that's
   active by its dates. There may be none, as between sprints.
 - **Planned sprints:** the planned ones, in order of `start`.
+- **Epic ticket:** one with `type: epic` in its frontmatter, wherever it says it is. It isn't work:
+  leave it out of every count here, and never pick it.
 
 If there's no current sprint, say so, and ask the user to run `/next-sprint`: it starts the
 first planned sprint, or creates one. Then stop.

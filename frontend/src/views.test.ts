@@ -1123,6 +1123,59 @@ describe("the List", () => {
   });
 });
 
+describe("epic tickets", () => {
+  const epic = (id: string, sprint: string, more = {}) =>
+    ticket({ id, sprint, title: "Epic " + id, owner: "zed", epic: "elsewhere", status: "secret", points: 21, extra: { type: "epic" }, ...more });
+  function withEpics(): ReturnType<typeof testBoard> {
+    const b = testBoard();
+    b.tickets = [...b.tickets, epic("SPD-20", "backlog"), epic("SPD-21", "1")];
+    return b;
+  }
+
+  describe.each([["in the backlog", "backlog", "SPD-20"], ["in a sprint", "1", "SPD-21"]])("%s", (_, sprint, id) => {
+    beforeEach(() => {
+      board.value = withEpics();
+    });
+
+    it("isn't on the board, or in its counts or owner filter", async () => {
+      const { wrapper } = await show("/board/" + sprint);
+      expect(wrapper.findAll(".card-id").map((c) => c.text())).not.toContain(id);
+      expect(wrapper.findAll(".owner-pick").map((o) => o.attributes("aria-label")).join()).not.toContain("zed");
+      const info = wrapper.find(".sprint-info").text();
+      board.value = testBoard();
+      await flushPromises();
+      expect(wrapper.find(".sprint-info").text()).toBe(info);
+    });
+
+    it("isn't on the List, or in its totals or filters", async () => {
+      const { wrapper } = await show("/list?scope=" + sprint);
+      expect(wrapper.text()).not.toContain(id);
+      expect(wrapper.find(".section-totals").text()).not.toContain("21");
+      expect(wrapper.find(".summary").text()).toMatch(/ of 5 tickets/);
+      for (const [name, value] of [["owner", "zed"], ["epic", "elsewhere"], ["status", "secret"]] as const) {
+        expect(wrapper.find(`select[name="${name}"]`).findAll("option").map((o) => o.attributes("value"))).not.toContain(value);
+      }
+    });
+
+    it("can't be found by a search", async () => {
+      const { wrapper } = await show("/list?scope=all&q=" + id);
+      expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)")).toHaveLength(0);
+    });
+  });
+
+  it("has a ticket page that links to its report", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-20", title: "My epic", sprint: "backlog", extra: { type: "epic" } })));
+    const { wrapper } = await show("/ticket/SPD-20");
+    expect(wrapper.find("a.epic-report").attributes("href")).toContain("/reports/epic/My%20epic");
+  });
+
+  it("gives other tickets no link to a report", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", extra: { type: "story" } })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.find("a.epic-report").exists()).toBe(false);
+  });
+});
+
 describe("ticket page", () => {
   it("shows the ticket, what it depends on and what it blocks", async () => {
     vi.mocked(api).mockResolvedValue(answer(200, ticketPage({
@@ -1514,11 +1567,44 @@ describe("epic report page", () => {
   it("lists every epic with its tickets, points and sprints", async () => {
     const { wrapper } = await show("/reports/epic");
     expect(rows(wrapper, "table.epics")).toEqual([
-      ["filters", "1 of 3", "2 of 10", "Sprint 1, Sprint 2, Backlog"],
-      ["search", "0 of 1", "0 of 1", "Sprint 1"],
-      ["No epic", "0 of 1", "0 of 0", "Sprint 1"],
+      ["filters", "", "1 of 3", "2 of 10", "Sprint 1, Sprint 2, Backlog"],
+      ["search", "", "0 of 1", "0 of 1", "Sprint 1"],
+      ["No epic", "", "0 of 1", "0 of 0", "Sprint 1"],
     ]);
     expect(wrapper.find("table.epics a").attributes("href")).toBe("/reports/epic/filters");
+  });
+
+  describe("with epic tickets", () => {
+    const withEpics = (): History => {
+      const h = history();
+      h.tickets.push(
+        historyTicket("SPD-20", [at(2, 9), { title: "filters", status: "done", sprint: "backlog", type: "epic", points: 13 }]),
+        historyTicket("SPD-21", [at(2, 9), { title: "billing", status: "todo", sprint: "1", type: "epic" }]),
+      );
+      return h;
+    };
+
+    beforeEach(() => {
+      vi.mocked(api).mockImplementation(async (path) =>
+        (path === "/api/history" ? answer(200, withEpics(), { ETag: '"h1"' }) : answer(304)));
+    });
+
+    it("lists each one by title with its status, linked to its ticket, even with no tickets", async () => {
+      const { wrapper } = await show("/reports/epic");
+      expect(rows(wrapper, "table.epics")).toEqual([
+        ["billing", "SPD-21todo", "0 of 0", "0 of 0", "—"],
+        ["filters", "SPD-20done", "1 of 3", "2 of 10", "Sprint 1, Sprint 2, Backlog"],
+        ["search", "", "0 of 1", "0 of 1", "Sprint 1"],
+        ["No epic", "", "0 of 1", "0 of 0", "Sprint 1"],
+      ]);
+      expect(wrapper.find("td.epic-ticket a").attributes("href")).toBe("/ticket/SPD-21");
+    });
+
+    it("opens one with no tickets, and links to its ticket", async () => {
+      const { wrapper } = await show("/reports/epic/billing");
+      expect(wrapper.find(".epic-ticket a").attributes("href")).toBe("/ticket/SPD-21");
+      expect(wrapper.text()).toContain("No open tickets that can start.");
+    });
   });
 
   it("shows an epic's burn-up, open tickets and blocked ones", async () => {

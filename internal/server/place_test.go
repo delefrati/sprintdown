@@ -224,6 +224,40 @@ func TestPlaceLeavesCancelledTicketsOut(t *testing.T) {
 	}
 }
 
+// An epic ticket has no place in a list, as a cancelled one hasn't, wherever it
+// says it is: a drop next to it leaves it without a rank.
+func TestPlaceLeavesEpicTicketsOut(t *testing.T) {
+	epic := func(id, sprint string) testrepo.Ticket {
+		tk := ticket(id, "todo", sprint)
+		tk.Extra = []string{"type: epic"}
+		return tk
+	}
+	for _, sprint := range []string{"backlog", "1"} {
+		t.Run(sprint, func(t *testing.T) {
+			e := setupList(t, ticket("SPD-3", "todo", sprint), epic("SPD-4", sprint), ticket("SPD-5", "todo", sprint))
+			before := e.remote(t, "tickets/SPD-4.md")
+			from := `{"from":{"status":"todo","sprint":"` + sprint + `","rank":null},"to":{"status":"todo","sprint":"` + sprint + `"},"list":"sprint",`
+
+			// Below SPD-5, which has no rank, so the cards above it get one.
+			code, res := e.place(t, "SPD-3", from+`"after":"SPD-5","before":""}`)
+			if code != 200 || !res.Pushed {
+				t.Fatalf("status %d: %+v", code, res)
+			}
+			e.wantRank(t, "SPD-5", "1")
+			e.wantRank(t, "SPD-3", "2")
+			if got := e.remote(t, "tickets/SPD-4.md"); got != before {
+				t.Errorf("the epic changed:\n%s", got)
+			}
+
+			// The page doesn't list one, so it can't be a neighbour.
+			code, res = e.place(t, "SPD-5", `{"from":{"status":"todo","sprint":"`+sprint+`","rank":1},"to":{"status":"todo","sprint":"`+sprint+`"},"list":"sprint","after":"SPD-4","before":""}`)
+			if code != http.StatusConflict || !strings.Contains(res.Error, "SPD-4 isn't in that list") {
+				t.Errorf("status %d: %+v", code, res)
+			}
+		})
+	}
+}
+
 func TestPlaceWithNoRoomNumbersTheListAgain(t *testing.T) {
 	e := setupList(t, rankedTicket("SPD-3", "todo", "1", "1"), rankedTicket("SPD-4", "todo", "1", "1"), rankedTicket("SPD-5", "todo", "1", "1"), ticket("SPD-6", "todo", "1"))
 	head := testrepo.Git(t, e.bare, "rev-parse", "main")

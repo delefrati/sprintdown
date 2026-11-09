@@ -2,7 +2,7 @@
 // Moves are in moves.ts, which uses this.
 import { computed, onMounted, onUnmounted, reactive, shallowRef, watch } from "vue";
 import { inOrder, pending } from "./store";
-import { isCancelled, sprintLabel } from "./tickets";
+import { inNoList, sprintLabel } from "./tickets";
 import type { Board, PlaceAll, Ticket } from "./types";
 
 // selected is the IDs of the cards selected. It's kept by ID, since each poll
@@ -144,7 +144,7 @@ function endItem(b: Board, label: string, cards: Ticket[], all: Ticket[], list: 
   const inList = (x: Ticket, t: Ticket) => x.sprint === t.sprint && (list === "sprint" || x.status === t.status);
   const there = cards.every((t) => {
     const own = cards.filter((c) => inList(c, t)).map((c) => c.id);
-    const ids = inOrder(all.filter((x) => inList(x, t) && !isCancelled(b, x.status))).map((x) => x.id);
+    const ids = inOrder(all.filter((x) => inList(x, t) && !inNoList(b, x))).map((x) => x.id);
     const end = at === "top" ? ids.slice(0, own.length) : ids.slice(ids.length - own.length);
     return end.join() === own.join();
   });

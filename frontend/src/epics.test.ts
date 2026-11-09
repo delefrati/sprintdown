@@ -89,3 +89,52 @@ describe("epicSeries", () => {
     expect(epicRange(history(), "nothing", at(5))).toBeNull();
   });
 });
+
+describe("epic tickets", () => {
+  const epicTicket = (status: string, title: string, sprint = "backlog", more: Record<string, unknown> = {}) =>
+    ({ title, status, sprint, type: "epic", points: 13, ...more });
+  const withEpics = (...extra: History["tickets"]): History => ({ head: "abc", tickets: [...history().tickets, ...extra] });
+  const byName = (es: ReturnType<typeof epics>, n: string) => es.find((e) => e.name === n);
+
+  it("lists an epic with no tickets yet", () => {
+    const e = byName(epics(testBoard(), withEpics(ticket("SPD-20", [at(2, 9), epicTicket("todo", "billing")]))), "billing")!;
+    expect(e).toMatchObject({ tickets: [], points: 0, doneTickets: 0, sprints: [], ticket: { id: "SPD-20", status: "todo", closed: false } });
+  });
+
+  it("backs the label with its ticket, by exact title", () => {
+    const es = epics(testBoard(), withEpics(ticket("SPD-20", [at(2, 9), epicTicket("todo", "filters")]), ticket("SPD-21", [at(2, 9), epicTicket("todo", "Filters")])));
+    expect(byName(es, "filters")!.ticket!.id).toBe("SPD-20");
+    expect(byName(es, "filters")!.tickets.map((t) => t.id)).toEqual(["SPD-1", "SPD-2", "SPD-3"]);
+    expect(byName(es, "Filters")!.tickets).toEqual([]);
+  });
+
+  for (const status of ["done", "cancelled"]) {
+    it(`keeps a ${status} epic in the report, closed`, () => {
+      const e = byName(epics(testBoard(), withEpics(ticket("SPD-20", [at(2, 9), epicTicket("todo", "filters")], [at(4, 9), epicTicket(status, "filters")]))), "filters")!;
+      expect(e.ticket).toEqual({ id: "SPD-20", status, closed: true });
+      expect(e.tickets).toHaveLength(3);
+    });
+  }
+
+  it("never lists an epic ticket as work, in any epic or under no epic", () => {
+    const es = epics(testBoard(), withEpics(
+      ticket("SPD-20", [at(2, 9), epicTicket("todo", "billing", "1")]),
+      ticket("SPD-21", [at(2, 9), epicTicket("todo", "payments", "backlog", { epic: "filters" })]),
+    ));
+    const listed = es.flatMap((e) => e.tickets.map((t) => t.id));
+    expect(listed).not.toContain("SPD-20");
+    expect(listed).not.toContain("SPD-21");
+    expect(byName(es, "")!.tickets.map((t) => t.id)).toEqual(["SPD-5"]);
+    expect(byName(es, "filters")!.points).toBe(10);
+  });
+
+  it("leaves a label with no epic ticket as it is", () => {
+    expect(byName(epics(testBoard(), history()), "filters")!.ticket).toBeUndefined();
+  });
+
+  it("leaves an epic ticket out of the burn-up", () => {
+    const h = withEpics(ticket("SPD-20", [at(2, 9), epicTicket("todo", "payments", "1", { epic: "filters" })]));
+    const r = { from: at(2), to: at(5) };
+    expect(epicSeries(testBoard(), h, "filters", r)).toEqual(epicSeries(testBoard(), history(), "filters", r));
+  });
+});

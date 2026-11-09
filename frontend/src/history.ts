@@ -95,8 +95,11 @@ export function eventAt(tl: Timeline, at: number): Timeline["events"][number] | 
   return found;
 }
 
-export const inSprint = (f: Fields | null, sprint: string) => !!f && String(f.sprint ?? "") === sprint;
-export const inEpic = (f: Fields | null, epic: string) => !!f && String(f.epic ?? "") === epic;
+// epicFields says the ticket is an epic then, which is never work in a sprint or
+// in an epic, wherever it says it is.
+export const epicFields = (f: Fields | null) => !!f && f.type === "epic";
+export const inSprint = (f: Fields | null, sprint: string) => !!f && !epicFields(f) && String(f.sprint ?? "") === sprint;
+export const inEpic = (f: Fields | null, epic: string) => !!f && !epicFields(f) && String(f.epic ?? "") === epic;
 export const doneFields = (b: Board, f: Fields | null) => !!f && isDone(b, String(f.status ?? ""));
 export const cancelledFields = (b: Board, f: Fields | null) => !!f && isCancelled(b, String(f.status ?? ""));
 export const pointsOf = (f: Fields | null) => (f && typeof f.points === "number" ? f.points : 0);

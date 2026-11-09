@@ -79,6 +79,23 @@ describe("sprintRange", () => {
   });
 });
 
+// An epic ticket in the sprint, with points, and later done, as an import can leave
+// one: it counts in nothing.
+describe("an epic ticket", () => {
+  const withEpic = (): History => {
+    const h = history();
+    const epic = { type: "epic", title: "Filters" };
+    h.tickets.push(ticket("SPD-30", [at(1, 9), { ...f("todo", "1", 21), ...epic }], [at(4, 9), { ...f("in-progress", "1", 21), ...epic }], [at(6, 9), { ...f("done", "1", 21), ...epic }]));
+    return h;
+  };
+  const r = { from: at(2), to: at(14) - 1 };
+
+  it("isn't in the burndown or the burn-up", () => expect(sprintSeries(board(), withEpic(), "1", r)).toEqual(sprintSeries(board(), history(), "1", r)));
+  it("isn't in the cumulative flow", () => expect(cumulativeFlow(board(), withEpic(), "1", r)).toEqual(cumulativeFlow(board(), history(), "1", r)));
+  it("isn't in the velocity", () => expect(velocity(board(), withEpic(), at(30))).toEqual(velocity(board(), history(), at(30))));
+  it("isn't in the cycle times", () => expect(cycleTimes(board(), withEpic(), "1", r)).toEqual(cycleTimes(board(), history(), "1", r)));
+});
+
 describe("sprintSeries", () => {
   const range = { from: at(2), to: at(14) - 1 };
 

@@ -222,7 +222,7 @@ func rankValue(r *float64) any {
 func placeList(st *state, moved []*tickets.Ticket, kind string, to placeTo) []*tickets.Ticket {
 	var list []*tickets.Ticket
 	for _, x := range st.byID {
-		if !slices.Contains(moved, x) && !st.cfg.IsCancelled(x.Status) && x.Sprint == to.Sprint && (kind == "sprint" || x.Status == to.Status) {
+		if !slices.Contains(moved, x) && !st.cfg.IsCancelled(x.Status) && !x.IsEpic() && x.Sprint == to.Sprint && (kind == "sprint" || x.Status == to.Status) {
 			list = append(list, x)
 		}
 	}

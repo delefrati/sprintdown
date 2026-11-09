@@ -47,6 +47,19 @@ export function isDone(b: Board, status: string): boolean {
   return b.done_statuses.includes(status);
 }
 
+// isEpic says whether a ticket is an epic: type: epic in its frontmatter. Its title
+// is the label other tickets carry. It isn't work in a sprint, so the board, the
+// List and every chart leave it out, wherever it says it is.
+export function isEpic(t: { extra?: Record<string, unknown> }): boolean {
+  return t.extra?.type === "epic";
+}
+
+// inNoList says a ticket has no place in a list: it can't be dragged, or be a
+// drop's neighbour. A cancelled ticket and an epic haven't.
+export function inNoList(b: Board, t: Ticket): boolean {
+  return isCancelled(b, t.status) || isEpic(t);
+}
+
 // isCancelled says whether a status is a cancelled one. A cancelled ticket is
 // neither done nor open: it's left out of the board, the charts and the reports.
 export function isCancelled(b: Board, status: string): boolean {

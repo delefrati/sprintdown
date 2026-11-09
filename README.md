@@ -172,6 +172,12 @@ them to the top or bottom of their list. Each of these is one commit, and if one
 none do.
 
 New ticket creates a ticket, and a ticket's page edits its fields and its body, with a preview.
+An epic is a ticket with `type: epic` in its frontmatter, and its title is the label other tickets
+carry in `epic`. It isn't work in a sprint, so it stays off the board, the List, the charts and the
+points, wherever it says it is. The epic report lists every epic ticket with its status, even with no
+tickets yet, and links to it. An epic with a done or cancelled status is closed. Labels with no epic
+ticket keep working as they do. `sprintdown check` reports two epic tickets with the same title.
+
 To cancel a ticket, set its Status there to a cancelled one, which keeps its file and history. It
 leaves the board, charts and reports, and the List shows it only when its Status filter picks
 that status. Tickets that depend on it stop waiting for it. Choosing another status brings it back.

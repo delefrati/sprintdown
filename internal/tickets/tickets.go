@@ -276,6 +276,13 @@ func splitFrontmatter(data []byte) (fm, body []byte, ok bool) {
 	return rest[:end+1], rest[end+len("\n---\n"):], true
 }
 
+// IsEpic says whether the ticket is an epic: type: epic in its frontmatter. Any
+// other type stays an unknown field, since a team may already use one. Its title
+// is the label other tickets carry in epic. It isn't work in a sprint.
+func (t *Ticket) IsEpic() bool {
+	return t.Extra["type"] == "epic"
+}
+
 // Fields is the ticket's frontmatter as values, one per field that's set:
 // strings, a number for points, a list for depends_on, and the decoded YAML
 // of the fields sprintdown doesn't know.

@@ -11,7 +11,7 @@ import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotF
 import { useSelection } from "../selection";
 import { inOrder, loadedBoard as b, sortedTickets } from "../store";
 import type { Ticket } from "../types";
-import { boardPath, isCancelled, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, ticketCount, uniq } from "../tickets";
+import { boardPath, inNoList, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -55,8 +55,9 @@ const options = computed(() => sprintChoices(b.value, sprint.value));
 // delivered doesn't change by accident. The ticket page and the server still can.
 const closed = computed(() => isClosedSprint(b.value, sprint.value));
 
-// Cancelled tickets stay in their sprint, but aren't on its board.
-const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !isCancelled(b.value, t.status)));
+// Cancelled tickets stay in their sprint, but aren't on its board, and an epic is
+// never on one, even if it says it's in the sprint.
+const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !inNoList(b.value, t)));
 
 // tickets are the sprint's tickets the owner filter shows. The columns and the
 // counts are of these.

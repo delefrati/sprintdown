@@ -351,3 +351,32 @@ func TestRankMustBeANumber(t *testing.T) {
 		t.Errorf("problems: %v", problems)
 	}
 }
+
+func TestTwoEpicsWithOneTitle(t *testing.T) {
+	r := newRepo(t)
+	for _, id := range []string{"SPD-1", "SPD-2"} {
+		tk := ok(id)
+		tk.Title, tk.Sprint, tk.Extra = "Filters", "backlog", []string{"type: epic"}
+		r.Ticket(tk)
+	}
+	want(t, run(t, r.Dir),
+		"tickets/SPD-1.md:3: epic title \"Filters\" is also used by tickets/SPD-2.md",
+		"tickets/SPD-2.md:3: epic title \"Filters\" is also used by tickets/SPD-1.md")
+}
+
+func TestOneTitleIsOnlyAProblemBetweenEpics(t *testing.T) {
+	r := newRepo(t)
+	epic := ok("SPD-1")
+	epic.Title, epic.Extra = "Filters", []string{"type: epic"}
+	r.Ticket(epic)
+	plain := ok("SPD-2")
+	plain.Title = "Filters"
+	r.Ticket(plain)
+	story := ok("SPD-3")
+	story.Title, story.Extra = "Filters", []string{"type: story"}
+	r.Ticket(story)
+	other := ok("SPD-4")
+	other.Title, other.Extra = "Search", []string{"type: epic"}
+	r.Ticket(other)
+	want(t, run(t, r.Dir))
+}
