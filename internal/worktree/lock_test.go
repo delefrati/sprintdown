@@ -124,3 +124,39 @@ func TestMirror(t *testing.T) {
 		t.Errorf("outside the repo: %s", got)
 	}
 }
+
+// HeldPort reads the port only while a serve holds the lock, and looking
+// doesn't take the lock from a serve about to start.
+func TestHeldPort(t *testing.T) {
+	r := lockRepo(t)
+	cache := t.TempDir()
+	if got := HeldPort(r.Dir, "origin", "main", cache); got != 0 {
+		t.Errorf("no lock file yet: port %d", got)
+	}
+	lock, err := TakeLock(r.Dir, "origin", "main", cache, 8801)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := HeldPort(r.Dir, "origin", "main", cache); got != 8801 {
+		t.Errorf("held: port %d, want 8801", got)
+	}
+	if got := HeldPort(r.Dir, "origin", "tickets", cache); got != 0 {
+		t.Errorf("another branch: port %d", got)
+	}
+	lock.Release()
+	// The file is still there, with the old port in it.
+	if got := HeldPort(r.Dir, "origin", "main", cache); got != 0 {
+		t.Errorf("after the release: port %d", got)
+	}
+	again, err := TakeLock(r.Dir, "origin", "main", cache, 8802)
+	if err != nil {
+		t.Fatalf("looking kept the lock: %v", err)
+	}
+	again.Release()
+}
+
+func TestHeldPortOutsideGit(t *testing.T) {
+	if got := HeldPort(t.TempDir(), "origin", "main", t.TempDir()); got != 0 {
+		t.Errorf("port %d", got)
+	}
+}

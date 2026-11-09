@@ -151,6 +151,13 @@ carries a token, and the API answers only requests that carry it. The token is k
 restarts, readable only by you, so an open page keeps working; `--new-token` makes a new one.
 `sprintdown token` prints it.
 
+`sprintdown stop` stops a project's `serve`, wherever it was started, and returns once it has
+gone. It takes the same settings flags as `serve`, so run it from the project's folder or with
+`--repo` or `--config`. It finds the `serve` from its port setting, the worktree's lock or the
+project's usual port. A `serve` that moved to another port and holds no lock needs `--port`. It
+exits with 0 when nothing is running, and with 1 if it can't stop that `serve`, or if another
+project's `serve` answered on the port.
+
 ## When there's a conflict
 
 sprintdown never merges a conflict for you. It stops, says why, and leaves your clone as it was.

@@ -55,9 +55,7 @@ func TakeLock(repo, remote, branch, cacheDir string, port int) (*Lock, error) {
 	}
 	if held {
 		f.Close()
-		data, _ := os.ReadFile(path)
-		other, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-		return nil, &HeldError{Branch: branch, Port: other}
+		return nil, &HeldError{Branch: branch, Port: portIn(path)}
 	}
 	if err := f.Truncate(0); err == nil {
 		_, err = f.WriteAt([]byte(strconv.Itoa(port)+"\n"), 0)
@@ -67,6 +65,34 @@ func TakeLock(repo, remote, branch, cacheDir string, port int) (*Lock, error) {
 	}
 	f.Close()
 	return nil, fmt.Errorf("worktree: can't write %s", path)
+}
+
+// HeldPort is the port of the serve that holds the lock on the worktree Open
+// would open. It's 0 when no serve holds it, or that one hasn't written its port
+// yet.
+func HeldPort(repo, remote, branch, cacheDir string) int {
+	w, _, err := locate(repo, remote, branch, cacheDir)
+	if err != nil {
+		return 0
+	}
+	path := w.Dir + ".lock"
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return 0
+	}
+	// When no serve holds it, this takes it for a moment and closing lets go.
+	defer f.Close()
+	if held, err := lockFile(f); err != nil || !held {
+		return 0
+	}
+	return portIn(path)
+}
+
+// portIn is the port written in the lock file at path, 0 if there's none.
+func portIn(path string) int {
+	data, _ := os.ReadFile(path)
+	port, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	return port
 }
 
 // Release lets go of the lock.

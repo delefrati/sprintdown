@@ -60,15 +60,22 @@ type serveProc struct {
 
 var openLine = regexp.MustCompile(`Open http://127\.0\.0\.1:(\d+)/\?token=(\S+)`)
 
+// sprintdownIn is a command that runs sprintdown with args in dir, with cache as
+// its cache folder.
+func sprintdownIn(dir, cache string, args ...string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0])
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		runArgsEnv+"="+strings.Join(args, "\x1f"),
+		"XDG_CACHE_HOME="+cache, "HOME="+cache, "LOCALAPPDATA="+cache)
+	return cmd
+}
+
 // startServe starts serve with args in dir, with cache as its cache folder, and
 // waits until it prints its URL. It's killed when the test ends.
 func startServe(t *testing.T, dir, cache string, args ...string) *serveProc {
 	t.Helper()
-	cmd := exec.Command(os.Args[0])
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		runArgsEnv+"="+strings.Join(append([]string{"serve"}, args...), "\x1f"),
-		"XDG_CACHE_HOME="+cache, "HOME="+cache, "LOCALAPPDATA="+cache)
+	cmd := sprintdownIn(dir, cache, append([]string{"serve"}, args...)...)
 	out := &output{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

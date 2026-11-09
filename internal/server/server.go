@@ -100,8 +100,14 @@ type Server struct {
 	// names, so another serve can say where the board is. Set it before
 	// OpenWorktree.
 	Port int
+	// OnStop is called when POST /api/stop asks this server to stop. It should
+	// end the context given to Serve. Set it before Serve.
+	OnStop func()
 	// name is the user's clone's folder name, shown as the board's name.
 	name string
+	// repo is the path of the user's clone. Once the worktree is open, the
+	// settings' Repo is the worktree's instead.
+	repo string
 	// page is the page's files: the built page, or a fake one in tests.
 	page fs.FS
 
@@ -179,7 +185,8 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
-	s.name = filepath.Base(s.state.cfg.Repo)
+	s.repo = s.state.cfg.Repo
+	s.name = filepath.Base(s.repo)
 	return s, nil
 }
 
@@ -308,6 +315,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/sync", s.handleSync)
 	mux.HandleFunc("POST /api/auto-pull", s.handleAutoPull)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
+	mux.HandleFunc("POST /api/stop", s.handleStop)
 	return headers(guard(addr, s.Token, mux))
 }
 

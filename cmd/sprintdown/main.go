@@ -31,6 +31,7 @@ Usage:
 
 Commands:
   serve     show the board in the browser, to move, create and edit tickets
+  stop      stop this project's serve
   check     validate every ticket and the sprints file
   token     print the saved token that serve uses
   version   print the version
@@ -40,8 +41,8 @@ Run "sprintdown help <command>" for a command's flags.
 
 ` + settingsHelp
 
-// settingsHelp says where serve's and check's settings come from.
-const settingsHelp = `serve and check also read settings from sprintdown.yml and from SPRINTDOWN_*
+// settingsHelp says where serve's, stop's and check's settings come from.
+const settingsHelp = `serve, stop and check also read settings from sprintdown.yml and from SPRINTDOWN_*
 environment variables, such as SPRINTDOWN_TICKETS_DIR for --tickets-dir. Flags
 win over the environment, and both over the file.
 `
@@ -67,6 +68,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return runCheck(args[1:], stdout, stderr, getenv)
 	case "serve":
 		return runServe(args[1:], stdout, stderr, getenv)
+	case "stop":
+		return runStop(args[1:], stdout, stderr, getenv)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
 	case "version":
@@ -88,7 +91,7 @@ func runHelp(args []string, stdout, stderr io.Writer, getenv func(string) string
 		return 0
 	}
 	switch args[0] {
-	case "serve", "check", "token":
+	case "serve", "stop", "check", "token":
 		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
 	case "version", "help":
 		fmt.Fprint(stdout, usage)
@@ -212,6 +215,7 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	srv.OnStop = stop // sprintdown stop ends it as Ctrl+C does
 	fmt.Fprintf(stdout, "sprintdown: serving %s\n", c.Repo)
 	opened := func(err error) {
 		if err != nil {

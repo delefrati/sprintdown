@@ -78,7 +78,7 @@ func TestHelp(t *testing.T) {
 }
 
 func TestHelpForACommandIsOnStdout(t *testing.T) {
-	for _, name := range []string{"serve", "check", "token"} {
+	for _, name := range []string{"serve", "stop", "check", "token"} {
 		code, out, errOut := runArgs("help", name)
 		if code != 0 || errOut != "" || !strings.Contains(out, "Usage: sprintdown "+name) {
 			t.Errorf("help %s: exit %d, stdout %q, stderr %q", name, code, out, errOut)
@@ -90,7 +90,7 @@ func TestHelpForACommandIsOnStdout(t *testing.T) {
 }
 
 func TestCommandHelpSaysWhereSettingsComeFrom(t *testing.T) {
-	for _, name := range []string{"serve", "check"} {
+	for _, name := range []string{"serve", "stop", "check"} {
 		if _, _, errOut := runArgs(name, "-h"); !strings.Contains(errOut, "sprintdown.yml and from SPRINTDOWN_*") {
 			t.Errorf("%s -h: stderr %q", name, errOut)
 		}
@@ -157,12 +157,13 @@ func TestPullReporterSaysOnlyWhatChanged(t *testing.T) {
 
 // useTempCache points the user's cache folder, which holds the token, at a
 // temp dir.
-func useTempCache(t *testing.T) {
+func useTempCache(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("LOCALAPPDATA", dir)
+	return dir
 }
 
 func TestTokenPrintsTheSavedToken(t *testing.T) {
