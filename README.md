@@ -69,6 +69,12 @@ server it started itself, and its output is in `.cache/serve.log`. To run it in 
 foreground instead: `./bin/sprintdown serve --repo ../sprintdown-docs`, then open the URL it
 prints.
 
+With a release binary, `sprintdown serve --background` does the starting part on every platform,
+with no shell or Docker. It takes every other `serve` flag, returns once the board is up, prints
+the URL and names the log. The log is in sprintdown's cache folder, one for each project and
+branch, readable only by you, and starts over on each start. If this project's `serve` is already
+running, it starts nothing and prints that one's URL. Stop it with `sprintdown stop`.
+
 It shows the sprint board, a backlog with filters and search, ticket pages, charts (burndown,
 burn-up, cumulative flow, velocity and cycle time), a report for each sprint and epic, and a
 page for new tickets. The board shows the branch as it is on the remote: while the page is

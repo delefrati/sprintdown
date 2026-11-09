@@ -186,12 +186,16 @@ func pullReporter(stderr io.Writer, branch string) func(aside string, err error)
 
 // runServe serves the board until interrupted.
 func runServe(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	var newToken bool
+	var newToken, background bool
 	flags, code := parseFlags("serve", "Show the board, backlog, charts, reports and ticket pages in the browser.", args, stderr, nil, func(fs *flag.FlagSet) {
 		fs.BoolVar(&newToken, "new-token", false, "make a new startup token, so pages with the old one stop working")
+		fs.BoolVar(&background, "background", false, "start in the background and return once the board is up; sprintdown stop stops it")
 	})
 	if flags == nil {
 		return code
+	}
+	if background && getenv(backgroundChildEnv) == "" {
+		return runBackground(flags, args, stdout, stderr, getenv)
 	}
 	srv, err := server.New(flags, getenv)
 	if err != nil {
@@ -235,7 +239,11 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	if errors.As(err, &held) {
 		go srv.RetryWhileHeld(ctx, "", time.Second, opened)
 	}
-	fmt.Fprintf(stdout, "Open %s (Ctrl+C to stop)\n", srv.URL(addr))
+	hint := "Ctrl+C to stop"
+	if background {
+		hint = "to stop it: sprintdown stop, with the same --repo, --config or --port"
+	}
+	fmt.Fprintf(stdout, "Open %s (%s)\n", srv.URL(addr), hint)
 
 	branch := c.Remote + "/" + c.Branch
 	// While moves are off, these do nothing.

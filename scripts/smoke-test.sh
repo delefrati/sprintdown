@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a release binary on the platform it's for: its version, check on a good and on a
-# bad repo, and serve with its page and API. It uses a temp folder for everything,
-# so it leaves a board or token on this machine alone.
+# bad repo, serve with its page and API, stop, and serve --background. It uses a temp
+# folder for everything, so it leaves a board or token on this machine alone.
 #
 #   scripts/smoke-test.sh <binary> <version>
 set -euo pipefail
@@ -13,9 +13,11 @@ chmod +x "$bin"
 
 tmp="$(mktemp -d)"
 pid=""
+background=""
 cleanup() {
   [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   [ -n "$pid" ] && wait "$pid" 2>/dev/null || true
+  [ -n "$background" ] && "$bin" stop --repo "$repo" --port "$port" >/dev/null 2>&1 || true
   rm -rf "$tmp" || true
 }
 trap cleanup EXIT
@@ -73,5 +75,23 @@ curl -fsS -H "X-Sprintdown-Token: $token" "http://127.0.0.1:$port/api/board" | g
   fail "the board doesn't list the ticket"
 code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/board")"
 [ "$code" = 401 ] || fail "the API answered $code with no token, want 401"
+
+"$bin" stop --repo "$repo" --port "$port" >/dev/null || fail "stop failed on a running serve"
+wait "$pid" 2>/dev/null || true
+pid=""
+
+# It's up once the starting command has ended, with nothing left holding it.
+out="$("$bin" serve --background --repo "$repo" --port "$port" 2>&1)" || fail "serve --background failed: $out"
+background=1
+token="$(printf '%s\n' "$out" | sed -n 's/.*?token=\([^ ]*\).*/\1/p' | tr -d '\r' | head -1)"
+[ -n "$token" ] || fail "serve --background printed no URL: $out"
+curl -fsS "http://127.0.0.1:$port/" | grep -q 'id="app"' || fail "the background board doesn't answer"
+curl -fsS -H "X-Sprintdown-Token: $token" "http://127.0.0.1:$port/api/board" | grep -q 'SPD-1' ||
+  fail "the background board doesn't list the ticket"
+"$bin" stop --repo "$repo" --port "$port" >/dev/null || fail "stop failed on a background serve"
+background=""
+if curl -s -o /dev/null --max-time 5 "http://127.0.0.1:$port/"; then
+  fail "the board still answers after stop"
+fi
 
 echo "smoke-test: ok: $want on $(uname -s)/$(uname -m)"

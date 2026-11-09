@@ -160,3 +160,65 @@ func TestHeldPortOutsideGit(t *testing.T) {
 		t.Errorf("port %d", got)
 	}
 }
+
+// Two projects in one git repo on one branch share a lock, so the lock says which
+// one has it.
+func TestHeldForSaysWhichProjectHasTheLock(t *testing.T) {
+	r := lockRepo(t)
+	cache := t.TempDir()
+	a, b := filepath.Join(r.Dir, "a"), filepath.Join(r.Dir, "b")
+	for _, dir := range []string{a, b} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := TakeLock(a, "origin", "main", cache, 8801)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if port, same := HeldFor(a, "origin", "main", cache); port != 8801 || !same {
+		t.Errorf("a: port %d, same %v", port, same)
+	}
+	if port, same := HeldFor(b, "origin", "main", cache); port != 8801 || same {
+		t.Errorf("b: port %d, same %v", port, same)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(a, link); err != nil {
+		t.Skip(err)
+	}
+	if port, same := HeldFor(link, "origin", "main", cache); port != 8801 || !same {
+		t.Errorf("through a symlink: port %d, same %v", port, same)
+	}
+	if port, same := HeldFor(a, "origin", "other", cache); port != 0 || same {
+		t.Errorf("another branch: port %d, same %v", port, same)
+	}
+}
+
+func TestEachProjectAndBranchHasItsOwnLog(t *testing.T) {
+	r := lockRepo(t)
+	cache := t.TempDir()
+	a, b := filepath.Join(r.Dir, "a"), filepath.Join(r.Dir, "b")
+	for _, dir := range []string{a, b} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := map[string]bool{}
+	for _, p := range []string{
+		LogFile(r.Dir, "origin", "main", cache),
+		LogFile(r.Dir, "origin", "tickets", cache),
+		LogFile(a, "origin", "main", cache),
+		LogFile(b, "origin", "main", cache),
+		LogFile(t.TempDir(), "origin", "main", cache),
+		LogFile(t.TempDir(), "origin", "main", cache),
+	} {
+		if paths[p] {
+			t.Errorf("%s is used twice", p)
+		}
+		if !strings.HasPrefix(p, cache) || !strings.HasSuffix(p, ".log") {
+			t.Errorf("%s isn't a log in the cache folder", p)
+		}
+		paths[p] = true
+	}
+}

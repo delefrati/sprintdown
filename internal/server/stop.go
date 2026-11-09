@@ -2,7 +2,8 @@ package server
 
 import (
 	"net/http"
-	"path/filepath"
+
+	"sprintdown/internal/worktree"
 )
 
 // StopResponse answers POST /api/stop. Repo is the repo this server shows.
@@ -22,19 +23,11 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, StopResponse{Error: "bad request: send repo, the path of the project to stop"})
 		return
 	}
-	if realPath(req.Repo) != realPath(s.repo) {
+	if worktree.RealPath(req.Repo) != worktree.RealPath(s.repo) {
 		writeJSON(w, http.StatusConflict, StopResponse{Repo: s.repo, Error: "this serve is showing " + s.repo + ", not " + req.Repo})
 		return
 	}
 	writeJSON(w, http.StatusOK, StopResponse{Repo: s.repo})
 	// Shutting down waits for this handler, so the answer still goes out.
 	s.OnStop()
-}
-
-// realPath is path with its symlinks followed, or path when it can't be.
-func realPath(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
-	}
-	return path
 }

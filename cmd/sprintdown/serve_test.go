@@ -26,6 +26,13 @@ import (
 const runArgsEnv = "SPRINTDOWN_TEST_ARGS"
 
 func TestMain(m *testing.M) {
+	// The test binary isn't sprintdown, so a serve --background it runs has to
+	// start it the way startServe does.
+	serveCommand = func(exe string, args []string) *exec.Cmd {
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), runArgsEnv+"="+strings.Join(args, "\x1f"))
+		return cmd
+	}
 	if args := os.Getenv(runArgsEnv); args != "" {
 		os.Exit(run(strings.Split(args, "\x1f"), os.Stdout, os.Stderr, os.Getenv))
 	}

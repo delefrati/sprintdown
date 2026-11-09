@@ -24,7 +24,13 @@ import (
 // stopIn runs sprintdown stop in a process of its own, in dir.
 func stopIn(t *testing.T, dir, cache string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
-	cmd := sprintdownIn(dir, cache, append([]string{"stop"}, args...)...)
+	return runIn(t, dir, cache, append([]string{"stop"}, args...)...)
+}
+
+// runIn runs sprintdown with args in a process of its own, in dir.
+func runIn(t *testing.T, dir, cache string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	cmd := sprintdownIn(dir, cache, args...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
