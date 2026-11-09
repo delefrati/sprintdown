@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ import (
 	"sprintdown/internal/config"
 	"sprintdown/internal/tickets"
 )
+
+// hexColor is what an epic ticket's color field must be.
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // Run returns every problem in b: the ones found while loading, then the rule
 // violations, sorted by file and line. The result is never nil, and empty means
@@ -72,6 +76,12 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 					}
 				}
 				bad(t.Lines["title"], "epic title %q is also used by %s", t.Title, strings.Join(others, ", "))
+			}
+			// By its line, as without quotes the # starts a comment, so there's no value.
+			if line := t.Lines["color"]; line > 0 {
+				if s, isText := t.Extra["color"].(string); !isText || !hexColor.MatchString(s) {
+					bad(line, `color must be # and six hex digits in quotes, such as "#5ec59f"`)
+				}
 			}
 		}
 

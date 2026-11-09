@@ -151,7 +151,7 @@ var moves = map[string]bool{"status": true, "sprint": true}
 
 // editable maps each field the page can change to how its JSON value reads.
 var editable = map[string]func(json.RawMessage) (any, error){
-	"status": text, "sprint": text, "title": text, "owner": text, "epic": text,
+	"status": text, "sprint": text, "title": text, "owner": text, "epic": text, "color": text,
 	"points": number, "depends_on": ids, "body": markdownText,
 }
 
@@ -351,6 +351,9 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 	t, ok := st.byID[id]
 	if !ok || !st.cfg.IDRegexp.MatchString(id) {
 		return fail(http.StatusNotFound, "no ticket %s", id)
+	}
+	if c.field == "color" && !t.IsEpic() {
+		return fail(http.StatusBadRequest, "%s isn't an epic, so it has no color", id)
 	}
 
 	// A ticket the user's clone changed and hasn't pushed shows as the clone
@@ -606,13 +609,13 @@ func show(v any) string {
 
 // plain writes a field's value for a commit message, such as "todo",
 // "[SPD-1, SPD-2]" or "none". A string with spaces is quoted, so the arrow
-// between two values stays clear.
+// between two values stays clear, and so is a color, as a file has it.
 func plain(v any) string {
 	switch v := v.(type) {
 	case nil:
 		return "none"
 	case string:
-		if strings.ContainsAny(v, " \t") {
+		if strings.ContainsAny(v, " \t#") {
 			return strconv.Quote(v)
 		}
 		return v

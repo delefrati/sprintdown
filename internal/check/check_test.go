@@ -380,3 +380,37 @@ func TestOneTitleIsOnlyAProblemBetweenEpics(t *testing.T) {
 	r.Ticket(other)
 	want(t, run(t, r.Dir))
 }
+
+func TestAnEpicsColor(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		bad  bool
+	}{
+		{`color: "#5ec59f"`, false}, {`color: "#ABCDEF"`, false}, {`color: '#000000'`, false},
+		{`color: red`, true}, {`color: "#abc"`, true}, {`color: "#12345g"`, true}, {`color: "5ec59f"`, true},
+		{`color: "#5ec59f0"`, true}, {`color: 123456`, true}, {`color: #5ec59f`, true},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			r := newRepo(t)
+			epic := ok("SPD-1")
+			epic.Extra = []string{"type: epic", tc.line}
+			r.Ticket(epic)
+			if !tc.bad {
+				want(t, run(t, r.Dir))
+				return
+			}
+			problems := run(t, r.Dir)
+			if len(problems) != 1 || !strings.Contains(problems[0].Msg, "six hex digits") || problems[0].Line == 0 {
+				t.Errorf("problems: %+v", problems)
+			}
+		})
+	}
+}
+
+func TestColorIsAnUnknownFieldOnOtherTickets(t *testing.T) {
+	r := newRepo(t)
+	story := ok("SPD-1")
+	story.Extra = []string{"color: red"}
+	r.Ticket(story)
+	want(t, run(t, r.Dir))
+}

@@ -178,6 +178,9 @@ points, wherever it says it is. The epic report lists every epic ticket with its
 tickets yet, and links to it. An epic with a done or cancelled status is closed. Labels with no epic
 ticket keep working as they do. `sprintdown check` reports two epic tickets with the same title.
 
+Epic labels are colored. An epic ticket's ticket page has a color input, kept in its `color` field as
+`"#5ec59f"`. A label with no color gets one from its text, the same on every page.
+
 To cancel a ticket, set its Status there to a cancelled one, which keeps its file and history. It
 leaves the board, charts and reports, and the List shows it only when its Status filter picks
 that status. Tickets that depend on it stop waiting for it. Choosing another status brings it back.

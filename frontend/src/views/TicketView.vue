@@ -4,6 +4,8 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import Avatar from "../components/Avatar.vue";
 import BodyEditor from "../components/BodyEditor.vue";
 import DepList from "../components/DepList.vue";
+import EpicColor from "../components/EpicColor.vue";
+import EpicPill from "../components/EpicPill.vue";
 import FieldEditor from "../components/FieldEditor.vue";
 import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
@@ -84,7 +86,8 @@ const fields = computed((): { label: string; text: string; field?: EditField }[]
     { label: "Points", text: fieldValue(tk.points), field: "points" },
     { label: "Epic", text: fieldValue(tk.epic), field: "epic" },
     ...(tk.rank != null ? [{ label: "Rank", text: fieldValue(tk.rank) }] : []),
-    ...Object.entries(tk.extra).map(([k, v]) => ({ label: k, text: fieldValue(v) })),
+    // An epic's color has its own row, with its input.
+    ...Object.entries(tk.extra).filter(([k]) => !(k === "color" && isEpic(tk))).map(([k, v]) => ({ label: k, text: fieldValue(v) })),
   ];
 });
 
@@ -150,6 +153,7 @@ function tabKey(e: KeyboardEvent, i: number) {
         <dd>
           <FieldEditor v-if="f.field" :ticket="t" :field="f.field" :locked="locked">
             <span v-if="f.field === 'owner' && t.owner" class="who"><Avatar :owner="t.owner" /> {{ f.text }}</span>
+            <EpicPill v-else-if="f.field === 'epic' && t.epic" :label="t.epic" />
             <template v-else>{{ f.text }}</template>
           </FieldEditor>
           <template v-else>{{ f.text }}</template>
@@ -164,6 +168,8 @@ function tabKey(e: KeyboardEvent, i: number) {
       <dt>Blocks</dt>
       <dd><DepList :ids="blocks" /></dd>
       <template v-if="isEpic(t)">
+        <dt>Color</dt>
+        <dd><EpicColor :ticket="t" :locked="locked" /></dd>
         <dt>Epic report</dt>
         <dd><RouterLink class="epic-report" :to="epicPath(t.title)">{{ t.title }}</RouterLink></dd>
       </template>

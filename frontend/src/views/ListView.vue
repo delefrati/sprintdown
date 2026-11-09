@@ -10,6 +10,7 @@ import { openMenu, selectClick, selected, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
+import EpicPill from "../components/EpicPill.vue";
 import { inNoList, isCancelled, isClosedSprint, isEpic, ownerText, pointCount, points, searchText, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
@@ -266,7 +267,7 @@ function dragEnd() {
             <td><StatusTag :status="t.status" /></td>
             <td><span v-if="t.owner" class="who"><Avatar :owner="t.owner" /> {{ ownerText(t.owner) }}</span></td>
             <td class="num">{{ t.points ?? "" }}</td>
-            <td>{{ t.epic }}</td>
+            <td><EpicPill v-if="t.epic" :label="t.epic" /></td>
             <td>
               <template v-for="(d, j) in t.depends_on" :key="j">{{ j ? ", " : "" }}<RouterLink :to="ticketPath(d)">{{ d }}</RouterLink></template>
             </td>

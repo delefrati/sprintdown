@@ -1,5 +1,6 @@
 import { computed, effectScope, onScopeDispose, onUnmounted, reactive, ref, shallowRef, watch, type EffectScope } from "vue";
 import { api, post } from "./api";
+import { epicColors } from "./epicColor";
 import { byID, byRank, ticketsByID } from "./tickets";
 import type { Board, History, Place, Ticket } from "./types";
 
@@ -51,6 +52,9 @@ function shown(tickets: Ticket[]): Ticket[] {
 // the order, so it doesn't sort again.
 const serverSorted = computed(() => [...loadedBoard.value.tickets].sort(byID));
 export const sortedTickets = computed(() => shown(serverSorted.value));
+
+// epicColorMap is the colors the epic tickets give their labels.
+export const epicColorMap = computed(() => epicColors(loadedBoard.value));
 
 // inOrder is the tickets of one list, in its order: by rank, with each card in
 // flight where it was dropped, since its new rank isn't known yet.

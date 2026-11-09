@@ -7,6 +7,7 @@ import App from "./App.vue";
 import { api, post } from "./api";
 import { dragging, notices, placeTicket } from "./moves";
 import { parseInput } from "./edits";
+import { hashColor, textOn } from "./epicColor";
 import { createAppRouter } from "./router";
 import { board, forgetCollaborators, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticket, ticketPage } from "./testdata";
@@ -2191,6 +2192,153 @@ describe("the epic box", () => {
       await wrapper.find(".new-ticket").trigger("submit");
       await flushPromises();
       expect(post).toHaveBeenCalledWith("/api/tickets", expect.objectContaining({ epic: "Finished" }));
+    });
+  });
+});
+
+describe("epic colors", () => {
+  const epicTicket = (id: string, title: string, color?: unknown) =>
+    ticket({ id, title, sprint: "backlog", extra: color === undefined ? { type: "epic" } : { type: "epic", color } });
+  function coloredBoard() {
+    const b = testBoard();
+    b.problems = [];
+    b.tickets = [
+      ticket({ id: "SPD-1", epic: "stored" }), ticket({ id: "SPD-2", epic: "plain" }), ticket({ id: "SPD-3", epic: "bad" }), ticket({ id: "SPD-4", epic: "uncolored" }),
+      epicTicket("SPD-20", "stored", "#ffee88"), epicTicket("SPD-21", "bad", "red"), epicTicket("SPD-22", "uncolored"),
+    ];
+    return b;
+  }
+  const style = (w: VueWrapper, label: string) => w.findAll(".pill.epic").find((p) => p.text() === label)!.attributes("style");
+  const has = (css: string | undefined, hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    expect(css?.toLowerCase().includes(hex) || css?.replace(/\s/g, "").includes(`rgb(${r},${g},${b})`), `${css} has ${hex}`).toBe(true);
+  };
+
+  beforeEach(() => {
+    board.value = coloredBoard();
+  });
+
+  it("uses an epic ticket's stored color on the board, with text that reads on it", async () => {
+    const { wrapper } = await show("/board/1");
+    has(style(wrapper, "stored"), "#ffee88");
+    has(style(wrapper, "stored"), textOn("#ffee88"));
+  });
+
+  it("colors a label with no epic ticket from its text", async () => {
+    const { wrapper } = await show("/board/1");
+    has(style(wrapper, "plain"), hashColor("plain"));
+    has(style(wrapper, "plain"), textOn(hashColor("plain")));
+  });
+
+  it("uses the fallback for a bad color and for an epic with none", async () => {
+    const { wrapper } = await show("/board/1");
+    has(style(wrapper, "bad"), hashColor("bad"));
+    has(style(wrapper, "uncolored"), hashColor("uncolored"));
+  });
+
+  it("is the same on the List's rows, which have a pill", async () => {
+    const { wrapper } = await show("/list?scope=1");
+    has(style(wrapper, "stored"), "#ffee88");
+    has(style(wrapper, "plain"), hashColor("plain"));
+  });
+
+  it("shows on the ticket page", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", epic: "stored" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    has(style(wrapper, "stored"), "#ffee88");
+  });
+
+  it("shows no pill for no epic", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", epic: "" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    expect(wrapper.find(".fields .pill.epic").exists()).toBe(false);
+  });
+
+  describe("the epic report", () => {
+    const history = (): History => ({
+      head: "h1",
+      tickets: [historyTicket("SPD-1", [at(2, 9), { title: "One", status: "todo", sprint: "1", epic: "stored" }])],
+    });
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(at(5));
+      vi.mocked(api).mockImplementation(async (path) =>
+        (path === "/api/history" ? answer(200, history(), { ETag: '"h1"' }) : answer(304)));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("colors each epic in the list", async () => {
+      const { wrapper } = await show("/reports/epic");
+      has(style(wrapper, "stored"), "#ffee88");
+    });
+
+    it("colors the one that's open", async () => {
+      const { wrapper } = await show("/reports/epic/stored");
+      has(style(wrapper, "stored"), "#ffee88");
+    });
+  });
+
+  describe("the color input", () => {
+    const input = (w: VueWrapper) => w.find<HTMLInputElement>('input[type="color"]');
+    async function open(page: NonNullable<Parameters<typeof ticketPage>[0]>) {
+      vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ sprint: "backlog", ...page })));
+      return (await show("/ticket/" + page.id)).wrapper;
+    }
+
+    it("isn't on a ticket that isn't an epic, whose color stays an unknown field", async () => {
+      const wrapper = await open({ id: "SPD-1", extra: { color: "red" } });
+      expect(input(wrapper).exists()).toBe(false);
+      expect(wrapper.findAll(".fields dt").map((d) => d.text())).toContain("color");
+    });
+
+    it("starts on the stored color, and sends a new one as an edit", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const wrapper = await open({ id: "SPD-20", title: "stored", extra: { type: "epic", color: "#ffee88" } });
+      expect(input(wrapper).element.value).toBe("#ffee88");
+      expect(wrapper.findAll(".fields dt").map((d) => d.text())).not.toContain("color");
+      input(wrapper).element.value = "#d9775f";
+      await input(wrapper).trigger("change");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-20/edit", { field: "color", from: "#ffee88", to: "#d9775f" });
+    });
+
+    it("clears a stored color", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const wrapper = await open({ id: "SPD-20", title: "stored", extra: { type: "epic", color: "#ffee88" } });
+      await wrapper.find(".clear-color").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-20/edit", { field: "color", from: "#ffee88", to: null });
+    });
+
+    it("starts on the fallback with no color, with nothing to clear", async () => {
+      const wrapper = await open({ id: "SPD-22", title: "uncolored", extra: { type: "epic" } });
+      expect(input(wrapper).element.value).toBe(hashColor("uncolored"));
+      expect(wrapper.find(".clear-color").exists()).toBe(false);
+    });
+
+    it("starts on the fallback for a bad color, sends what's stored, and can clear it", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const wrapper = await open({ id: "SPD-21", title: "bad", extra: { type: "epic", color: "red" } });
+      expect(input(wrapper).element.value).toBe(hashColor("bad"));
+      input(wrapper).element.value = "#d9775f";
+      await input(wrapper).trigger("change");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-21/edit", { field: "color", from: "red", to: "#d9775f" });
+    });
+
+    it("says so when it can't be saved", async () => {
+      vi.mocked(post).mockResolvedValue(answer(422, { error: "the edit would break the ticket" }));
+      const wrapper = await open({ id: "SPD-20", title: "stored", extra: { type: "epic", color: "#ffee88" } });
+      input(wrapper).element.value = "#d9775f";
+      await input(wrapper).trigger("change");
+      await flushPromises();
+      expect(wrapper.find(".epic-color .banner.error").text()).toContain("Couldn't save the color");
+    });
+
+    it("can't be changed on a ticket changed in the clone", async () => {
+      const wrapper = await open({ id: "SPD-20", title: "stored", extra: { type: "epic", color: "#ffee88" }, local: { remote: null } as never });
+      expect(input(wrapper).attributes("disabled")).toBeDefined();
     });
   });
 });

@@ -7,6 +7,7 @@ import { loadedBoard, pending, ticketIndex } from "../store";
 import type { Ticket } from "../types";
 import { heldText, isDone, localText, ticketPath, waitingOn } from "../tickets";
 import Avatar from "./Avatar.vue";
+import EpicPill from "./EpicPill.vue";
 
 // list is the list the card shows in, for selecting a range of it. A read-only
 // card, in a closed sprint, can only be opened.
@@ -39,7 +40,7 @@ const held = computed(() => heldText(ticket));
     <div class="card-meta">
       <Avatar :owner="ticket.owner" />
       <span v-if="ticket.points != null" class="pill">{{ ticket.points }} pts</span>
-      <span v-if="ticket.epic" class="pill epic">{{ ticket.epic }}</span>
+      <EpicPill v-if="ticket.epic" :label="ticket.epic" />
       <span v-if="waiting.length" class="pill wait">waits on {{ waiting.join(", ") }}</span>
       <span v-if="moving" class="pill moving">moving…</span>
     </div>

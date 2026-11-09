@@ -5,6 +5,7 @@
 // history, so it shows only what's pushed.
 import { computed } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import EpicPill from "../components/EpicPill.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StatusTag from "../components/StatusTag.vue";
 import StepChart from "../components/StepChart.vue";
@@ -67,6 +68,7 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
 <template>
   <SprintToolbar v-model="epic" :options="options" label="Epic">
     <template v-if="shown" #info>
+      <EpicPill :label="shown.name" />
       <span class="muted">
         {{ shown.doneTickets }} of {{ ticketCount(shown.tickets.length) }} · {{ shown.donePoints }} of {{ shown.points }} points done
       </span>
@@ -85,7 +87,7 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
       <tbody>
         <tr v-for="e in all" :key="e.name">
           <td>
-            <RouterLink v-if="e.name" :to="epicPath(e.name)">{{ e.name }}</RouterLink>
+            <RouterLink v-if="e.name" :to="epicPath(e.name)"><EpicPill :label="e.name" /></RouterLink>
             <span v-else class="muted">No epic</span>
           </td>
           <td class="epic-ticket">

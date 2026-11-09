@@ -338,3 +338,78 @@ func TestEditABodyWithoutANewlineAtTheEnd(t *testing.T) {
 		t.Errorf("status %d: %+v", code, res)
 	}
 }
+
+// setupEpic has SPD-4, an epic ticket, with this color line, if any.
+func setupEpic(t *testing.T, colorLine string) *moveEnv {
+	t.Helper()
+	e := setupMove(t, nil)
+	file := "---\nid: SPD-4\ntitle: \"Filters\"\nstatus: todo\nsprint: backlog\ntype: epic\n" + colorLine + "---\n\nAbout filters.\n"
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-4.md", file, "elsewhere: SPD-4")
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestEditAnEpicsColor(t *testing.T) {
+	for _, tc := range []struct {
+		name, line, want string
+		from, to         any
+		commit           string
+	}{
+		{"set", "", "color: \"#d9775f\"\n", nil, "#d9775f", `SPD-4: color none → "#d9775f"`},
+		{"change", "color: \"#5ec59f\"\n", "color: \"#d9775f\"\n", "#5ec59f", "#d9775f", `SPD-4: color "#5ec59f" → "#d9775f"`},
+		{"clear", "color: \"#5ec59f\"\n", "", "#5ec59f", nil, `SPD-4: color "#5ec59f" → none`},
+		{"fix a bad one", "color: red\n", "color: \"#d9775f\"\n", "red", "#d9775f", `SPD-4: color red → "#d9775f"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupEpic(t, tc.line)
+			code, res := e.edit(t, "SPD-4", "color", tc.from, tc.to)
+			if code != 200 || !res.Pushed {
+				t.Fatalf("status %d: %+v", code, res)
+			}
+			want := "---\nid: SPD-4\ntitle: \"Filters\"\nstatus: todo\nsprint: backlog\ntype: epic\n" + tc.want + "---\n\nAbout filters."
+			if got := e.remote(t, "tickets/SPD-4.md"); got != want {
+				t.Errorf("the remote has:\n%s\nwant:\n%s", got, want)
+			}
+			if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != tc.commit {
+				t.Errorf("commit %q, want %q", got, tc.commit)
+			}
+			if tc.to != nil && res.Ticket.Extra["color"] != tc.to {
+				t.Errorf("the answer's ticket: %+v", res.Ticket.Extra)
+			}
+		})
+	}
+}
+
+func TestColorIsRefusedOnATicketThatIsntAnEpic(t *testing.T) {
+	e := setupEdit(t)
+	log := e.remoteLog(t)
+	code, res := e.edit(t, "SPD-3", "color", nil, "#d9775f")
+	if code != 400 || !strings.Contains(res.Error, "isn't an epic") {
+		t.Errorf("status %d: %+v", code, res)
+	}
+	if got := e.remoteLog(t); got != log {
+		t.Errorf("it committed: %s", got)
+	}
+}
+
+func TestCheckerStopsABadColor(t *testing.T) {
+	e := setupEpic(t, "")
+	log := e.remoteLog(t)
+	code, res := e.edit(t, "SPD-4", "color", nil, "red")
+	if code != 422 || len(res.Problems) != 1 || !strings.Contains(res.Problems[0].Msg, "six hex digits") {
+		t.Errorf("status %d: %+v", code, res)
+	}
+	if got := e.remoteLog(t); got != log {
+		t.Errorf("it committed: %s", got)
+	}
+}
+
+func TestEditOfAColorThatChangedIsAConflict(t *testing.T) {
+	e := setupEpic(t, "color: \"#5ec59f\"\n")
+	code, res := e.edit(t, "SPD-4", "color", "#111111", "#d9775f")
+	if code != 409 || !strings.Contains(res.Error, "changed") {
+		t.Errorf("status %d: %+v", code, res)
+	}
+}

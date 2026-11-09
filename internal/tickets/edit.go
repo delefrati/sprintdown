@@ -161,7 +161,7 @@ func yamlValue(key string, value any, old string) (string, error) {
 		}
 		node = yaml.Node{Kind: yaml.ScalarNode, Value: v}
 		switch {
-		case strings.HasPrefix(old, `"`):
+		case strings.HasPrefix(old, `"`), key == "color" && !strings.HasPrefix(old, "'"):
 			node.Tag, node.Style = "!!str", yaml.DoubleQuotedStyle
 		case strings.HasPrefix(old, "'"):
 			node.Tag, node.Style = "!!str", yaml.SingleQuotedStyle
