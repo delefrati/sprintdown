@@ -3,6 +3,7 @@
 // navigation, the server's messages, and the page.
 import { computed, watchEffect } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
+import NavItem from "./components/NavItem.vue";
 import ProjectName from "./components/ProjectName.vue";
 import ServerMessages from "./components/ServerMessages.vue";
 import { navLinks } from "./pages";
@@ -25,9 +26,9 @@ watchEffect(() => {
     <RouterLink class="brand" to="/board">sprintdown</RouterLink>
     <ProjectName />
     <nav>
-      <RouterLink v-for="l in mainLinks" :key="l.name" :to="l.to" active-class="active">{{ l.label }}</RouterLink>
+      <NavItem v-for="l in mainLinks" :key="l.name" :link="l" />
       <span v-if="pluginLinks.length" class="nav-group plugins">
-        <RouterLink v-for="l in pluginLinks" :key="l.name" :to="l.to" active-class="active">{{ l.label }}</RouterLink>
+        <NavItem v-for="l in pluginLinks" :key="l.name" :link="l" />
       </span>
     </nav>
   </header>

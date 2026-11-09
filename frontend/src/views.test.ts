@@ -132,6 +132,81 @@ describe("shell", () => {
     await flushPromises();
     expect(wrapper.find(".nav-group.plugins").text()).toBe("Points by owner");
   });
+
+  // The test DOM has no layout, so these ask the real stylesheet what the
+  // header does; a browser check at 380 pixels wide is what shows it fitting.
+  describe("on a narrow window", () => {
+    // The test DOM's window width, which its @media rules follow.
+    const setWidth = (width: number) =>
+      (window as unknown as { happyDOM: { setViewport(v: { width: number }): void } }).happyDOM.setViewport({ width });
+    let sheet: HTMLStyleElement;
+    beforeEach(() => {
+      sheet = document.createElement("style");
+      sheet.textContent = styles;
+      document.head.append(sheet);
+    });
+    afterEach(() => {
+      sheet.remove();
+      setWidth(1024);
+    });
+
+    async function withPlugins() {
+      const { wrapper, router } = await show("/board", document.body);
+      addPage(router, {
+        name: "plugin:points", path: "/plugins/points",
+        component: defineComponent({ render: () => h("p", "Points by owner") }),
+        nav: { label: "Points by owner", group: "plugins", order: 10 },
+      });
+      addPage(router, {
+        name: "plugin:ages", path: "/plugins/ages",
+        component: defineComponent({ render: () => h("p", "Ticket ages") }),
+        nav: { label: "Ticket ages", group: "plugins", order: 20, icon: "M12 6v6l4 2" },
+      });
+      await flushPromises();
+      return wrapper;
+    }
+    const link = (w: VueWrapper, label: string) => w.findAll("nav a").find((a) => a.text() === label)!;
+    const labelShows = (w: VueWrapper, label: string) =>
+      getComputedStyle(link(w, label).find(".nav-label").element).position !== "absolute";
+
+    it("gives each built-in page an icon, with its name as the link's title", async () => {
+      const { wrapper } = await show("/board");
+      for (const a of wrapper.findAll("nav a")) {
+        expect(a.find("svg.nav-icon path").attributes("d"), a.text()).toMatch(/^M/);
+        expect(a.find("svg.nav-icon").attributes("aria-hidden"), a.text()).toBe("true");
+        expect(a.attributes("title")).toBe(a.text());
+      }
+    });
+
+    it("shows only the icons, and keeps the label of a link without one", async () => {
+      setWidth(380);
+      const wrapper = await withPlugins();
+      for (const label of ["Board", "Sprint report", "Settings", "Ticket ages"]) {
+        expect(labelShows(wrapper, label), label).toBe(false);
+        expect(link(wrapper, label).text(), "the label is still the link's name").toBe(label);
+      }
+      expect(labelShows(wrapper, "Points by owner"), "a plugin's link without an icon").toBe(true);
+      expect(link(wrapper, "Points by owner").find("svg").exists()).toBe(false);
+      expect(link(wrapper, "Points by owner").attributes("title")).toBeUndefined();
+    });
+
+    it("shows the labels on a wide window", async () => {
+      const wrapper = await withPlugins();
+      for (const label of ["Board", "Settings", "Ticket ages", "Points by owner"]) {
+        expect(labelShows(wrapper, label), label).toBe(true);
+      }
+    });
+
+    it("wraps the header, so a link without an icon stays reachable", async () => {
+      const wrapper = await withPlugins();
+      const style = (selector: string) => getComputedStyle(wrapper.find(selector).element);
+      for (const box of ["header", "nav", ".nav-group.plugins"]) expect(style(box).flexWrap, box).toBe("wrap");
+      for (const a of wrapper.findAll("nav a")) {
+        expect(getComputedStyle(a.element).whiteSpace, `${a.text()} stays on one line`).toBe("nowrap");
+      }
+      expect(style("#repo-name").overflowWrap, "a long project name breaks").toBe("anywhere");
+    });
+  });
 });
 
 describe("board", () => {

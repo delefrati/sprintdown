@@ -17,6 +17,10 @@ export interface Nav {
   group?: NavGroup;
   // order sorts the links in a group, lowest first.
   order: number;
+  // icon is the link's icon: SVG path data, drawn as a line in a 24 by 24
+  // box. On a narrow window a link with an icon shows only the icon, and one
+  // without keeps its label.
+  icon?: string;
 }
 
 declare module "vue-router" {
@@ -38,6 +42,7 @@ export interface NavLink {
   label: string;
   to: string;
   group: NavGroup;
+  icon?: string;
 }
 
 // added counts pages added while the app runs, since the router's list of
@@ -64,6 +69,7 @@ export function navLinks(router: Router): ComputedRef<NavLink[]> {
         label: nav.label,
         to: nav.to ?? r.path,
         group: nav.group ?? "main",
+        icon: nav.icon,
       }));
   });
 }
