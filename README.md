@@ -178,6 +178,10 @@ points, wherever it says it is. The epic report lists every epic ticket with its
 tickets yet, and links to it. An epic with a done or cancelled status is closed. Labels with no epic
 ticket keep working as they do. `sprintdown check` reports two epic tickets with the same title.
 
+Typing a label nothing has yet in the Epic box, on a ticket's page or the New ticket form, makes its
+epic ticket in the same commit. The box says so first, and a link to it shows afterwards. A label
+already on other tickets stays as it is, and a hand edit creates nothing.
+
 Epic labels are colored. An epic ticket's ticket page has a color input, kept in its `color` field as
 `"#5ec59f"`. A label with no color gets one from its text, the same on every page.
 

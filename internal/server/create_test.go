@@ -31,11 +31,11 @@ func TestCreateATicket(t *testing.T) {
 	if got := e.remote(t, "tickets/SPD-3.md"); got != want {
 		t.Errorf("the remote has:\n%s\nwant:\n%s", got, want)
 	}
-	if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != `SPD-3: new ticket "Fix: the crash"` {
+	if got, _, _ := strings.Cut(e.remoteLog(t), "\n"); got != `SPD-3: new ticket "Fix: the crash", new epic SPD-4` {
 		t.Errorf("commit %q", got)
 	}
-	if b := board(t, e.ts); len(b.Tickets) != 3 {
-		t.Errorf("the board has %d tickets, want 3", len(b.Tickets))
+	if b := board(t, e.ts); len(b.Tickets) != 4 {
+		t.Errorf("the board has %d tickets, want 4, with the new epic", len(b.Tickets))
 	}
 }
 

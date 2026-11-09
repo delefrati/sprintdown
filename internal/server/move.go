@@ -232,6 +232,8 @@ type moveResponse struct {
 	// IDTaken is set when a new ticket's first ID was taken on the remote
 	// meanwhile, so it got the next free one.
 	IDTaken string `json:"id_taken,omitempty"`
+	// NewEpic is the epic ticket the change made, if it made one.
+	NewEpic string `json:"new_epic,omitempty"`
 }
 
 // fail is a move answer with only an error.
@@ -348,29 +350,13 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 	if st == nil {
 		return code, res
 	}
-	t, ok := st.byID[id]
-	if !ok || !st.cfg.IDRegexp.MatchString(id) {
-		return fail(http.StatusNotFound, "no ticket %s", id)
-	}
-	if c.field == "color" && !t.IsEpic() {
-		return fail(http.StatusBadRequest, "%s isn't an epic, so it has no color", id)
-	}
-
-	// A ticket the user's clone changed and hasn't pushed shows as the clone
-	// has it, so a move would race with that edit.
-	// The answer has no ticket: the board shows the clone's.
-	if why := s.local(st.cfg).differs(t); why != "" {
-		return fail(http.StatusConflict, "%s", why)
-	}
-
-	// 2. The value must still be what the page showed.
-	if now := t.Value(c.field); !reflect.DeepEqual(now, c.from) {
-		code, res := fail(http.StatusConflict, "%s changed: its %s is %s now, not %s", id, c.field, show(now), show(c.from))
-		if c.field == "body" {
-			code, res = fail(http.StatusConflict, "%s changed: its body was edited since the page read it", id)
-		}
-		res.Ticket = ticketPtr(t)
+	t, code, res := s.changeable(st, id, c)
+	if t == nil {
 		return code, res
+	}
+	// Typing a label nothing has yet makes its epic ticket too.
+	if label, _ := c.to.(string); c.noun == "edit" && c.field == "epic" && !t.IsEpic() && needsEpic(st, s.local(st.cfg), label, id) {
+		return s.editWithNewEpic(wt, id, c)
 	}
 
 	// Steps 3 to 6.
@@ -379,6 +365,39 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 		msg = id + ": edit the body"
 	}
 	return s.apply(wt, st, id, c.noun, msg, []fileEdit{{t, []fieldChange{{c.field, c.to}}}})
+}
+
+// changeable finds the ticket a change is for, and checks the change can go ahead
+// on it: step 2 of a move. With no ticket, it has answered, with code and res.
+func (s *Server) changeable(st *state, id string, c change) (t *tickets.Ticket, code int, res moveResponse) {
+	t, ok := st.byID[id]
+	if !ok || !st.cfg.IDRegexp.MatchString(id) {
+		code, res = fail(http.StatusNotFound, "no ticket %s", id)
+		return nil, code, res
+	}
+	if c.field == "color" && !t.IsEpic() {
+		code, res = fail(http.StatusBadRequest, "%s isn't an epic, so it has no color", id)
+		return nil, code, res
+	}
+
+	// A ticket the user's clone changed and hasn't pushed shows as the clone
+	// has it, so a move would race with that edit.
+	// The answer has no ticket: the board shows the clone's.
+	if why := s.local(st.cfg).differs(t); why != "" {
+		code, res = fail(http.StatusConflict, "%s", why)
+		return nil, code, res
+	}
+
+	// The value must still be what the page showed.
+	if now := t.Value(c.field); !reflect.DeepEqual(now, c.from) {
+		code, res = fail(http.StatusConflict, "%s changed: its %s is %s now, not %s", id, c.field, show(now), show(c.from))
+		if c.field == "body" {
+			code, res = fail(http.StatusConflict, "%s changed: its body was edited since the page read it", id)
+		}
+		res.Ticket = ticketPtr(t)
+		return nil, code, res
+	}
+	return t, 0, moveResponse{}
 }
 
 // fieldChange is a field's new value, as EditField takes it.
@@ -398,32 +417,9 @@ type fileEdit struct {
 // every file goes back as it was. st is what the first steps loaded.
 func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, edits []fileEdit) (int, moveResponse) {
 	// 3. Change exactly the lines asked for: each field's, or a new one.
-	var paths, rels []string
-	var saved [][]byte
-	undo := func() {
-		for i, before := range saved {
-			_ = replaceFile(paths[i], before)
-		}
-	}
-	for _, e := range edits {
-		path := filepath.Join(st.cfg.Repo, filepath.FromSlash(e.t.Path))
-		before, err := os.ReadFile(path)
-		if err != nil {
-			undo()
-			return fail(http.StatusInternalServerError, "%v", err)
-		}
-		after := before
-		for _, c := range e.changes {
-			if after, err = tickets.EditField(after, c.field, c.to); err != nil {
-				undo()
-				return fail(http.StatusUnprocessableEntity, "%s: %v", e.t.Path, err)
-			}
-		}
-		if err := replaceFile(path, after); err != nil {
-			undo()
-			return fail(http.StatusInternalServerError, "%v", err)
-		}
-		paths, rels, saved = append(paths, path), append(rels, e.t.Path), append(saved, before)
+	paths, rels, undo, code, res := editFiles(st, edits)
+	if code != 0 {
+		return code, res
 	}
 
 	// 4. Run the checker on the changed files. Only problems the change adds
@@ -452,6 +448,42 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 		return s.answer(id, http.StatusOK, moveResponse{Commit: head})
 	}
 	return s.publish(wt, st, rels, id, noun, edits)
+}
+
+// editFiles changes the lines edits asks for, in each ticket's file. It returns the
+// files, by path and relative to the repo, and how to put them back. If one fails,
+// all go back, and code and res are the answer.
+func editFiles(st *state, edits []fileEdit) (paths, rels []string, undo func(), code int, res moveResponse) {
+	var saved [][]byte
+	undo = func() {
+		for i, before := range saved {
+			_ = replaceFile(paths[i], before)
+		}
+	}
+	for _, e := range edits {
+		path := filepath.Join(st.cfg.Repo, filepath.FromSlash(e.t.Path))
+		before, err := os.ReadFile(path)
+		if err != nil {
+			undo()
+			code, res = fail(http.StatusInternalServerError, "%v", err)
+			return nil, nil, nil, code, res
+		}
+		after := before
+		for _, c := range e.changes {
+			if after, err = tickets.EditField(after, c.field, c.to); err != nil {
+				undo()
+				code, res = fail(http.StatusUnprocessableEntity, "%s: %v", e.t.Path, err)
+				return nil, nil, nil, code, res
+			}
+		}
+		if err := replaceFile(path, after); err != nil {
+			undo()
+			code, res = fail(http.StatusInternalServerError, "%v", err)
+			return nil, nil, nil, code, res
+		}
+		paths, rels, saved = append(paths, path), append(rels, e.t.Path), append(saved, before)
+	}
+	return paths, rels, undo, 0, moveResponse{}
 }
 
 // pullAndLoad is a change's first step: pull, with pull, then load the

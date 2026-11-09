@@ -188,14 +188,16 @@ export function epicSuggestions(b: Board): string[] {
   return [...new Set([...uniq(epics.filter((t) => !closed(t)).map((t) => t.title)), ...labels.filter((l) => !titles.has(l))])];
 }
 
-// epicHint says what's special about the label typed in an epic box, "" when it's
+// epicHint says what happens with the label typed in an epic box, "" when it's
 // one of the suggestions or empty. Labels are free text, so it can still be saved.
 export function epicHint(b: Board, typed: string): string {
   const label = typed.trim();
   if (!label || epicSuggestions(b).includes(label)) return "";
-  return b.tickets.some((t) => isEpic(t) && t.title === label)
-    ? "Closed epic: this label's epic ticket is done or cancelled."
-    : "New epic: no epic ticket or other ticket has this label.";
+  if (b.tickets.some((t) => isEpic(t) && t.title === label)) return "Closed epic: this label's epic ticket is done or cancelled.";
+  if (b.tickets.some((t) => t.epic === label)) return ""; // only on cancelled tickets, so no new epic is made
+  return b.ids_by_hand
+    ? "New label: id_pattern is set, so sprintdown can't pick an ID and no epic ticket is made."
+    : "New epic: saving makes an epic ticket for this label.";
 }
 
 // searchText is a ticket's lowercased searchable text, built once per load:

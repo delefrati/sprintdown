@@ -2143,6 +2143,41 @@ describe("the epic box", () => {
       });
     }
 
+    it("says an epic ticket will be made for a new label", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("Brand new");
+      expect(hint(wrapper).text()).toContain("saving makes an epic ticket");
+    });
+
+    it("says no epic ticket is made with id_pattern set", async () => {
+      const wrapper = await open();
+      board.value = { ...board.value!, ids_by_hand: true };
+      await box(wrapper).setValue("Brand new");
+      expect(hint(wrapper).text()).toContain("no epic ticket is made");
+    });
+
+    it("links to the new epic afterwards", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, new_epic: "SPD-31", ticket: { ...board.value!.tickets[0]!, id: "SPD-1" } }));
+      const wrapper = await open();
+      await box(wrapper).setValue("Brand new");
+      await wrapper.find(".field-edit").trigger("submit");
+      await flushPromises();
+      expect(wrapper.find(".ticket .banner.info").text()).toContain("New epic ticket: SPD-31");
+      expect(wrapper.find(".ticket .banner.info a").attributes("href")).toContain("/ticket/SPD-31");
+      notices.delete("SPD-1");
+    });
+
+    it("says nothing about a new label on an epic ticket's own field", async () => {
+      board.value = epicBoard();
+      vi.mocked(api).mockImplementation(async (path: string) =>
+        path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-20", title: "Zebra", extra: { type: "epic" } })));
+      const { wrapper } = await show("/ticket/SPD-20");
+      await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
+      await flushPromises();
+      await box(wrapper).setValue("Brand new");
+      expect(hint(wrapper).exists()).toBe(false);
+    });
+
     it("doesn't touch the other boxes", async () => {
       board.value = epicBoard();
       vi.mocked(api).mockImplementation(async (path: string) =>
@@ -2176,10 +2211,50 @@ describe("the epic box", () => {
       expect(hint(wrapper).exists()).toBe(false);
     });
 
-    it("says when a label is new", async () => {
+    it("says when a label is new, and that an epic ticket will be made", async () => {
       const wrapper = await open();
       await box(wrapper).setValue("Brand new");
-      expect(hint(wrapper).text()).toContain("New epic");
+      expect(hint(wrapper).text()).toContain("saving makes an epic ticket");
+    });
+
+    it("says no epic ticket is made with id_pattern set", async () => {
+      const wrapper = await open();
+      board.value = { ...board.value!, ids_by_hand: true };
+      await box(wrapper).setValue("Brand new");
+      expect(hint(wrapper).text()).toContain("no epic ticket is made");
+    });
+
+    it("says nothing about a label only cancelled tickets carry", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("only cancelled");
+      expect(hint(wrapper).exists()).toBe(false);
+    });
+
+    it("links to the new epic after creating the ticket", async () => {
+      vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, new_epic: "SPD-31", ticket: { ...board.value!.tickets[1]!, id: "SPD-30" } }));
+      vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-30" })));
+      const wrapper = await open();
+      await box(wrapper).setValue("Brand new");
+      await wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith("Title"))!.find("input").setValue("A title");
+      await wrapper.find(".new-ticket").trigger("submit");
+      await flushPromises();
+      expect(wrapper.find(".ticket .banner.info").text()).toContain("New epic ticket: SPD-31");
+      expect(wrapper.find(".ticket .banner.info a").attributes("href")).toContain("/ticket/SPD-31");
+      notices.delete("SPD-30");
+    });
+
+    it("keeps the link when the ticket's first ID was taken", async () => {
+      vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, new_epic: "SPD-32", id_taken: "SPD-29", ticket: { ...board.value!.tickets[1]!, id: "SPD-30" } }));
+      vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-30" })));
+      const wrapper = await open();
+      await box(wrapper).setValue("Brand new");
+      await wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith("Title"))!.find("input").setValue("A title");
+      await wrapper.find(".new-ticket").trigger("submit");
+      await flushPromises();
+      const banner = wrapper.find(".ticket .banner.warn");
+      expect(banner.text()).toContain("SPD-29 was taken");
+      expect(banner.find("a").text()).toBe("SPD-32");
+      notices.delete("SPD-30");
     });
 
     it("says when a label's epic is closed, and sends it", async () => {

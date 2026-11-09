@@ -228,14 +228,14 @@ func (w *Worktree) CommitFiles(paths []string, msg string) error {
 	return err
 }
 
-// CommitNew commits path, a file git doesn't track yet, and nothing else.
-// When the commit fails, the file is left untracked again.
-func (w *Worktree) CommitNew(path, msg string) error {
-	if _, err := Git(w.Dir, "add", "--", path); err != nil {
+// CommitNew commits paths, which may be files git doesn't track yet, and nothing
+// else, in one commit. When the commit fails, they're unstaged again.
+func (w *Worktree) CommitNew(paths []string, msg string) error {
+	if _, err := Git(w.Dir, append([]string{"add", "--"}, paths...)...); err != nil {
 		return err
 	}
-	if err := w.Commit(path, msg); err != nil {
-		_, _ = Git(w.Dir, "reset", "-q", "--", path)
+	if err := w.CommitFiles(paths, msg); err != nil {
+		_, _ = Git(w.Dir, append([]string{"reset", "-q", "--"}, paths...)...)
 		return err
 	}
 	return nil

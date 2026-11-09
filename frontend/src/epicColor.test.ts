@@ -5,7 +5,7 @@ import { testBoard, ticket } from "./testdata";
 describe("hashColor", () => {
   it("only depends on the text", () => {
     expect(hashColor("filters")).toBe(hashColor("filters"));
-    expect(hashColor("filters")).toBe("#2f9e7a");
+    expect(hashColor("filters")).toBe("#2f9e7a"); // color_test.go pins the same
     expect(hashColor("")).toBe(PALETTE[hashOfEmpty()]);
   });
 

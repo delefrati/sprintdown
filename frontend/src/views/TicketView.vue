@@ -13,7 +13,7 @@ import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
 import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
-import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, timeAgo } from "../tickets";
+import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, ticketPath, timeAgo } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -133,7 +133,7 @@ function tabKey(e: KeyboardEvent, i: number) {
     </FieldEditor>
     <ul v-if="notice" class="notices">
       <li :class="['banner', notice.kind]">
-        <span>{{ notice.text }}</span>
+        <span>{{ notice.text }}<template v-if="notice.link">{{ " " }}<RouterLink :to="ticketPath(notice.link)">{{ notice.link }}</RouterLink></template></span>
         <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
       </li>
     </ul>

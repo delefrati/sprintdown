@@ -7,7 +7,7 @@ import { computed, nextTick, ref, shallowRef } from "vue";
 import { inputText, saveInput, type EditField } from "../edits";
 import type { Notice } from "../moves";
 import { collaborators, loadCollaborators, loadedBoard, serverIndex } from "../store";
-import { epicHint, epicSuggestions, ownerSuggestions } from "../tickets";
+import { epicHint, epicSuggestions, isEpic as isEpicTicket, ownerSuggestions } from "../tickets";
 import type { Ticket } from "../types";
 
 const props = defineProps<{
@@ -49,7 +49,8 @@ const isNew = computed(() => {
   return isOwner.value && collaborators.value !== null && typed !== "" && !suggestions.value.includes(typed);
 });
 const hint = computed(() => {
-  if (isEpic.value) return epicHint(loadedBoard.value, text.value);
+  // An epic ticket's own epic field isn't work under a label, so it makes none.
+  if (isEpic.value) return isEpicTicket(props.ticket) ? "" : epicHint(loadedBoard.value, text.value);
   return isNew.value ? "New owner: no ticket, people list or collaborator has this handle." : "";
 });
 

@@ -11,19 +11,23 @@ import type { Place, PlaceAll, Problem, Ticket } from "./types";
 // Notice says how a ticket's move went wrong. A warning is a move that was
 // made but isn't pushed yet.
 export interface Notice {
-  kind: "error" | "warn";
+  kind: "error" | "warn" | "info";
   text: string;
+  // link is a ticket the notice points to, shown after the text.
+  link?: string;
 }
 
 // The server's answer to a move, an edit or a new ticket. ticket is the
 // ticket as it is now: after the change, or as someone else left it.
-// id_taken is set when a new ticket's first ID was taken meanwhile.
+// id_taken is set when a new ticket's first ID was taken meanwhile, and new_epic
+// when the change made an epic ticket.
 export interface ChangeAnswer {
   error?: string;
   ticket?: Ticket;
   commit?: string;
   problems?: Problem[];
   id_taken?: string;
+  new_epic?: string;
 }
 
 // Words say what a change is in its notices: failed, such as "Couldn't move
@@ -63,6 +67,10 @@ export async function sendChange(path: string, body: unknown, words: Words):
     await refreshBoard();
   } catch (err) {
     return notice({ kind: "error", text: `${words.failed}: the page couldn't show the answer: ${(err as Error).message}.` });
+  }
+  // Made by the way, so the page says so, with a link to it.
+  if (res.ok && answer?.new_epic && answer.ticket) {
+    notices.set(answer.ticket.id, { kind: "info", text: "New epic ticket:", link: answer.new_epic });
   }
   if (res.ok) return notice(null);
   const why = answer?.error || `the server answered ${res.status} ${res.statusText}`;

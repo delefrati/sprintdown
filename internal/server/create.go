@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -83,120 +84,264 @@ func (req *createRequest) check() error {
 
 // create runs a move's steps for a new ticket (see the design's "How the
 // server works"): pull, take the highest ID plus one, write the file, run the
-// checker, commit, push. When the push is rejected because the remote took
-// that ID meanwhile, it drops its commit and tries the next free ID. The
-// answer then says which ID was taken. Callers hold moveMu.
+// checker, commit, push. A label nothing has yet gets its epic ticket in the same
+// commit (see land). Callers hold moveMu.
 func (s *Server) create(wt *worktree.Worktree, req createRequest) (int, moveResponse) {
+	return s.land(wt, "", wt.Pull, func(st *state, loc *localView) (*landing, int, moveResponse) {
+		if st.cfg.IDPattern != "" {
+			code, res := fail(http.StatusUnprocessableEntity, "id_pattern is set, so sprintdown can't tell which ID comes next")
+			return nil, code, res
+		}
+		if loc != nil && loc.err != nil {
+			code, res := fail(http.StatusConflict, "can't tell which IDs your clone uses, so no ticket can be created: %v", loc.err)
+			return nil, code, res
+		}
+		ids := nextIDs(st, loc, 2)
+		data, err := render(ids[0], req)
+		if err != nil {
+			code, res := fail(http.StatusUnprocessableEntity, "%v", err)
+			return nil, code, res
+		}
+		l := &landing{
+			id: ids[0], files: []newFile{{ids[0], data}}, done: http.StatusCreated, trouble: "the ticket has problems",
+			msg: fmt.Sprintf("%s: new ticket %s", ids[0], strconv.Quote(strings.TrimSpace(req.Title))),
+		}
+		if label := strings.TrimSpace(req.Epic); needsEpic(st, loc, label, "") {
+			if err := l.addEpic(st, ids[1], label); err != nil {
+				code, res := fail(http.StatusUnprocessableEntity, "%v", err)
+				return nil, code, res
+			}
+		}
+		return l, 0, moveResponse{}
+	})
+}
+
+// newFile is a ticket file a change adds.
+type newFile struct {
+	id   string
+	data []byte
+}
+
+// landing is what one try at a change makes, in one commit: new ticket files, and
+// edits to files already there.
+type landing struct {
+	id    string // the ticket the answer is about
+	files []newFile
+	edits []fileEdit
+	msg   string
+	done  int // the status when it works
+	// trouble says what's wrong when the checker stops it.
+	trouble string
+	// epicID and epicTitle are set when it makes an epic ticket.
+	epicID, epicTitle string
+}
+
+// addEpic adds the epic ticket for label, and says so in the commit message.
+func (l *landing) addEpic(st *state, id, label string) error {
+	data, err := renderEpic(id, label, st.cfg.Statuses[0])
+	if err != nil {
+		return err
+	}
+	l.files = append(l.files, newFile{id, data})
+	l.epicID, l.epicTitle = id, label
+	l.msg += ", new epic " + id
+	return nil
+}
+
+// land takes a change that adds ticket files through a move's last steps: write,
+// check, commit, push. If any step stops it, everything goes back as it was. plan
+// works out what to make from each try's pull; with no landing it has answered
+// itself. When the push is rejected because the remote took an ID meanwhile, or
+// now has the epic ticket this would make, it drops its commit and plans again.
+// The answer says which ID was taken. Callers hold moveMu.
+func (s *Server) land(wt *worktree.Worktree, id string, pull func() error, plan func(*state, *localView) (*landing, int, moveResponse)) (int, moveResponse) {
 	first := ""
-	// The first try pulls. A try after a lost ID only rebases, since the
-	// rejected push's pull has just fetched.
-	pull := wt.Pull
 	for try := 0; try < createTries; try++ {
-		st, code, res := s.pullAndLoad(wt, "", pull)
+		st, code, res := s.pullAndLoad(wt, id, pull)
 		if st == nil {
 			return code, res
 		}
+		// A try after a lost ID only rebases, since the rejected push's pull
+		// has just fetched.
 		pull = wt.Rebase
-		if st.cfg.IDPattern != "" {
-			return fail(http.StatusUnprocessableEntity, "id_pattern is set, so sprintdown can't tell which ID comes next")
+		l, code, res := plan(st, s.local(st.cfg))
+		if l == nil {
+			return code, res
 		}
-		loc := s.local(st.cfg)
-		if loc != nil && loc.err != nil {
-			return fail(http.StatusConflict, "can't tell which IDs your clone uses, so no ticket can be created: %v", loc.err)
-		}
-		id := nextID(st, loc)
 		if first == "" {
-			first = id
+			first = l.id
 		}
-		rel := path.Join(st.cfg.TicketsDir, id+".md")
-		file := filepath.Join(st.cfg.Repo, filepath.FromSlash(rel))
-		data, err := render(id, req)
-		if err != nil {
-			return fail(http.StatusUnprocessableEntity, "%v", err)
+		taken := ""
+		if l.id != first {
+			taken = first
 		}
-		if _, err := os.Lstat(file); err == nil {
-			return fail(http.StatusConflict, "%s is there already, though no ticket has that ID", rel)
+		failed := func(code int, res moveResponse) (int, moveResponse) {
+			res.IDTaken = taken
+			return code, res
 		}
-		if err := os.WriteFile(file, data, 0o644); err != nil {
-			return fail(http.StatusInternalServerError, "%v", err)
-		}
-		undo := func() { _ = os.Remove(file) }
 
-		added, err := problemsAdded(st, rel)
+		var news, rels []string
+		for _, f := range l.files {
+			rels = append(rels, path.Join(st.cfg.TicketsDir, f.id+".md"))
+			news = append(news, filepath.Join(st.cfg.Repo, filepath.FromSlash(rels[len(rels)-1])))
+		}
+		removeNew := func() {
+			for _, f := range news {
+				_ = os.Remove(f)
+			}
+		}
+		for i, f := range l.files {
+			if _, err := os.Lstat(news[i]); err == nil {
+				for _, g := range news[:i] {
+					_ = os.Remove(g)
+				}
+				return fail(http.StatusConflict, "%s is there already, though no ticket has that ID", rels[i])
+			}
+			if err := os.WriteFile(news[i], f.data, 0o644); err != nil {
+				removeNew()
+				return fail(http.StatusInternalServerError, "%v", err)
+			}
+		}
+		edited, editedRels, restore, code, res := editFiles(st, l.edits)
+		undo := func() {
+			removeNew()
+			restore()
+		}
+		if code != 0 {
+			removeNew()
+			return code, res
+		}
+		rels = append(rels, editedRels...)
+
+		added, err := problemsAdded(st, rels...)
 		if err != nil {
 			undo()
 			return fail(http.StatusInternalServerError, "can't check the ticket: %v", err)
 		}
 		if len(added) > 0 {
 			undo()
-			code, res := fail(http.StatusUnprocessableEntity, "%s: the ticket has problems", id)
+			code, res := fail(http.StatusUnprocessableEntity, "%s: %s", l.id, l.trouble)
 			res.Problems = added
 			return code, res
 		}
-		if err := wt.CommitNew(file, fmt.Sprintf("%s: new ticket %s", id, strconv.Quote(strings.TrimSpace(req.Title)))); err != nil {
+		if err := wt.CommitNew(append(slices.Clone(news), edited...), l.msg); err != nil {
 			undo()
 			return fail(http.StatusBadGateway, "can't commit: %v", err)
 		}
-		taken := ""
-		if id != first {
-			taken = first
+
+		// drop takes back the commit, for the next try.
+		drop := func() (int, moveResponse, bool) {
+			if derr := wt.DropHead(); derr != nil {
+				code, res := fail(http.StatusInternalServerError, "%s was taken on the remote, and the commit can't be dropped: %v", l.id, derr)
+				return code, res, false
+			}
+			return 0, moveResponse{}, true
 		}
 		if st.cfg.NoPush {
 			head, _ := wt.Head()
-			return s.answer(id, http.StatusCreated, moveResponse{Commit: head, IDTaken: taken})
+			return s.answer(l.id, l.done, moveResponse{Commit: head, IDTaken: taken, NewEpic: l.epicID})
 		}
-		err = s.tryPush(wt)
-		if err != nil {
+		if err := s.tryPush(wt); err != nil {
 			perr := wt.Pull()
 			switch {
-			case errors.Is(perr, worktree.ErrConflict) && wt.RemoteHas(file):
-				// The remote has a file with this ID now: drop the commit
-				// and try the next ID.
-				if derr := wt.DropHead(); derr != nil {
-					return fail(http.StatusInternalServerError, "%s was taken on the remote, and the commit can't be dropped: %v", id, derr)
+			case errors.Is(perr, worktree.ErrConflict) && slices.ContainsFunc(news, wt.RemoteHas):
+				// The remote has a file with one of these IDs now: try the next.
+				if code, res, ok := drop(); !ok {
+					return code, res
 				}
 				continue
 			case errors.Is(perr, worktree.ErrConflict):
 				// Something else conflicts, such as a move not pushed
-				// earlier: keep it all, the new ticket too.
-				code, res := s.setAside(wt, id, http.StatusConflict, "moves that weren't pushed earlier conflict with the remote", nil)
-				res.IDTaken = taken
-				return code, res
+				// earlier: keep it all, the new tickets too.
+				return failed(s.setAside(wt, l.id, http.StatusConflict, "moves that weren't pushed earlier conflict with the remote", nil))
 			case perr != nil:
-				code, res := s.unpushed(wt, id, fmt.Errorf("%v\nthen can't pull: %v", err, perr))
-				res.IDTaken = taken
-				return code, res
+				return failed(s.unpushed(wt, l.id, fmt.Errorf("%v\nthen can't pull: %v", err, perr)))
 			}
-			// The rebase was clean, but the remote's changes may still clash
-			// with the ticket, as a ticket with this ID in another file.
+			// The rebase was clean, but the remote's changes may still clash, as
+			// a ticket with one of these IDs in another file, or the same epic.
 			now, rerr := s.refresh()
 			if rerr != nil {
-				code, res := s.unpushed(wt, id, rerr)
-				res.IDTaken = taken
-				return code, res
+				return failed(s.unpushed(wt, l.id, rerr))
 			}
-			if sameID(now, id) > 1 {
-				if derr := wt.DropHead(); derr != nil {
-					return fail(http.StatusInternalServerError, "%s was taken on the remote, and the commit can't be dropped: %v", id, derr)
+			if slices.ContainsFunc(l.files, func(f newFile) bool { return sameID(now, f.id) > 1 }) || epicsTitled(now, l.epicTitle) > 1 {
+				if code, res, ok := drop(); !ok {
+					return code, res
 				}
 				continue
 			}
-			if added := newProblems(st.problem, now.problem, rel); len(added) > 0 {
-				code, res := s.setAside(wt, id, http.StatusUnprocessableEntity,
-					fmt.Sprintf("%s: with the remote's changes, the ticket has problems", id), added)
-				res.IDTaken = taken
-				return code, res
+			if who := noLongerHolds(now, l.edits); who != "" {
+				return failed(s.setAside(wt, l.id, http.StatusConflict, fmt.Sprintf("%s changed on the remote during the edit", who), nil))
+			}
+			if added := newProblems(st.problem, now.problem, rels...); len(added) > 0 {
+				return failed(s.setAside(wt, l.id, http.StatusUnprocessableEntity,
+					fmt.Sprintf("%s: with the remote's changes, %s", l.id, l.trouble), added))
 			}
 			if err := s.tryPush(wt); err != nil {
-				code, res := s.unpushed(wt, id, err)
-				res.IDTaken = taken
-				return code, res
+				return failed(s.unpushed(wt, l.id, err))
 			}
 		}
 		head, _ := wt.Head()
-		return s.answer(id, http.StatusCreated, moveResponse{Pushed: true, Commit: head, IDTaken: taken})
+		return s.answer(l.id, l.done, moveResponse{Pushed: true, Commit: head, IDTaken: taken, NewEpic: l.epicID})
 	}
 	return fail(http.StatusConflict, "others took %d IDs in a row on the remote; try again", createTries)
+}
+
+// needsEpic says whether setting a ticket's epic to label should make an epic
+// ticket: no epic ticket has that title, and no ticket but except, the one being
+// edited, carries it. A label already on other tickets stays a plain one. It goes
+// by the tickets as the board shows them, with the clone's changes. With id_pattern
+// set, sprintdown can't pick an ID, so the label is saved with no epic ticket.
+func needsEpic(st *state, loc *localView, label, except string) bool {
+	if label == "" || st.cfg.IDPattern != "" {
+		return false
+	}
+	for _, x := range loc.shown(st.board.Tickets) {
+		if x.IsEpic() {
+			if x.Title == label {
+				return false
+			}
+		} else if x.Epic == label && x.ID != except {
+			return false
+		}
+	}
+	return true
+}
+
+// epicsTitled counts the epic tickets with this title.
+func epicsTitled(st *state, title string) int {
+	n := 0
+	for i := range st.board.Tickets {
+		if t := &st.board.Tickets[i]; t.IsEpic() && t.Title == title {
+			n++
+		}
+	}
+	return n
+}
+
+// editWithNewEpic sets a ticket's epic to a label nothing has yet, and makes its
+// epic ticket in the same commit. If the epic ticket turns up on the remote first,
+// only the label is set. The caller has just pulled.
+func (s *Server) editWithNewEpic(wt *worktree.Worktree, id string, c change) (int, moveResponse) {
+	msg := fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))
+	label, _ := c.to.(string)
+	noPull := func() error { return nil }
+	return s.land(wt, id, noPull, func(st *state, loc *localView) (*landing, int, moveResponse) {
+		t, code, res := s.changeable(st, id, c)
+		if t == nil {
+			return nil, code, res
+		}
+		edits := []fileEdit{{t, []fieldChange{{c.field, c.to}}}}
+		if !needsEpic(st, loc, label, id) {
+			code, res := s.apply(wt, st, id, c.noun, msg, edits)
+			return nil, code, res
+		}
+		l := &landing{id: id, edits: edits, msg: msg, done: http.StatusOK, trouble: "the edit would break the ticket"}
+		if err := l.addEpic(st, nextIDs(st, loc, 1)[0], label); err != nil {
+			code, res := fail(http.StatusUnprocessableEntity, "%v", err)
+			return nil, code, res
+		}
+		return l, 0, moveResponse{}
+	})
 }
 
 // sameID counts the tickets with this ID.
@@ -210,12 +355,13 @@ func sameID(st *state, id string) int {
 	return n
 }
 
-// nextID is the highest ticket number plus one, with the ID prefix: of the
+// nextIDs are the next n free IDs: from the highest ticket number plus one, with
+// the ID prefix: of the
 // board's tickets, by ID, of every file in the tickets dir, by name, even
 // one that isn't a ticket, and of the files the user's clone has that aren't
 // pushed, so a ticket created here doesn't take an ID the user's own new
 // ticket has.
-func nextID(st *state, loc *localView) string {
+func nextIDs(st *state, loc *localView, n int) []string {
 	prefix := st.cfg.IDPrefix + "-"
 	high := 0
 	see := func(id string) {
@@ -238,7 +384,26 @@ func nextID(st *state, loc *localView) string {
 			}
 		}
 	}
-	return prefix + strconv.Itoa(high+1)
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = prefix + strconv.Itoa(high+1+i)
+	}
+	return ids
+}
+
+// renderEpic writes a new epic ticket's file: no body, in the backlog, with the
+// color the page already shows for the label, so its pill doesn't change.
+func renderEpic(id, title, status string) ([]byte, error) {
+	data := []byte("---\nid: " + id + "\ntitle: \"\"\n---\n")
+	for _, f := range [][2]string{
+		{"title", title}, {"status", status}, {"sprint", tickets.Backlog}, {"type", "epic"}, {"color", tickets.EpicColor(title)},
+	} {
+		var err error
+		if data, err = tickets.EditField(data, f[0], f[1]); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
 }
 
 // render writes a new ticket file in the design's format: the fields in their

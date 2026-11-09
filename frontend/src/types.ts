@@ -157,6 +157,8 @@ export interface Board {
   // What the user's clone has that isn't pushed yet. Missing while moves
   // are off, since the board then reads the clone itself.
   local?: Local;
+  // ids_by_hand says id_pattern is set, so sprintdown can't pick a new ticket's ID.
+  ids_by_hand?: boolean;
   // read_only says why moves are off, when they are.
   read_only?: string;
   // The avatar_url setting: a URL template for owners' pictures, with

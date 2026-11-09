@@ -66,7 +66,7 @@ func TestEditEachField(t *testing.T) {
 		{"add owner", "owner", nil, "alice", "", "owner: alice\n", "SPD-3: owner none → alice"},
 		{"points", "points", 2, 3.5, "points: 2\n", "points: 3.5\n", "SPD-3: points 2 → 3.5"},
 		{"remove points", "points", 2, nil, "points: 2\n", "", "SPD-3: points 2 → none"},
-		{"add epic", "epic", nil, "filters", "", "epic: filters\n", "SPD-3: epic none → filters"},
+		{"add epic", "epic", nil, "filters", "", "epic: filters\n", "SPD-3: epic none → filters, new epic SPD-4"},
 		{"depends_on", "depends_on", []string{"SPD-1"}, []string{"SPD-1", "SPD-2"},
 			"depends_on: [SPD-1]\n", "depends_on: [SPD-1, SPD-2]\n", "SPD-3: depends_on [SPD-1] → [SPD-1, SPD-2]"},
 		{"clear depends_on", "depends_on", []string{"SPD-1"}, []string{}, "depends_on: [SPD-1]\n", "", "SPD-3: depends_on [SPD-1] → none"},

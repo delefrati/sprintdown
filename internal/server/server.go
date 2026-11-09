@@ -389,6 +389,8 @@ type boardJSON struct {
 	// Local is what the user's clone has that isn't pushed yet. It's nil
 	// while moves are off, since the board then reads the clone itself.
 	Local *localJSON `json:"local,omitempty"`
+	// IDsByHand says id_pattern is set, so sprintdown can't pick a new ticket's ID.
+	IDsByHand bool `json:"ids_by_hand,omitempty"`
 	// ReadOnly says why moves are off, when they are.
 	ReadOnly string `json:"read_only,omitempty"`
 	// AvatarURL is the avatar_url setting: a URL template for owners'
@@ -511,6 +513,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		CancelledStatuses: st.cfg.CancelledStatuses,
 		AvatarURL:         st.cfg.AvatarURL,
 		People:            st.cfg.People,
+		IDsByHand:         st.cfg.IDPattern != "",
 		CurrentSprint:     tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:           []sprintJSON{},
 		Tickets:           []ticketJSON{},

@@ -60,7 +60,11 @@ async function submit() {
       return;
     }
     if (notice) notices.set(id, notice);
-    else if (answer.id_taken) notices.set(id, { kind: "warn", text: `${answer.id_taken} was taken on the remote meanwhile, so this ticket is ${id}.` });
+    else if (answer.id_taken) {
+      // It keeps the new epic's link, if there is one.
+      const made = notices.get(id);
+      notices.set(id, { ...made, kind: "warn", text: `${answer.id_taken} was taken on the remote meanwhile, so this ticket is ${id}.` + (made ? " " + made.text : "") });
+    }
     await router.push(ticketPath(id));
   } finally {
     busy.value = false;
