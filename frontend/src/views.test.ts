@@ -1426,7 +1426,7 @@ describe("charts page", () => {
     answering(() => answer(304));
     await poll((b) => { b.name = "renamed"; });
     expect(historyCalls()).toHaveLength(2);
-    expect(historyCalls()[1]![1]).toEqual({ headers: { "If-None-Match": '"h1"' } });
+    expect(historyCalls()[1]![1]).toEqual({ headers: { "If-None-Match": '"h1"' }, cache: "no-store" });
     expect(wrapper.findAll("figure.chart")).toHaveLength(3);
   });
 

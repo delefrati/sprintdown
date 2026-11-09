@@ -13,11 +13,22 @@ describe("boardFetcher", () => {
     const fetchBoard = boardFetcher(get);
     await fetchBoard();
     expect(board.value?.name).toBe("demo");
-    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: {} });
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: {}, cache: "no-store" });
     const loaded = board.value;
     await fetchBoard();
-    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' } });
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' }, cache: "no-store" });
     expect(board.value).toBe(loaded);
+  });
+
+  // A browser can line up a second request for a URL behind one in flight, and the
+  // long-poll is held for up to 25 s, so a change that leaves the board as it was
+  // would wait that long to say why.
+  it("keeps every request out of the browser's cache, held or not", async () => {
+    const get = vi.fn().mockImplementation(async () => answer(304));
+    const fetchBoard = boardFetcher(get);
+    await fetchBoard();
+    await fetchBoard(25);
+    for (const [, init] of get.mock.calls) expect(init.cache).toBe("no-store");
   });
 
   it("asks for the new URL on a wrong token, and keeps the last board", async () => {
@@ -66,7 +77,7 @@ describe("boardFetcher", () => {
     slow.resolve(answer(200, testBoard(), { ETag: '"v1"' }));
     await first;
     await fetchBoard();
-    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v2"' } });
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v2"' }, cache: "no-store" });
   });
 
   it("drops an error that comes after a newer answer", async () => {
@@ -104,9 +115,9 @@ describe("startPolling", () => {
     // a few milliseconds, where a failed one waits RETRY_MS.
     for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1);
     expect(get.mock.calls.map((c) => c[1])).toEqual([
-      { headers: {} },
-      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" } },
-      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" } },
+      { headers: {}, cache: "no-store" },
+      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" }, cache: "no-store" },
+      { headers: { "If-None-Match": '"v1"', Prefer: "wait=25" }, cache: "no-store" },
     ]);
   });
 
@@ -127,6 +138,6 @@ describe("startPolling", () => {
     const fetchBoard = boardFetcher(get);
     await fetchBoard();
     await fetchBoard();
-    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' } });
+    expect(get).toHaveBeenLastCalledWith("/api/board", { headers: { "If-None-Match": '"v1"' }, cache: "no-store" });
   });
 });

@@ -103,7 +103,10 @@ export function conditionalGet<T>(path: string, get: typeof api = api): (wait?: 
     const headers: Record<string, string> = etag ? { "If-None-Match": etag } : {};
     if (etag && wait > 0) headers.Prefer = "wait=" + wait;
     try {
-      res = await get(path, { headers });
+      // Without no-store the browser can line a request up behind the held one
+      // for the same URL, for up to 20 s when the board doesn't change. The ETag
+      // is sent by hand above, so a 304 still works.
+      res = await get(path, { headers, cache: "no-store" });
     } catch {
       return [{ error: "Can't reach the sprintdown server." }, ""];
     }

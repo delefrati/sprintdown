@@ -39,7 +39,7 @@ describe("moveTicket", () => {
 
     reply.resolve(answer(200, { commit: "abc", pushed: true }));
     await moving;
-    expect(api).toHaveBeenCalledWith("/api/board", { headers: {} });
+    expect(api).toHaveBeenCalledWith("/api/board", { headers: {}, cache: "no-store" });
     expect(pending.size).toBe(0);
     expect(board.value!.tickets.find((t) => t.id === "SPD-1")!.sprint).toBe("backlog");
     expect(notices.size).toBe(0);
