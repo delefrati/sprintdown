@@ -7,6 +7,8 @@
 // the old one until it moved, and in the new one after. A cancelled ticket is
 // in no epic, and nothing waits on it. An epic ticket isn't one of an epic's
 // tickets, or one of those without an epic: it's what backs its epic, by title.
+// A ticket counts as in an epic under any title its epic ticket has had, so a
+// rename doesn't start the epic's history over, or leave the old name as an epic.
 import { series, type Point } from "./charts";
 import { cancelledFields, doneFields, epicFields, inEpic, latestFields, pointsOf, timelines, type Range } from "./history";
 import { byID, points, waitingOn } from "./tickets";
@@ -41,6 +43,31 @@ export interface Epic {
   sprints: string[];
 }
 
+// epicAliases maps each title an epic ticket used to have to the one it has now,
+// from its history. A title another epic ticket has now isn't an old name any more.
+export function epicAliases(h: History): Map<string, string> {
+  const current = new Set<string>();
+  const was: [string, string][] = [];
+  for (const tl of timelines(h)) {
+    const now = latestFields(tl);
+    if (!epicFields(now)) continue;
+    const title = String(now!.title ?? "");
+    current.add(title);
+    for (const e of tl.events) {
+      const old = epicFields(e.fields) ? String(e.fields!.title ?? "") : "";
+      if (old && old !== title) was.push([old, title]);
+    }
+  }
+  return new Map(was.filter(([old]) => !current.has(old)));
+}
+
+// epicLabels is every label that means this epic.
+function epicLabels(h: History, epic: string): Set<string> {
+  const labels = new Set([epic]);
+  for (const [old, title] of epicAliases(h)) if (title === epic) labels.add(old);
+  return labels;
+}
+
 // epics is every epic, by name, with the tickets without one last: each label a
 // ticket carries, and each epic ticket even with no tickets yet. Tickets are as
 // last committed, and deleted ones are left out.
@@ -56,6 +83,7 @@ export function epics(b: Board, h: History): Epic[] {
     if (!statusOf.has(t.id)) statusOf.set(t.id, String(t.f.status ?? ""));
   }
 
+  const aliases = epicAliases(h);
   const groups = new Map<string, EpicTicket[]>();
   const backing = new Map<string, NonNullable<Epic["ticket"]>>();
   for (const { id, path, f } of now.sort(byID)) {
@@ -69,7 +97,8 @@ export function epics(b: Board, h: History): Epic[] {
     if (cancelledFields(b, f)) continue;
     const done = doneFields(b, f);
     const deps = Array.isArray(f.depends_on) ? f.depends_on.map(String) : [];
-    const name = String(f.epic ?? "");
+    const label = String(f.epic ?? "");
+    const name = aliases.get(label) ?? label;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name)!.push({
       id, path, done,
@@ -103,13 +132,15 @@ export function epics(b: Board, h: History): Epic[] {
 // ticket was in it to now. It's null for an epic no ticket was ever in.
 export function epicRange(h: History, epic: string, now: number): Range | null {
   let from = Infinity;
+  const labels = epicLabels(h, epic);
   for (const tl of timelines(h)) {
-    for (const e of tl.events) if (inEpic(e.fields, epic) && e.time < from) from = e.time;
+    for (const e of tl.events) if (inEpic(e.fields, labels) && e.time < from) from = e.time;
   }
   return from === Infinity ? null : { from: Math.min(from, now), to: now };
 }
 
 // epicSeries is the epic's points and points done over r, for its burn-up.
 export function epicSeries(b: Board, h: History, epic: string, r: Range): Point[] {
-  return series(b, h, (f) => inEpic(f, epic) && !cancelledFields(b, f), r);
+  const labels = epicLabels(h, epic);
+  return series(b, h, (f) => inEpic(f, labels) && !cancelledFields(b, f), r);
 }

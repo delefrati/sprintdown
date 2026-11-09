@@ -354,6 +354,10 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 	if t == nil {
 		return code, res
 	}
+	// Tickets match an epic by its title, so a rename takes them along.
+	if c.noun == "edit" && c.field == "title" && t.IsEpic() && c.from != nil && c.to != nil {
+		return s.renameEpic(wt, st, t, c)
+	}
 	// Typing a label nothing has yet makes its epic ticket too.
 	if label, _ := c.to.(string); c.noun == "edit" && c.field == "epic" && !t.IsEpic() && needsEpic(st, s.local(st.cfg), label, id) {
 		return s.editWithNewEpic(wt, id, c)

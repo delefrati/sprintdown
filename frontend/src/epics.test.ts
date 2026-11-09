@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { epicRange, epics, epicSeries } from "./epics";
+import { epicAliases, epicRange, epics, epicSeries } from "./epics";
 import { historyTicket as ticket, localTime as at, testBoard } from "./testdata";
 import type { History } from "./types";
 
@@ -136,5 +136,66 @@ describe("epic tickets", () => {
     const h = withEpics(ticket("SPD-20", [at(2, 9), epicTicket("todo", "payments", "1", { epic: "filters" })]));
     const r = { from: at(2), to: at(5) };
     expect(epicSeries(testBoard(), h, "filters", r)).toEqual(epicSeries(testBoard(), history(), "filters", r));
+  });
+});
+
+// SPD-20 is an epic renamed from "billing" to "payments" on the 4th, when its
+// tickets' labels changed too, in one commit. SPD-40 still has the old label.
+describe("renaming an epic", () => {
+  const epic = (title: string, status = "todo") => ({ title, status, sprint: "backlog", type: "epic" });
+  const work = (status: string, label: string, points: number) => ({ title: "T", status, sprint: "1", points, epic: label });
+  const renamed = (): History => ({
+    head: "abc",
+    tickets: [
+      ticket("SPD-20", [at(2, 9), epic("billing")], [at(4, 9), epic("payments")]),
+      ticket("SPD-30", [at(2, 9), work("todo", "billing", 2)], [at(3, 9), work("done", "billing", 2)], [at(4, 9), work("done", "payments", 2)]),
+      ticket("SPD-31", [at(3, 9), work("todo", "billing", 3)], [at(4, 9), work("todo", "payments", 3)]),
+      ticket("SPD-40", [at(2, 9), work("todo", "billing", 5)]),
+    ],
+  });
+  const range = { from: at(2), to: at(5) };
+
+  it("knows the old titles", () => {
+    expect([...epicAliases(renamed())]).toEqual([["billing", "payments"]]);
+  });
+
+  it("follows several renames to the title now", () => {
+    const h: History = { head: "x", tickets: [ticket("SPD-20", [at(2, 9), epic("a")], [at(3, 9), epic("b")], [at(4, 9), epic("c")])] };
+    expect(new Map(epicAliases(h))).toEqual(new Map([["a", "c"], ["b", "c"]]));
+  });
+
+  it("has no entry for the old name, and counts its tickets under the new one", () => {
+    const all = epics(testBoard(), renamed());
+    expect(all.map((e) => e.name)).toEqual(["payments"]);
+    expect(all[0]!.tickets.map((t) => t.id)).toEqual(["SPD-30", "SPD-31", "SPD-40"]);
+    expect(all[0]!.ticket!.id).toBe("SPD-20");
+  });
+
+  it("runs the burn-up across the rename", () => {
+    const h = renamed();
+    expect(epicRange(h, "payments", at(5))!.from).toBe(at(2, 9));
+    const points = epicSeries(testBoard(), h, "payments", range);
+    expect(points.find((p) => p.time === at(2, 9))).toMatchObject({ scope: 7, done: 0 });
+    // At the rename nothing drops: the tickets are in the epic before and after.
+    expect(points.filter((p) => p.time >= at(3, 9)).map((p) => [p.scope, p.done])).toEqual(points.filter((p) => p.time >= at(3, 9)).map(() => [10, 2]));
+  });
+
+  it("doesn't take an old name that another epic has now", () => {
+    const h: History = {
+      head: "x",
+      tickets: [
+        ticket("SPD-20", [at(2, 9), epic("billing")], [at(3, 9), epic("payments")]),
+        ticket("SPD-21", [at(4, 9), epic("billing")]),
+        ticket("SPD-30", [at(5, 9), work("todo", "billing", 1)]),
+      ],
+    };
+    const all = epics(testBoard(), h);
+    expect(all.find((e) => e.name === "billing")!.tickets.map((t) => t.id)).toEqual(["SPD-30"]);
+    expect(all.find((e) => e.name === "payments")!.tickets).toEqual([]);
+  });
+
+  it("drops a deleted epic's old names", () => {
+    const h: History = { head: "x", tickets: [ticket("SPD-20", [at(2, 9), epic("a")], [at(3, 9), epic("b")], [at(4, 9), null])] };
+    expect(epicAliases(h).size).toBe(0);
   });
 });

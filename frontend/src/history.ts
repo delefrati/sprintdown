@@ -99,7 +99,8 @@ export function eventAt(tl: Timeline, at: number): Timeline["events"][number] | 
 // in an epic, wherever it says it is.
 export const epicFields = (f: Fields | null) => !!f && f.type === "epic";
 export const inSprint = (f: Fields | null, sprint: string) => !!f && !epicFields(f) && String(f.sprint ?? "") === sprint;
-export const inEpic = (f: Fields | null, epic: string) => !!f && !epicFields(f) && String(f.epic ?? "") === epic;
+// inEpic says the ticket then carried one of labels, an epic's titles over time.
+export const inEpic = (f: Fields | null, labels: Set<string>) => !!f && !epicFields(f) && labels.has(String(f.epic ?? ""));
 export const doneFields = (b: Board, f: Fields | null) => !!f && isDone(b, String(f.status ?? ""));
 export const cancelledFields = (b: Board, f: Fields | null) => !!f && isCancelled(b, String(f.status ?? ""));
 export const pointsOf = (f: Fields | null) => (f && typeof f.points === "number" ? f.points : 0);

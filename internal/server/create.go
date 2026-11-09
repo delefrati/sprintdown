@@ -344,6 +344,60 @@ func (s *Server) editWithNewEpic(wt *worktree.Worktree, id string, c change) (in
 	})
 }
 
+// renameEpic changes an epic ticket's title and the epic line of every ticket with
+// the old label, done and cancelled ones too, all in one commit, or nothing. st is
+// what the first steps loaded. Callers hold moveMu.
+func (s *Server) renameEpic(wt *worktree.Worktree, st *state, epic *tickets.Ticket, c change) (int, moveResponse) {
+	old, _ := c.from.(string)
+	title, _ := c.to.(string)
+	loc := s.local(st.cfg)
+
+	own := []fieldChange{{"title", title}}
+	var edits []fileEdit
+	var lines []string
+	for i := range st.board.Tickets {
+		t := &st.board.Tickets[i]
+		if t.Epic != old {
+			continue
+		}
+		if t.Path == epic.Path {
+			own = append(own, fieldChange{"epic", title})
+			continue
+		}
+		if why := loc.differs(t); why != "" {
+			return fail(http.StatusConflict, "can't rename the epic: %s", why)
+		}
+		edits = append(edits, fileEdit{t, []fieldChange{{"epic", title}}})
+		lines = append(lines, fmt.Sprintf("%s: epic %s → %s", t.ID, plain(old), plain(title)))
+	}
+	edits = append([]fileEdit{{epic, own}}, edits...)
+
+	// What the clone has counts too, as a ticket only there that has either label.
+	titled := false
+	var carrying []string
+	for _, x := range loc.shown(st.board.Tickets) {
+		switch {
+		case x.Epic == old && x.marked() && x.Path != epic.Path:
+			return fail(http.StatusConflict, "can't rename the epic: %s has the label and is changed in your clone, not pushed yet", x.ID)
+		case x.IsEpic():
+			titled = titled || (x.Title == title && x.Path != epic.Path)
+		case x.Epic == title:
+			carrying = append(carrying, x.ID)
+		}
+	}
+	// With an epic ticket of that title, the checker stops it below.
+	if !titled && len(carrying) > 0 {
+		return fail(http.StatusConflict, "can't rename the epic: %s already carrying the label %s, so a rename would merge them in",
+			strings.Join(carrying, ", ")+map[bool]string{true: " is", false: " are"}[len(carrying) == 1], strconv.Quote(title))
+	}
+
+	msg := fmt.Sprintf("%s: rename epic %s → %s", epic.ID, strconv.Quote(old), strconv.Quote(title))
+	if len(lines) > 0 {
+		msg += "\n\n" + strings.Join(lines, "\n")
+	}
+	return s.apply(wt, st, epic.ID, "rename", msg, edits)
+}
+
 // sameID counts the tickets with this ID.
 func sameID(st *state, id string) int {
 	n := 0

@@ -306,3 +306,134 @@ func TestATicketChangedInTheCloneCantTakeANewEpic(t *testing.T) {
 		t.Errorf("it committed: %s", got)
 	}
 }
+
+// renameBoard has the epic SPD-4, "billing", and a ticket with its label in each
+// status, including done and cancelled.
+func renameBoard(t *testing.T) *moveEnv {
+	t.Helper()
+	e := setupEpic(t, "")
+	testrepo.PushFrom(t, e.bare, "tickets/SPD-4.md", "---\nid: SPD-4\ntitle: \"billing\"\nstatus: todo\nsprint: backlog\ntype: epic\n---\n", "elsewhere: the epic")
+	for _, tk := range []testrepo.Ticket{
+		carrier("SPD-5", "todo", "billing"), carrier("SPD-6", "review", "billing"), carrier("SPD-7", "done", "billing"),
+		carrier("SPD-8", "cancelled", "billing"), carrier("SPD-9", "todo", "other"),
+	} {
+		e.pushFromElsewhere(t, tk)
+	}
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func carrier(id, status, label string) testrepo.Ticket {
+	tk := ticket(id, status, "1")
+	tk.Epic = label
+	return tk
+}
+
+// snapshot is every ticket file on the remote.
+func (e *moveEnv) snapshot(t *testing.T) string {
+	t.Helper()
+	return testrepo.Git(t, e.bare, "rev-parse", "main:tickets")
+}
+
+func TestRenamingAnEpicRenamesItOnEveryTicket(t *testing.T) {
+	e := renameBoard(t)
+	code, res := e.edit(t, "SPD-4", "title", "billing", "payments")
+	if code != 200 || !res.Pushed {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	for _, id := range []string{"SPD-5", "SPD-6", "SPD-7", "SPD-8"} {
+		if got := e.remote(t, "tickets/"+id+".md"); !strings.Contains(got, "epic: payments") || strings.Contains(got, "billing") {
+			t.Errorf("%s:\n%s", id, got)
+		}
+	}
+	if got := e.remote(t, "tickets/SPD-9.md"); !strings.Contains(got, "epic: other") {
+		t.Errorf("SPD-9 changed:\n%s", got)
+	}
+	if got := e.remote(t, "tickets/SPD-4.md"); !strings.Contains(got, `title: "payments"`) {
+		t.Errorf("the epic:\n%s", got)
+	}
+	want := `SPD-4: rename epic "billing" → "payments"` + "\n\nSPD-5: epic billing → payments\nSPD-6: epic billing → payments\nSPD-7: epic billing → payments\nSPD-8: epic billing → payments"
+	if got := testrepo.Git(t, e.bare, "log", "-1", "--format=%B", "main"); strings.TrimSpace(got) != want {
+		t.Errorf("commit:\n%s\nwant:\n%s", got, want)
+	}
+	if got := e.commitFiles(t); got != "tickets/SPD-4.md tickets/SPD-5.md tickets/SPD-6.md tickets/SPD-7.md tickets/SPD-8.md" {
+		t.Errorf("the commit changes %s", got)
+	}
+}
+
+func TestRenamingAnEpicWithNoTickets(t *testing.T) {
+	e := setupEpic(t, "")
+	code, res := e.edit(t, "SPD-4", "title", "Filters", "Search")
+	if code != 200 {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	if got := testrepo.Git(t, e.bare, "log", "-1", "--format=%B", "main"); strings.TrimSpace(got) != `SPD-4: rename epic "Filters" → "Search"` {
+		t.Errorf("commit %q", got)
+	}
+}
+
+func TestATitleOnAnotherTicketRenamesNothing(t *testing.T) {
+	e := renameBoard(t)
+	code, res := e.edit(t, "SPD-5", "title", "Ticket SPD-5", "billing")
+	if code != 200 {
+		t.Fatalf("status %d: %+v", code, res)
+	}
+	if got := e.commitFiles(t); got != "tickets/SPD-5.md" {
+		t.Errorf("the commit changes %s", got)
+	}
+}
+
+func TestARenameIsRefusedChangingNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, e *moveEnv)
+		code  int
+		says  string
+	}{
+		{"a ticket with the label is changed in the clone", func(t *testing.T, e *moveEnv) {
+			e.user.Git("pull", "-q", "origin", "main")
+			e.user.Ticket(carrier("SPD-5", "review", "billing"))
+			e.user.Git("commit", "-qam", "SPD-5: not pushed")
+		}, 409, "SPD-5"},
+		{"a ticket only in the clone has the label", func(t *testing.T, e *moveEnv) {
+			e.user.Git("pull", "-q", "origin", "main")
+			touch(t, e.user, "tickets/SPD-20.md", carrier("SPD-20", "todo", "billing").Render())
+		}, 409, "SPD-20"},
+		{"a ticket's epic line can't be edited safely", func(t *testing.T, e *moveEnv) {
+			testrepo.PushFrom(t, e.bare, "tickets/SPD-5.md", "---\nid: SPD-5\ntitle: \"A\"\nstatus: todo\nsprint: 1\nepic: >-\n  billing\n---\n", "elsewhere: SPD-5")
+			if _, err := e.s.Pull(); err != nil {
+				t.Fatal(err)
+			}
+		}, 422, "tickets/SPD-5.md"},
+		{"another epic ticket has the new title", func(t *testing.T, e *moveEnv) {
+			e.pushEpic(t, "SPD-30", "payments", "todo")
+			if _, err := e.s.Pull(); err != nil {
+				t.Fatal(err)
+			}
+		}, 422, "SPD-4"},
+		{"tickets with no epic ticket carry the new label", func(t *testing.T, e *moveEnv) {
+			e.pushFromElsewhere(t, carrier("SPD-31", "todo", "payments"))
+			if _, err := e.s.Pull(); err != nil {
+				t.Fatal(err)
+			}
+		}, 409, "SPD-31"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := renameBoard(t)
+			tc.setup(t, e)
+			before := e.snapshot(t)
+			code, res := e.edit(t, "SPD-4", "title", "billing", "payments")
+			if code != tc.code || !strings.Contains(res.Error, tc.says) {
+				t.Errorf("status %d: %+v; want %d naming %s", code, res, tc.code, tc.says)
+			}
+			if got := e.snapshot(t); got != before {
+				t.Error("the remote changed")
+			}
+			if status := testrepo.Git(t, e.s.Worktree().Dir, "status", "--porcelain"); status != "" {
+				t.Errorf("the worktree isn't clean:\n%s", status)
+			}
+		})
+	}
+}

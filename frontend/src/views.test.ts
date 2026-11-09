@@ -2418,6 +2418,48 @@ describe("epic colors", () => {
   });
 });
 
+describe("renaming an epic", () => {
+  function renameBoard() {
+    const b = testBoard();
+    b.problems = [];
+    b.tickets = [
+      ticket({ id: "SPD-1", epic: "billing" }), ticket({ id: "SPD-2", epic: "billing", status: "done" }), ticket({ id: "SPD-3", epic: "billing", status: "cancelled" }),
+      ticket({ id: "SPD-4", epic: "other" }), ticket({ id: "SPD-20", title: "billing", sprint: "backlog", extra: { type: "epic" } }),
+    ];
+    return b;
+  }
+  const box = (w: VueWrapper) => w.find('input[aria-label="title"]');
+  const hint = (w: VueWrapper) => w.find(".field-hint");
+  async function open(page: NonNullable<Parameters<typeof ticketPage>[0]>) {
+    board.value = renameBoard();
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage(page)));
+    const { wrapper } = await show("/ticket/" + page.id);
+    await wrapper.find('button[aria-label="Edit title"]').trigger("click");
+    await flushPromises();
+    return wrapper;
+  }
+  const epicPage = { id: "SPD-20", title: "billing", sprint: "backlog", extra: { type: "epic" } };
+
+  it("says how many tickets a new title changes, counting done and cancelled", async () => {
+    const wrapper = await open(epicPage);
+    await box(wrapper).setValue("payments");
+    expect(hint(wrapper).text()).toBe("Saving also changes the epic label on 3 tickets.");
+  });
+
+  it("says nothing until the title differs", async () => {
+    const wrapper = await open(epicPage);
+    expect(hint(wrapper).exists()).toBe(false);
+    await box(wrapper).setValue("  ");
+    expect(hint(wrapper).exists()).toBe(false);
+  });
+
+  it("says nothing on a ticket that isn't an epic", async () => {
+    const wrapper = await open({ id: "SPD-1", title: "billing" });
+    await box(wrapper).setValue("payments");
+    expect(hint(wrapper).exists()).toBe(false);
+  });
+});
+
 describe("new ticket", () => {
   async function fill(wrapper: VueWrapper, fields: Record<string, string>) {
     for (const [label, value] of Object.entries(fields)) {

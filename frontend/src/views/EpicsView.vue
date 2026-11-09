@@ -11,7 +11,7 @@ import StatusTag from "../components/StatusTag.vue";
 import StepChart from "../components/StepChart.vue";
 import TicketLinks from "../components/TicketLinks.vue";
 import { burnupLines } from "../charts";
-import { epicRange, epics, epicSeries, type Epic } from "../epics";
+import { epicAliases, epicRange, epics, epicSeries, type Epic } from "../epics";
 import { historyBlocker } from "../sprintPage";
 import { loadedBoard as b, useHistory } from "../store";
 import { epicPath, points, sprintLabel, ticketCount, ticketPath } from "../tickets";
@@ -23,9 +23,13 @@ const { history, error, now } = useHistory();
 const all = computed(() => (history.value ? epics(b.value, history.value) : []));
 const waiting = computed(() => historyBlocker(history.value, error.value));
 
-// epic is the one in the URL, "" for the list. Choosing another opens it.
+// epic is the one in the URL, "" for the list, by its name now, as a link from
+// before a rename has the old one. Choosing another opens it.
 const epic = computed({
-  get: () => (typeof route.params.epic === "string" ? route.params.epic : ""),
+  get: () => {
+    const name = typeof route.params.epic === "string" ? route.params.epic : "";
+    return (history.value && epicAliases(history.value).get(name)) || name;
+  },
   set: (v: string) => router.push(epicPath(v)),
 });
 const range = computed(() => (history.value && epic.value ? epicRange(history.value, epic.value, now.value) : null));
