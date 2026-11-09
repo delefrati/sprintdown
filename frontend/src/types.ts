@@ -75,6 +75,23 @@ export interface Local {
   auto_push?: boolean;
   auto_push_why?: string;
   no_push?: boolean;
+  // set_aside is what's kept under refs/sprintdown/unpushed/, newest first,
+  // and set_aside_error why those refs can't be read.
+  set_aside?: SetAside[];
+  set_aside_error?: string;
+}
+
+// SetAside is a ref that keeps commits that no longer applied on the remote.
+export interface SetAside {
+  ref: string;
+  // commits are the subjects of the commits the remote's branch doesn't
+  // have, oldest first, and error why they can't be read.
+  commits?: string[];
+  error?: string;
+  // get_back and delete are commands, run in the clone, that apply the
+  // commits to the board's branch and push them, and that delete the ref.
+  get_back: string;
+  delete: string;
 }
 
 // Settings is what GET /api/settings answers: the settings in effect for this

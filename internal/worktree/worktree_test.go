@@ -366,6 +366,33 @@ func TestHungRemoteTimesOut(t *testing.T) {
 	}
 }
 
+func TestAsideRefsAreNewestFirstWithTheirCommitsOldestFirst(t *testing.T) {
+	user, _, cache := setup(t)
+	w := open(t, user.Dir, cache)
+	if refs, err := w.AsideRefs(); err != nil || len(refs) != 0 {
+		t.Fatalf("AsideRefs = %v, %v; want none", refs, err)
+	}
+	commitInWorktree(t, w, "SPD-1.md", "one\n")
+	commitInWorktree(t, w, "SPD-2.md", "two\n")
+	want := strings.Split(testrepo.Git(t, w.Dir, "log", "--reverse", "--format=%s", "origin/main..HEAD"), "\n")
+	head := testrepo.Git(t, w.Dir, "rev-parse", "HEAD")
+	older, newer := "refs/sprintdown/unpushed/20260101T000000Z-aaa", "refs/sprintdown/unpushed/20260102T000000Z-bbb"
+	user.Git("update-ref", older, head)
+	user.Git("update-ref", newer, head)
+
+	refs, err := w.AsideRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(refs, []AsideRef{{newer, head}, {older, head}}) {
+		t.Errorf("AsideRefs = %v", refs)
+	}
+	got, err := w.AsideCommits(newer)
+	if err != nil || !reflect.DeepEqual(got, want) || len(got) != 2 {
+		t.Errorf("AsideCommits = %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestSetAsideKeepsTheCommitsAndResetsToTheRemote(t *testing.T) {
 	user, bare, cache := setup(t)
 	w := open(t, user.Dir, cache)

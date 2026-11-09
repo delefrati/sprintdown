@@ -1531,6 +1531,49 @@ describe("banners", () => {
       "can't fetch origin: could not read from remote. Retrying…");
   });
 
+  describe("commits set aside", () => {
+    const local = { remote: "origin/main", branch: "main", other_branch: false };
+    const aside = {
+      ref: "refs/sprintdown/unpushed/20261109T120000Z-abc1234",
+      commits: ["SPD-1: status todo → done", "SPD-2: sprint 1 → 2"],
+      get_back: "git cherry-pick origin/main..abc",
+      delete: "git update-ref -d abc",
+    };
+
+    it("names the ref, its commits and the commands", async () => {
+      board.value = { ...testBoard(), local: { ...local, set_aside: [aside] } };
+      const { wrapper } = await show("/board");
+      const banner = wrapper.find(".banner.set-aside");
+      expect(banner.text()).toContain("no longer applied on origin/main");
+      expect(banner.text()).toContain(aside.ref);
+      expect(banner.findAll("ul ul li").map((li) => li.text())).toEqual(aside.commits);
+      expect(banner.findAll("code").map((c) => c.text())).toEqual(expect.arrayContaining([aside.get_back, aside.delete]));
+    });
+
+    it("goes away when the ref does", async () => {
+      board.value = { ...testBoard(), local: { ...local, set_aside: [aside] } };
+      const { wrapper } = await show("/board");
+      await poll((b) => { delete b.local!.set_aside; });
+      expect(wrapper.find(".banner.set-aside").exists()).toBe(false);
+    });
+
+    it("says when a ref's commits are all on the remote, or can't be read", async () => {
+      const none = { ...aside, commits: undefined };
+      const broken = { ...aside, ref: "refs/sprintdown/unpushed/x", commits: undefined, error: "bad ref" };
+      board.value = { ...testBoard(), local: { ...local, set_aside: [none, broken] } };
+      const { wrapper } = await show("/board");
+      const text = wrapper.find(".banner.set-aside").text();
+      expect(text).toContain("origin/main has all its commits now.");
+      expect(text).toContain("can't read its commits: bad ref.");
+    });
+
+    it("says when the refs can't be read", async () => {
+      board.value = { ...testBoard(), local: { ...local, set_aside_error: "git failed" } };
+      const { wrapper } = await show("/board");
+      expect(wrapper.find("#banners .banner.warn").text()).toBe("Can't tell whether commits were set aside: git failed.");
+    });
+  });
+
   it("shows Loading until the first board arrives", async () => {
     board.value = null;
     const { wrapper } = await show("/board");

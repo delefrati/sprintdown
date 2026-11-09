@@ -44,6 +44,11 @@ type localView struct {
 	// the clone has it.
 	changed map[string]localFile
 	err     error
+	// aside is what the refs that keep commits set aside hold, and asideErr
+	// why they can't be listed. They're read from git each time, so they
+	// cover every way commits get set aside, and last across restarts.
+	aside    []setAsideJSON
+	asideErr error
 }
 
 // localFile is a ticket file as the user's clone has it, and how the clone
@@ -80,10 +85,12 @@ func (s *Server) local(cfg *config.Config) *localView {
 	v.clone, v.err = wt.CloneState()
 	cloneCfg := *cfg
 	cloneCfg.Repo = wt.CloneDir()
-	v.print = fmt.Sprintf("%+v %v\n%s", v.clone, v.err, fingerprint(&cloneCfg))
+	refs, asideErr := wt.AsideRefs()
+	v.print = fmt.Sprintf("%+v %v\n%+v %v\n%s", v.clone, v.err, refs, asideErr, fingerprint(&cloneCfg))
 	if s.lastLocal != nil && s.lastLocal.print == v.print {
 		return s.lastLocal
 	}
+	v.aside, v.asideErr = v.readAside(wt, refs), asideErr
 	if v.err == nil {
 		v.sync.blocked = v.notSyncable()
 	}
@@ -108,6 +115,27 @@ func (s *Server) local(cfg *config.Config) *localView {
 	}
 	s.lastLocal = v
 	return v
+}
+
+// readAside reads what refs keep, with the commands to get it back. The
+// commands start by switching branch, as the clone may be on another one.
+func (v *localView) readAside(wt *worktree.Worktree, refs []worktree.AsideRef) []setAsideJSON {
+	var out []setAsideJSON
+	remote, branch := shellArg(v.remoteName), shellArg(v.branch)
+	for _, r := range refs {
+		a := setAsideJSON{
+			Ref: r.Name,
+			GetBack: "git switch " + branch + " && git pull --ff-only " + remote + " " + branch +
+				" && git cherry-pick " + shellArg(v.remote+".."+r.Name) + " && git push " + remote + " " + branch,
+			Delete: "git update-ref -d " + shellArg(r.Name),
+		}
+		var err error
+		if a.Commits, err = wt.AsideCommits(r.Name); err != nil {
+			a.Error = strings.TrimSuffix(err.Error(), ".")
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // readChanged reads the ticket files the clone changed, by path.
@@ -287,7 +315,10 @@ func (v *localView) json() *localJSON {
 	if v == nil {
 		return nil
 	}
-	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch()}
+	out := &localJSON{Remote: v.remote, Branch: v.clone.Branch, OtherBranch: v.err == nil && !v.onBranch(), SetAside: v.aside}
+	if v.asideErr != nil {
+		out.SetAsideError = strings.TrimSuffix(v.asideErr.Error(), ".")
+	}
 	if v.err != nil {
 		out.Error = strings.TrimSuffix(v.err.Error(), ".")
 		return out

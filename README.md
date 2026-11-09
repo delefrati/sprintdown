@@ -236,12 +236,10 @@ a ref named `refs/sprintdown/unpushed/<time>-<hash>`. sprintdown's worktree then
 remote's branch, so later pulls and moves work. Your own checkout isn't touched. The ref is in your
 clone's repo, it isn't pushed, and sprintdown never deletes it.
 
-Where you hear about it depends on when it happened:
-
-- **During a move:** the error on the board names the ref.
-- **On startup or a background pull:** only `serve`'s output names it, and the board shows nothing.
-  With `serve.sh`, that output is in `.cache/serve.log`, which starts over on each restart. The
-  first command below lists the refs either way.
+However it happened, on startup, in a background pull or during a move, every page shows a message
+for as long as the ref exists, including after a restart of `serve`. It gives the ref, the subjects
+of the commits the remote's branch doesn't have, and the commands to get them back. Delete the ref
+and the message goes away.
 
 There's no button to bring the commits back. To do it by hand in your clone, with your own remote,
 branch and ref in place of these:

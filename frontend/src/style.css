@@ -82,6 +82,7 @@ main { padding: 16px 20px 40px; }
 .banner.sync { background: var(--panel); border-color: var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .banner ul { margin: 6px 0 0; padding-left: 20px; }
 .banner summary { cursor: pointer; }
+.banner.set-aside code { overflow-wrap: anywhere; }
 main .banner { margin: 0 0 12px; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; }

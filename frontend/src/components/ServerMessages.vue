@@ -67,6 +67,29 @@ async function sync(commit: string) {
           </li>
         </ul>
       </div>
+      <div v-if="board.local?.set_aside_error" class="banner warn">
+        Can't tell whether commits were set aside: {{ board.local.set_aside_error }}.
+      </div>
+      <div v-if="board.local?.set_aside?.length" class="banner warn set-aside">
+        Moves that no longer applied on {{ board.local.remote }} were set aside, so the board doesn't show them.
+        They're kept in your clone until you delete them.
+        <ul>
+          <li v-for="a in board.local.set_aside" :key="a.ref">
+            <code>{{ a.ref }}</code>
+            <template v-if="a.error">: can't read its commits: {{ a.error }}.</template>
+            <template v-else-if="!a.commits?.length">: {{ board.local.remote }} has all its commits now.</template>
+            <ul v-else>
+              <li v-for="(c, i) in a.commits" :key="i">{{ c }}</li>
+            </ul>
+            <div>To get them back: <code>{{ a.get_back }}</code></div>
+            <div>Then, or to drop them: <code>{{ a.delete }}</code></div>
+          </li>
+        </ul>
+        <div>
+          If a commit conflicts, fix the file, run <code>git add</code> on it and
+          <code>git cherry-pick --continue</code>, then <code>git push</code>.
+        </div>
+      </div>
       <div v-if="board.local?.sync_commit && !syncsItself" class="banner sync">
         <button type="button" :disabled="syncing" @click="sync(board.local.sync_commit)">
           {{ syncing ? "Syncing…" : syncLabel(board.local) }}

@@ -433,6 +433,23 @@ type localJSON struct {
 	AutoPush    bool   `json:"auto_push"`
 	AutoPushWhy string `json:"auto_push_why,omitempty"`
 	NoPush      bool   `json:"no_push,omitempty"`
+	// SetAside is what's kept under refs/sprintdown/unpushed/, newest first,
+	// and SetAsideError why those refs can't be read.
+	SetAside      []setAsideJSON `json:"set_aside,omitempty"`
+	SetAsideError string         `json:"set_aside_error,omitempty"`
+}
+
+// setAsideJSON is a ref that keeps commits set aside.
+type setAsideJSON struct {
+	Ref string `json:"ref"`
+	// Commits are the subjects of the commits the remote's branch doesn't
+	// have, oldest first, and Error why they can't be read.
+	Commits []string `json:"commits,omitempty"`
+	Error   string   `json:"error,omitempty"`
+	// GetBack and Delete are commands, run in the clone, that apply the
+	// commits to the board's branch and push them, and that delete the ref.
+	GetBack string `json:"get_back"`
+	Delete  string `json:"delete"`
 }
 
 type sprintJSON struct {

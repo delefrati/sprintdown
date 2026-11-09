@@ -206,6 +206,38 @@ func (w *Worktree) SetAside() (string, error) {
 	return ref, nil
 }
 
+// AsideRef is a ref that keeps commits set aside (see SetAside).
+type AsideRef struct {
+	Name   string
+	Commit string
+}
+
+// AsideRefs lists the refs that keep commits set aside, newest first, as
+// their names start with the time. It runs no command that takes git's locks.
+func (w *Worktree) AsideRefs() ([]AsideRef, error) {
+	out, err := Git(w.clone, "--no-optional-locks", "for-each-ref", "--sort=-refname", "--format=%(refname) %(objectname)", "refs/sprintdown/unpushed")
+	if err != nil {
+		return nil, err
+	}
+	var refs []AsideRef
+	for line := range strings.Lines(out) {
+		if name, commit, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			refs = append(refs, AsideRef{Name: name, Commit: commit})
+		}
+	}
+	return refs, nil
+}
+
+// AsideCommits returns the subjects of the commits ref keeps that the
+// remote's branch, as last fetched, doesn't have, oldest first.
+func (w *Worktree) AsideCommits(ref string) ([]string, error) {
+	out, err := Git(w.clone, "--no-optional-locks", "log", "--reverse", "--format=%s", w.tracking()+".."+ref)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(out, "\n"), nil
+}
+
 // Unpushed returns how many commits the worktree has that the remote's
 // branch, as last fetched, doesn't.
 func (w *Worktree) Unpushed() (int, error) {
