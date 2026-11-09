@@ -107,10 +107,12 @@ The Sync button brings your clone level with the remote's branch, and its label 
 "Sync with origin/main: 2 in, 1 out". This and the Auto-pull and Auto-push switches below are the
 only things that touch your clone or send its commits: the button only when you click. If the clone is only behind it fast-forwards, if only ahead it pushes, and if both it
 rebases and then pushes. A pull moves the whole branch, so the page says how many files other than
-tickets come along. It never commits, stashes or resets. If your uncommitted edits get in the way,
-or a rebase hits a conflict, the clone stays as it was and the board says why. There's no button
-when the clone is on another branch, when a merge or rebase is in progress, or when a commit not
-pushed yet changes files outside the tickets folder. The board says which it is.
+tickets come along. It never commits, stashes or resets. If a rebase hits a conflict, the clone
+stays as it was and the board says why. There's no button when the clone is on another branch,
+when a merge or rebase is in progress, when a commit not pushed yet changes files outside the
+tickets folder, or when your uncommitted edits are in the way, as git would refuse: edits to files
+the pull would change, or, when it rebases, edits to any tracked file. The board says which it is,
+naming the files in the way, and the button comes back once they're committed or discarded.
 
 The Auto-pull switch on the Settings page keeps your clone up to date without a click. It's off until you
 turn it on, and it stays as you left it across restarts. While it's on and the page is open, your

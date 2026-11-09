@@ -86,7 +86,14 @@ func (s *Server) local(cfg *config.Config) *localView {
 	cloneCfg := *cfg
 	cloneCfg.Repo = wt.CloneDir()
 	refs, asideErr := wt.AsideRefs()
-	v.print = fmt.Sprintf("%+v %v\n%+v %v\n%s", v.clone, v.err, refs, asideErr, fingerprint(&cloneCfg))
+	// While the clone is behind or ahead, what Sync can do also depends on its
+	// uncommitted edits, anywhere in it (see syncable), so they're read too.
+	var status string
+	var statusErr error
+	if v.err == nil && v.clone.Head != v.clone.Tracking {
+		status, statusErr = wt.CloneStatus()
+	}
+	v.print = fmt.Sprintf("%+v %v\n%+v %v\n%s%q %v\n", v.clone, v.err, refs, asideErr, fingerprint(&cloneCfg), status, statusErr)
 	if s.lastLocal != nil && s.lastLocal.print == v.print {
 		return s.lastLocal
 	}
@@ -413,6 +420,11 @@ func syncable(wt *worktree.Worktree, c worktree.Clone, cfg *config.Config) (clon
 			return cloneSync{blocked: fmt.Sprintf("a commit not pushed yet also changes %s, outside %s", p, dir)}, nil
 		}
 	}
+	if in > 0 {
+		if why, err := inTheWay(wt, c, out > 0); err != nil || why != "" {
+			return cloneSync{blocked: why}, err
+		}
+	}
 	pulling, err := wt.UnpulledFiles(c)
 	if err != nil {
 		return cloneSync{}, err
@@ -424,6 +436,31 @@ func syncable(wt *worktree.Worktree, c worktree.Clone, cfg *config.Config) (clon
 		}
 	}
 	return cloneSync{commit: c.Head, in: in, out: out, other: other}, nil
+}
+
+// inTheWay says what uncommitted edits stop the sync of a clone that's behind:
+// those to files the pull would change, or, when it rebases, since the clone
+// is ahead too, those to any tracked file. It's "" when nothing's in the way.
+func inTheWay(wt *worktree.Worktree, c worktree.Clone, rebase bool) (string, error) {
+	if !rebase {
+		files, err := wt.InTheWayOfPull(c)
+		if err != nil || len(files) == 0 {
+			return "", err
+		}
+		return editsOverwritten(files), nil
+	}
+	files, err := wt.InTheWayOfRebase(c)
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	return "syncing rebases your clone, as it has commits not pushed yet, and git won't rebase over your uncommitted edits to " +
+		strings.Join(files, ", "), nil
+}
+
+// editsOverwritten says that a pull would overwrite the uncommitted edits to
+// files, which git refuses to do.
+func editsOverwritten(files []string) string {
+	return "your uncommitted edits to " + strings.Join(files, ", ") + " would be overwritten"
 }
 
 // outsideDir says whether p, relative to the tickets repo, is outside dir, a

@@ -114,7 +114,7 @@ func (s *Server) fastForward(wt *worktree.Worktree, cfg *config.Config) string {
 // error.
 func refusedWhy(wt *worktree.Worktree, v *localView, err error) string {
 	if files, ferr := wt.InTheWayOfPull(v.clone); ferr == nil && len(files) > 0 {
-		return "your uncommitted edits to " + strings.Join(files, ", ") + " would be overwritten"
+		return editsOverwritten(files)
 	}
 	return "can't pull into your clone: " + strings.TrimSuffix(err.Error(), ".")
 }

@@ -204,23 +204,110 @@ func TestSyncKeepsEditsThatArentInTheWay(t *testing.T) {
 	})
 }
 
-// git refuses for uncommitted edits in the way, and it must not stash them,
-// even when the user's settings say to.
-func TestSyncRefusedByUncommittedEditsChangesNothing(t *testing.T) {
+// readme puts a README.md outside the tickets dir in the user's clone, pushed
+// from elsewhere and pulled, so it's tracked and no commit to come changes it.
+func readme(t *testing.T, e *moveEnv) {
+	t.Helper()
+	testrepo.PushFrom(t, e.bare, "README.md", "about\n", "elsewhere: README")
+	e.user.Git("pull", "-q", "--ff-only")
+}
+
+// The board leaves out the button while uncommitted edits are in the way, and
+// says which files, as git would refuse. It offers it again once they're gone.
+func TestNoSyncButtonOverEditsInTheWay(t *testing.T) {
+	const pull = "your uncommitted edits to "
+	const rebase = "git won't rebase over your uncommitted edits to "
 	for _, tc := range []struct {
 		name string
-		make func(t *testing.T, e *moveEnv) (head, rel string)
+		// make makes the clone behind, or behind and ahead, and returns the
+		// file to edit and how to undo the edit.
+		make func(t *testing.T, e *moveEnv) (rel string, undo []string)
 		why  string
 	}{
-		{"a fast-forward over an edited file", func(t *testing.T, e *moveEnv) (string, string) {
+		{"a fast-forward over an edited file", func(t *testing.T, e *moveEnv) (string, []string) {
+			behind(t, e)
+			return "tickets/SPD-2.md", []string{"restore", "--", "tickets/SPD-2.md"}
+		}, pull + "tickets/SPD-2.md would be overwritten"},
+		{"a fast-forward over a staged edit", func(t *testing.T, e *moveEnv) (string, []string) {
+			behind(t, e)
+			return "tickets/SPD-2.md", []string{"restore", "--staged", "--worktree", "--", "tickets/SPD-2.md"}
+		}, pull + "tickets/SPD-2.md would be overwritten"},
+		{"a fast-forward over a new file", func(t *testing.T, e *moveEnv) (string, []string) {
+			testrepo.PushFrom(t, e.bare, "tickets/SPD-3.md", ticket("SPD-3", "todo", "1").Render(), "elsewhere: SPD-3")
+			if _, err := e.s.Pull(); err != nil {
+				t.Fatal(err)
+			}
+			return "tickets/SPD-3.md", []string{"clean", "-qf", "--", "tickets/SPD-3.md"}
+		}, pull + "tickets/SPD-3.md would be overwritten"},
+		{"a rebase over an edit the pull doesn't touch", func(t *testing.T, e *moveEnv) (string, []string) {
+			behind(t, e)
+			commitInClone(t, e)
+			return "tickets/sprints.yml", []string{"restore", "--", "tickets/sprints.yml"}
+		}, rebase + "tickets/sprints.yml"},
+		{"a rebase over an edit outside the tickets dir", func(t *testing.T, e *moveEnv) (string, []string) {
+			readme(t, e)
+			behind(t, e)
+			commitInClone(t, e)
+			return "README.md", []string{"restore", "--", "README.md"}
+		}, rebase + "README.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupMove(t, nil)
+			rel, undo := tc.make(t, e)
 			head := e.user.Git("rev-parse", "HEAD")
+			if l := board(t, e.ts).Local; l.SyncCommit != head || l.SyncBlocked != "" {
+				t.Fatalf("local %+v, want the button before the edit", l)
+			}
+			touch(t, e.user, rel, "edited, not committed\n")
+			if strings.Contains(tc.name, "staged") {
+				e.user.Git("add", "--", rel)
+			}
+			l := board(t, e.ts).Local
+			if l.SyncCommit != "" || !strings.Contains(l.SyncBlocked, tc.why) {
+				t.Fatalf("local %+v, want no button, because %q", l, tc.why)
+			}
+			if strings.Contains(tc.name, "rebase") && !strings.HasPrefix(l.SyncBlocked, "syncing rebases your clone") {
+				t.Errorf("doesn't say it's a rebase: %q", l.SyncBlocked)
+			}
+			e.user.Git(undo...)
+			if l := board(t, e.ts).Local; l.SyncCommit != head || l.SyncBlocked != "" {
+				t.Errorf("local %+v, want the button back once the edit is gone", l)
+			}
+		})
+	}
+}
+
+func TestSyncButtonOverEditsThatArentInTheWay(t *testing.T) {
+	e := setupMove(t, nil)
+	readme(t, e)
+	behind(t, e)
+	touch(t, e.user, "tickets/SPD-1.md", "edited, not committed\n")
+	touch(t, e.user, "README.md", "edited, not committed\n")
+	touch(t, e.user, "notes.txt", "new, not tracked\n")
+	head := e.user.Git("rev-parse", "HEAD")
+	if l := board(t, e.ts).Local; l.SyncCommit != head || l.SyncBlocked != "" {
+		t.Errorf("local %+v, want the button: a fast-forward only minds the files it changes", l)
+	}
+}
+
+// A page that read the clone before the edits still sends the commit it saw.
+// The server checks again, refuses, and must not stash, even when the user's
+// settings say to.
+func TestSyncFromAnOlderPageOverEditsChangesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(t *testing.T, e *moveEnv) (rel string)
+		why  string
+	}{
+		{"a fast-forward over an edited file", func(t *testing.T, e *moveEnv) string {
 			behind(t, e)
-			return head, "tickets/SPD-2.md"
-		}, "can't pull into your clone, so nothing changed"},
-		{"a rebase with any tracked file edited", func(t *testing.T, e *moveEnv) (string, string) {
+			return "tickets/SPD-2.md"
+		}, "can't sync from here: your uncommitted edits to tickets/SPD-2.md would be overwritten"},
+		{"a rebase with any tracked file edited", func(t *testing.T, e *moveEnv) string {
 			behind(t, e)
-			return commitInClone(t, e), "tickets/sprints.yml"
-		}, "can't rebase your clone, so nothing changed"},
+			commitInClone(t, e)
+			return "tickets/sprints.yml"
+		}, "can't sync from here: syncing rebases your clone"},
 	} {
 		for _, setting := range []string{"", "true"} {
 			name := tc.name
@@ -233,7 +320,11 @@ func TestSyncRefusedByUncommittedEditsChangesNothing(t *testing.T) {
 					e.user.Git("config", "rebase.autoStash", setting)
 					e.user.Git("config", "merge.autoStash", setting)
 				}
-				head, rel := tc.make(t, e)
+				rel := tc.make(t, e)
+				head := e.user.Git("rev-parse", "HEAD")
+				if l := board(t, e.ts).Local; l.SyncCommit != head {
+					t.Fatalf("local %+v, want the page to have the button", l)
+				}
 				const edit = "edited, not committed\n"
 				touch(t, e.user, rel, edit)
 				code, res := e.syncClone(t, head)

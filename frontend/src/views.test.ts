@@ -3119,6 +3119,17 @@ describe("the Sync button", () => {
     expect(wrapper.find("#banners").text()).toContain("Can't sync from here: your clone is on spike, not main.");
   });
 
+  // Auto-pull isn't pulling for that reason, so a button that git would refuse
+  // too would only contradict it (SPD-83).
+  it("names the files in the way, with no button, when Auto-pull can't pull either", async () => {
+    const why = "your uncommitted edits to tickets/SPD-2.md would be overwritten";
+    board.value = syncBoard({ sync_in: 1, sync_blocked: why, auto_pull: true, auto_pull_why: why });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find("#banners .sync button").exists()).toBe(false);
+    expect(wrapper.find("#banners").text()).toContain("Can't sync from here: " + why + ".");
+    expect(wrapper.find(".sync-reasons").text()).toContain("Not pulling: " + why + ".");
+  });
+
   it("offers nothing when the clone is level", async () => {
     board.value = syncBoard({});
     const { wrapper } = await show("/board/1");

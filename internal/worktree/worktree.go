@@ -467,20 +467,45 @@ func (w *Worktree) fromTop(paths []string) []string {
 // edits, staged or not, or that are new and not tracked. git refuses to pull over
 // those. Paths are relative to the tickets repo, with forward slashes.
 func (w *Worktree) InTheWayOfPull(c Clone) ([]string, error) {
+	return w.inTheWay(c, false)
+}
+
+// InTheWayOfRebase returns what stops a rebase onto the remote's branch: every
+// tracked file with uncommitted edits, staged or not, wherever it is in the
+// clone, since git refuses to rebase over any, and the new files git doesn't
+// track that the commits coming in would add. Paths are as InTheWayOfPull's.
+func (w *Worktree) InTheWayOfRebase(c Clone) ([]string, error) {
+	return w.inTheWay(c, true)
+}
+
+// inTheWay returns the files with uncommitted edits among those a pull would
+// change, or wherever they are with anyEdit, and the new untracked files among
+// those it would change.
+func (w *Worktree) inTheWay(c Clone, anyEdit bool) ([]string, error) {
 	pulling, err := w.UnpulledFiles(c)
 	if err != nil || len(pulling) == 0 {
 		return nil, err
 	}
-	among := func(args ...string) ([]string, error) {
-		args = append(append([]string{"--no-optional-locks", "--literal-pathspecs"}, args...), "--")
-		out, err := Git(w.clone, append(args, pulling...)...)
+	// git runs args on the paths in among, or on the whole repo when among is
+	// nil: then git diff covers the whole repo, not only the tickets repo it
+	// runs in. Either way it names files from the top, as fromTop expects.
+	git := func(among []string, args ...string) ([]string, error) {
+		args = append([]string{"--no-optional-locks", "--literal-pathspecs"}, args...)
+		if among != nil {
+			args = append(append(args, "--"), among...)
+		}
+		out, err := Git(w.clone, args...)
 		return names(out), err
 	}
-	edited, err := among("diff", "--name-only", "--no-renames", "-z", "HEAD")
+	editsAmong := pulling
+	if anyEdit {
+		editsAmong = nil
+	}
+	edited, err := git(editsAmong, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	added, err := among("ls-files", "--full-name", "--others", "--exclude-standard", "-z")
+	added, err := git(pulling, "ls-files", "--full-name", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
