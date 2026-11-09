@@ -134,11 +134,17 @@ When the ticket's "Done when" is met:
      ones ahead of the branch's upstream, or not on the remote when it has none, with their
      diff. The push sends them too.
    With none of either, say nothing about them.
+
+   **Landing order:** with more than one code repo to land, give the order they'll land in,
+   with the diff. It's the order a rule in the tickets repo's `CLAUDE.md` sets, such as a
+   server before the page that calls it, and without one, the order of the list of code repos
+   from step 1. The ticket's `<ID>: done` comes last, whatever the order.
 3. **Wait for the user's go-ahead before these commits and pushes.** A go-ahead covers only
    the diff that was shown, and the unpushed commits only when they were listed with it. When
-   there are some, ask about them by name: push them along, or leave that repo unpushed.
+   there are some, ask about them by name: push them along, or leave that repo unpushed. The
+   user can change the landing order in their go-ahead.
 4. **Land the code first:** commits in different repos can't land together, so commit and push
-   each code repo in turn, and the ticket's `<ID>: done` last. Commit only the files this
+   each code repo in turn, in the landing order, and the ticket's `<ID>: done` last. Commit only the files this
    ticket's work changed, naming each one, never with `git add -A`, `git add .` or
    `git commit -a`. A repo has landed once its push succeeds. If a commit or push fails, or the
    user leaves a repo unpushed, stop there, say which repos have landed and which haven't, and
@@ -160,8 +166,8 @@ without presenting the ticket or committing a start.
      commit; the user's go-ahead confirms which are the ticket's.
 2. **Show it:** where each repo stands and what's left to do in it, and the ticket's
    `<ID>: done` last. Show what step 6 shows for the repos with something left: the diff
-   still to commit, other uncommitted files and unpushed commits.
+   still to commit, other uncommitted files, unpushed commits, and the landing order.
 3. **Wait for the go-ahead,** as in step 6.
-4. **Land the rest** as in step 6: the code repos that aren't landed first, in the same
+4. **Land the rest** as in step 6: the code repos that aren't landed first, in the landing
    order, and the ticket's `<ID>: done` last. The same rules hold when a commit or push
    fails again.

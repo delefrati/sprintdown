@@ -382,8 +382,10 @@ A rank doesn't make a blocked ticket ready.
 One tickets repo can hold the work for several code repos. Name them in its `CLAUDE.md` or
 `README.md`, with what each one holds, and give a ticket `repos: [shop-api, shop-web]` to say
 where its work goes. `/next` works in those repos and follows their `CLAUDE.md` files, runs each
-one's checks, and proposes a commit for each, with the ticket's `done` commit landing last. It
-asks when a ticket has no `repos` field or names a repo that isn't listed. `/whats-next` checks
+one's checks, and proposes a commit for each, with the ticket's `done` commit landing last. The
+code repos land in the order of the list, unless a rule in the tickets repo's `CLAUDE.md` sets
+another, such as a server before the page that calls it, and `/next` shows the order before any
+commit. It asks when a ticket has no `repos` field or names a repo that isn't listed. `/whats-next` checks
 every repo for loose ends, and reports open tickets whose `repos` field names a repo that isn't listed.
 A project with one code repo needs none of this.
 
