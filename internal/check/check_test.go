@@ -414,3 +414,101 @@ func TestColorIsAnUnknownFieldOnOtherTickets(t *testing.T) {
 	r.Ticket(story)
 	want(t, run(t, r.Dir))
 }
+
+// rulesYAML turns on every rule a project can set for its tickets.
+const rulesYAML = `required_fields: [points, epic, team]
+required_text: ["**Done when:**"]
+allowed_points: [1, 2, 3, 5, 8]
+`
+
+// meets is a ticket that meets every rule in rulesYAML.
+func meets(id string) testrepo.Ticket {
+	tk := ok(id)
+	tk.Points, tk.Epic, tk.Extra, tk.Body = "3", "setup", []string{"team: web"}, "It works.\n\n**Done when:** it's checked.\n"
+	return tk
+}
+
+func TestRulesThatAreMet(t *testing.T) {
+	r := newRepo(t).Board(rulesYAML)
+	r.Ticket(meets("SPD-1"))
+	want(t, run(t, r.Dir))
+}
+
+// Points can be any number, so the allowed ones can be too.
+func TestAllowedPointsThatArentWhole(t *testing.T) {
+	r := newRepo(t).Board("allowed_points: [0.5, 1]\n")
+	half := ok("SPD-1")
+	half.Points = "0.5"
+	r.Ticket(half)
+	three := ok("SPD-2")
+	three.Points = "3"
+	r.Ticket(three)
+	want(t, run(t, r.Dir), "tickets/SPD-2.md:6: points 3 isn't in allowed_points: 0.5, 1")
+}
+
+func TestEachRuleThatIsBroken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		breaks func(tk *testrepo.Ticket)
+		want   string
+	}{
+		{"a known field", func(tk *testrepo.Ticket) { tk.Epic = "" }, "tickets/SPD-1.md: epic is missing, and required_fields lists it"},
+		{"points", func(tk *testrepo.Ticket) { tk.Points = "" }, "tickets/SPD-1.md: points is missing, and required_fields lists it"},
+		{"a field sprintdown doesn't know", func(tk *testrepo.Ticket) { tk.Extra = nil }, "tickets/SPD-1.md: team is missing, and required_fields lists it"},
+		{"an empty field", func(tk *testrepo.Ticket) { tk.Extra = []string{`team: ""`} }, "tickets/SPD-1.md:8: team is missing, and required_fields lists it"},
+		{"the text", func(tk *testrepo.Ticket) { tk.Body = "Done when it's checked.\n" }, `tickets/SPD-1.md: the body doesn't contain "**Done when:**", and required_text lists it`},
+		{"the points", func(tk *testrepo.Ticket) { tk.Points = "4" }, "tickets/SPD-1.md:6: points 4 isn't in allowed_points: 1, 2, 3, 5, 8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t).Board(rulesYAML)
+			tk := meets("SPD-1")
+			tc.breaks(&tk)
+			r.Ticket(tk)
+			want(t, run(t, r.Dir), tc.want)
+		})
+	}
+}
+
+// With none of the settings, the checker reports what it always has.
+func TestNoRulesWithoutTheSettings(t *testing.T) {
+	r := newRepo(t)
+	tk := ok("SPD-1")
+	tk.Points = "4"
+	r.Ticket(tk)
+	want(t, run(t, r.Dir))
+}
+
+// required_fields doesn't report again the fields every ticket must have.
+func TestRequiredFieldsDontRepeatTheBuiltInOnes(t *testing.T) {
+	r := newRepo(t).Board("required_fields: [title, epic]\n")
+	tk := ok("SPD-1")
+	tk.Title, tk.Epic = "", "setup"
+	r.Ticket(tk)
+	want(t, run(t, r.Dir), "tickets/SPD-1.md: title is missing")
+}
+
+func TestRulesFrom(t *testing.T) {
+	r := newRepo(t).Board(rulesYAML + "rules_from: 10\n")
+	r.Ticket(ok("SPD-9"))
+	r.Ticket(meets("SPD-10"))
+	tk := meets("SPD-11")
+	tk.Points = "4"
+	r.Ticket(tk)
+	want(t, run(t, r.Dir), "tickets/SPD-11.md:6: points 4 isn't in allowed_points")
+}
+
+func TestEpicTicketsArentHeldToTheRules(t *testing.T) {
+	r := newRepo(t).Board(rulesYAML)
+	epic := ok("SPD-1")
+	epic.Extra = []string{"type: epic"}
+	r.Ticket(epic)
+	want(t, run(t, r.Dir))
+}
+
+// The project's instructions are prose next to the tickets, not a ticket.
+func TestInstructionsInTicketsDirPasses(t *testing.T) {
+	r := newRepo(t).Board(rulesYAML)
+	r.Ticket(meets("SPD-1"))
+	r.WriteFile("tickets/INSTRUCTIONS.md", "# How to write a ticket here\n\nEnd with a **Done when:** line.\n")
+	want(t, run(t, r.Dir))
+}

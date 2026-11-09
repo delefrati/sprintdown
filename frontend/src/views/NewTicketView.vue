@@ -3,6 +3,9 @@
 // takes the next free ID, writes the file, checks, commits and pushes, as for
 // a move (POST /api/tickets, see design.md). Once it's made, the ticket's page
 // opens, with a notice when its first ID was taken or it isn't pushed yet.
+// Above the form, the project's own rules for a new ticket, from INSTRUCTIONS.md
+// in the tickets dir, when it has one; the fields in its required_fields
+// setting are marked as required.
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { parseInput } from "../edits";
@@ -32,6 +35,13 @@ const form = ref({
 });
 const busy = ref(false);
 const error = ref("");
+
+// The form's fields that required_fields lists, and the ones it lists that the
+// form has no box for, which go in the file by hand.
+const FORM_FIELDS = ["title", "status", "sprint", "owner", "points", "epic", "depends_on"];
+const required = computed(() => new Set(b.value.required_fields ?? []));
+const needs = (field: string) => required.value.has(field);
+const notOnForm = computed(() => [...required.value].filter((f) => !FORM_FIELDS.includes(f)));
 
 const epics = computed(() => epicSuggestions(b.value));
 const epicNote = computed(() => epicHint(b.value, form.value.epic));
@@ -74,6 +84,10 @@ async function submit() {
 
 <template>
   <h1>New ticket</h1>
+  <details v-if="b.instructions_html" class="ticket-rules">
+    <summary>Rules for new tickets</summary>
+    <div class="markdown" v-html="b.instructions_html"></div>
+  </details>
   <form class="new-ticket" @submit.prevent="submit">
     <label>Title <input v-model="form.title" required :disabled="busy"></label>
     <label>Status
@@ -86,14 +100,22 @@ async function submit() {
         <option v-for="[v, label] in sprints" :key="v" :value="v">{{ label }}</option>
       </select>
     </label>
-    <label>Owner <input v-model="form.owner" :disabled="busy" placeholder="a handle, such as delefrati"></label>
-    <label>Points <input v-model="form.points" :disabled="busy" inputmode="decimal"></label>
-    <label>Epic <input v-model="form.epic" :disabled="busy" list="epic-suggestions"></label>
+    <label><span>Owner<span v-if="needs('owner')" class="required"> (required)</span></span>
+      <input v-model="form.owner" :required="needs('owner')" :disabled="busy" placeholder="a handle, such as delefrati"></label>
+    <label><span>Points<span v-if="needs('points')" class="required"> (required)</span></span>
+      <input v-model="form.points" :required="needs('points')" :disabled="busy" inputmode="decimal"></label>
+    <label><span>Epic<span v-if="needs('epic')" class="required"> (required)</span></span>
+      <input v-model="form.epic" :required="needs('epic')" :disabled="busy" list="epic-suggestions"></label>
     <datalist id="epic-suggestions">
       <option v-for="e in epics" :key="e" :value="e"></option>
     </datalist>
     <p v-if="epicNote" class="field-hint muted">{{ epicNote }}</p>
-    <label>Depends on <input v-model="form.depends_on" :disabled="busy" placeholder="SPD-1, SPD-2"></label>
+    <label><span>Depends on<span v-if="needs('depends_on')" class="required"> (required)</span></span>
+      <input v-model="form.depends_on" :required="needs('depends_on')" :disabled="busy" placeholder="SPD-1, SPD-2"></label>
+    <p v-if="notOnForm.length" class="field-hint muted">
+      This project needs {{ notOnForm.join(", ") }} on every ticket, and this form can't set
+      {{ notOnForm.length === 1 ? "it" : "them" }}, so a ticket made here is stopped. Write its file by hand instead.
+    </p>
     <label>Body <textarea v-model="form.body" rows="8" :disabled="busy" placeholder="Markdown"></textarea></label>
     <p v-if="error" class="banner error">{{ error }}</p>
     <div><button type="submit" :disabled="busy || !form.title.trim()">{{ busy ? "Creating…" : "Create" }}</button></div>

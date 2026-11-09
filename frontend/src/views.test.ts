@@ -2932,6 +2932,56 @@ describe("new ticket", () => {
     expect(wrapper.find(".ticket .banner.warn").text()).toContain("Created the ticket, but it isn't pushed yet");
   });
 
+  it("shows the project's rules for new tickets, closed, when it has them", async () => {
+    board.value = { ...testBoard(), instructions_html: "<p>End with a <strong>Done when:</strong> line.</p>" };
+    const { wrapper } = await show("/new");
+    const rules = wrapper.find("details.ticket-rules");
+    expect(rules.exists()).toBe(true);
+    expect(rules.attributes("open")).toBeUndefined();
+    expect(rules.find("summary").text()).toBe("Rules for new tickets");
+    expect(rules.find(".markdown").html()).toContain("<strong>Done when:</strong>");
+    // A pull brings a change to the file with the board.
+    board.value = { ...testBoard(), instructions_html: "<p>Points: 1, 2, 3, 5 or 8.</p>" };
+    await flushPromises();
+    expect(wrapper.find("details.ticket-rules .markdown").text()).toBe("Points: 1, 2, 3, 5 or 8.");
+  });
+
+  it("has no rules section when the project has no instructions", async () => {
+    const { wrapper } = await show("/new");
+    expect(wrapper.find("details.ticket-rules").exists()).toBe(false);
+  });
+
+  it("marks the fields required_fields lists", async () => {
+    board.value = { ...testBoard(), required_fields: ["points", "epic", "team"] };
+    const { wrapper } = await show("/new");
+    const box = (label: string) => wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith(label))!;
+    for (const label of ["Points", "Epic"]) {
+      expect(box(label).text(), label).toContain("(required)");
+      expect(box(label).find("input").attributes("required"), label).toBeDefined();
+    }
+    for (const label of ["Owner", "Depends on"]) {
+      expect(box(label).text(), label).not.toContain("(required)");
+      expect(box(label).find("input").attributes("required"), label).toBeUndefined();
+    }
+    expect(wrapper.find(".new-ticket .field-hint").text()).toContain("This project needs team on every ticket, and this form can't set it");
+  });
+
+  it("keeps what was typed when a rule stops the create, and says which", async () => {
+    vi.mocked(post).mockResolvedValue(answer(422, {
+      error: "SPD-11: the ticket has problems",
+      problems: [{ path: "tickets/SPD-11.md", line: 6, msg: "points 4 isn't in allowed_points: 1, 2, 3, 5, 8" }],
+    }));
+    vi.mocked(api).mockResolvedValue(answer(304));
+    const { wrapper, router } = await show("/new");
+    await fill(wrapper, { Title: "Loose", Points: "4" });
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/new");
+    expect(wrapper.find(".new-ticket .banner.error").text()).toContain("points 4 isn't in allowed_points: 1, 2, 3, 5, 8");
+    const points = wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith("Points"))!.find("input");
+    expect((points.element as HTMLInputElement).value).toBe("4");
+  });
+
   it("stays on the form and says what the checker found", async () => {
     vi.mocked(post).mockResolvedValue(answer(422, {
       error: "SPD-11: the ticket has problems",
@@ -3146,7 +3196,8 @@ describe("the Settings page", () => {
   const settings: Settings = {
     settings_file: "/work/shop/sprintdown.yml", repo: "/work/shop", tickets_dir: "tickets", sprints_file: "tickets/sprints.yml",
     id_prefix: "SPD", id_pattern: "", statuses: ["todo", "done"], done_statuses: ["done"], cancelled_statuses: ["cancelled"],
-    branch: "main", remote: "origin", avatar_url: "", people: null, port: 8801, no_push: false, pull_every: "5s",
+    branch: "main", remote: "origin", avatar_url: "", people: null, required_fields: null, required_text: null,
+    allowed_points: null, rules_from: 0, port: 8801, no_push: false, pull_every: "5s",
   };
   // answers has the page's calls answered: the settings, and what's asked of boards.
   function answers(boards: () => Response, s: Partial<Settings> = {}) {
@@ -3243,13 +3294,27 @@ describe("the Settings page", () => {
     const { wrapper } = await show("/settings");
     expect(wrapper.findAll("table th").map((h) => h.text())).toEqual([
       "settings file", "repo", "tickets_dir", "sprints_file", "id_prefix", "statuses", "done_statuses", "cancelled_statuses",
-      "branch", "remote", "avatar_url", "people", "port", "no_push", "pull_every",
+      "branch", "remote", "avatar_url", "people", "required_fields", "required_text", "allowed_points", "rules_from",
+      "port", "no_push", "pull_every",
     ]);
     expect(row(wrapper, "settings file")).toBe("/work/shop/sprintdown.yml");
     expect(row(wrapper, "statuses")).toBe("todo, done");
     expect(row(wrapper, "people")).toBe("none");
+    expect(row(wrapper, "required_fields")).toBe("none");
+    expect(row(wrapper, "allowed_points")).toBe("any");
+    expect(row(wrapper, "rules_from")).toBe("every ticket");
     expect(row(wrapper, "port")).toBe("8801");
     expect(wrapper.text()).toContain("They change in the settings file, or when starting serve.");
+  });
+
+  it("shows the project's rules for tickets", async () => {
+    board.value = syncBoard({});
+    answers(() => answer(304), { required_fields: ["points", "epic"], required_text: ["**Done when:**"], allowed_points: [1, 2, 3, 5, 8], rules_from: 40 });
+    const { wrapper } = await show("/settings");
+    expect(row(wrapper, "required_fields")).toBe("points, epic");
+    expect(row(wrapper, "required_text")).toBe("**Done when:**");
+    expect(row(wrapper, "allowed_points")).toBe("1, 2, 3, 5, 8");
+    expect(row(wrapper, "rules_from")).toBe("40");
   });
 
   it("shows id_pattern in place of id_prefix when it's set, and no settings file when there's none", async () => {

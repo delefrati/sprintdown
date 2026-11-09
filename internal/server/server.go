@@ -179,6 +179,9 @@ type state struct {
 	board   *tickets.Board
 	byID    map[string]*tickets.Ticket
 	problem []tickets.Problem
+	// instructions is the project's INSTRUCTIONS.md in the tickets dir, as
+	// HTML, "" when there's none (see readInstructions).
+	instructions string
 }
 
 // New loads the repo once. An error means sprintdown can't serve it at all,
@@ -266,7 +269,7 @@ func loadState(cfg *config.Config) (*state, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &state{cfg: cfg, board: b, byID: map[string]*tickets.Ticket{}, problem: check.Run(cfg, b)}
+	st := &state{cfg: cfg, board: b, byID: map[string]*tickets.Ticket{}, problem: check.Run(cfg, b), instructions: readInstructions(cfg)}
 	for i := range b.Tickets {
 		t := &b.Tickets[i]
 		if _, dup := st.byID[t.ID]; t.ID != "" && !dup {
@@ -274,6 +277,25 @@ func loadState(cfg *config.Config) (*state, error) {
 		}
 	}
 	return st, nil
+}
+
+// instructionsFile is the file in the tickets dir that says how the project
+// writes a ticket. It has no frontmatter, so it isn't a ticket, and the
+// fingerprint covers it with the ticket files, so a pull brings changes to it.
+const instructionsFile = "INSTRUCTIONS.md"
+
+// readInstructions renders the project's instructions as a ticket's body is, or
+// returns "" when it has none, or they can't be read: the form then goes without.
+func readInstructions(cfg *config.Config) string {
+	data, err := os.ReadFile(filepath.Join(cfg.Repo, filepath.FromSlash(cfg.TicketsDir), instructionsFile))
+	if err != nil {
+		return ""
+	}
+	html, err := renderBody(string(data))
+	if err != nil {
+		return ""
+	}
+	return html
 }
 
 // fingerprint describes the settings file, the sprints file and the ticket files
@@ -401,6 +423,10 @@ type boardJSON struct {
 	AvatarURL string `json:"avatar_url,omitempty"`
 	// People is the people setting: handles to suggest for a ticket's owner.
 	People []string `json:"people,omitempty"`
+	// InstructionsHTML is the project's INSTRUCTIONS.md, for the New ticket
+	// form, and RequiredFields the required_fields setting, which the form marks.
+	InstructionsHTML string   `json:"instructions_html,omitempty"`
+	RequiredFields   []string `json:"required_fields,omitempty"`
 }
 
 // localJSON sums up the user's clone against the board's branch.
@@ -534,6 +560,8 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		AvatarURL:         st.cfg.AvatarURL,
 		People:            st.cfg.People,
 		IDsByHand:         st.cfg.IDPattern != "",
+		InstructionsHTML:  st.instructions,
+		RequiredFields:    st.cfg.RequiredFields,
 		CurrentSprint:     tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:           []sprintJSON{},
 		Tickets:           []ticketJSON{},

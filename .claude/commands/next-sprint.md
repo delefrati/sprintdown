@@ -21,7 +21,9 @@ given, they're the goal of the sprint.
   called `<name>-docs`, use the sibling `<name>` folder. Tickets and code may also share one
   repo.
 - **Rules:** read the `CLAUDE.md` of the tickets repo and of each code repo, and follow them
-  for the rest of this command.
+  for the rest of this command. When the tickets dir has an `INSTRUCTIONS.md`, the
+  project's rules for writing a ticket, read it too, and follow it for any ticket this
+  command writes or proposes.
 
 ## 2. Load the board
 

@@ -64,6 +64,16 @@ type Config struct {
 	// a fixed list. Owners stay free text, so it doesn't limit who can be one.
 	People []string
 
+	// The rules for tickets that the checker enforces, all off unless set
+	// (see the design's Checker). RequiredFields are frontmatter fields a ticket
+	// must have, RequiredText exact text its body must contain, and AllowedPoints
+	// the only values points can take. RulesFrom is the lowest ticket number held
+	// to them, 0 when every ticket is. Epic tickets aren't held to them.
+	RequiredFields []string
+	RequiredText   []string
+	AllowedPoints  []float64
+	RulesFrom      int
+
 	// Port is the local port, 0 when none is set: serve then uses PortFor.
 	Port   int
 	NoPush bool
@@ -123,6 +133,10 @@ type settings struct {
 	Remote            *string        `yaml:"remote"`
 	AvatarURL         *string        `yaml:"avatar_url"`
 	People            *[]string      `yaml:"people"`
+	RequiredFields    *[]string      `yaml:"required_fields"`
+	RequiredText      *[]string      `yaml:"required_text"`
+	AllowedPoints     *[]float64     `yaml:"allowed_points"`
+	RulesFrom         *int           `yaml:"rules_from"`
 	Port              *int           `yaml:"port"`
 	NoPush            *bool          `yaml:"no_push"`
 	PullEvery         *time.Duration `yaml:"pull_every"`
@@ -155,6 +169,21 @@ func (c *Config) apply(l settings) error {
 	if l.People != nil {
 		c.People = *l.People
 	}
+	if l.RequiredFields != nil {
+		c.RequiredFields = *l.RequiredFields
+	}
+	if l.RequiredText != nil {
+		c.RequiredText = *l.RequiredText
+	}
+	if l.AllowedPoints != nil {
+		c.AllowedPoints = *l.AllowedPoints
+	}
+	if l.RulesFrom != nil {
+		if *l.RulesFrom < 1 {
+			return fmt.Errorf("rules_from %d: want a ticket number, 1 or more", *l.RulesFrom)
+		}
+		c.RulesFrom = *l.RulesFrom
+	}
 	if l.Port != nil {
 		if *l.Port < 1 || *l.Port > 65535 {
 			return fmt.Errorf("port %d: want 1 to 65535", *l.Port)
@@ -175,7 +204,9 @@ type Flags struct {
 	config, repo, ticketsDir, sprintsFile, idPrefix, idPattern,
 	branch, remote, avatarURL optString
 	statuses, doneStatuses, cancelledStatuses, people optList
-	port                                              optInt
+	requiredFields, requiredText                      optList
+	allowedPoints                                     optPoints
+	port, rulesFrom                                   optInt
 	noPush                                            optBool
 	pullEvery                                         optDuration
 }
@@ -196,6 +227,10 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	fs.Var(&f.remote, "remote", "the git remote (default origin)")
 	fs.Var(&f.avatarURL, "avatar-url", "URL template with {owner} in it for owners' pictures (default: initials only)")
 	fs.Var(&f.people, "people", "handles to suggest for a ticket's owner, comma-separated (default: none)")
+	fs.Var(&f.requiredFields, "required-fields", "frontmatter fields every ticket must have, comma-separated (default: none)")
+	fs.Var(&f.requiredText, "required-text", "text every ticket's body must contain, comma-separated (default: none)")
+	fs.Var(&f.allowedPoints, "allowed-points", "the only values points can take, comma-separated, such as 1,2,3,5,8 (default: any)")
+	fs.Var(&f.rulesFrom, "rules-from", "the lowest ticket number held to the rules above (default: every ticket)")
 	fs.Var(&f.port, "port", "local port (default: worked out from the repo's path)")
 	fs.Var(&f.noPush, "no-push", "commit locally, don't push")
 	fs.Var(&f.pullEvery, "pull-every", "how often to pull while the page is open, such as 5s or 1m (default 5s)")
@@ -221,9 +256,16 @@ func (f *Flags) layer() settings {
 		IDPrefix: str(f.idPrefix), IDPattern: str(f.idPattern),
 		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses), CancelledStatuses: list(f.cancelledStatuses),
 		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL), People: list(f.people),
+		RequiredFields: list(f.requiredFields), RequiredText: list(f.requiredText),
+	}
+	if f.allowedPoints.set {
+		l.AllowedPoints = &f.allowedPoints.v
 	}
 	if f.port.set {
 		l.Port = &f.port.v
+	}
+	if f.rulesFrom.set {
+		l.RulesFrom = &f.rulesFrom.v
 	}
 	if f.noPush.set {
 		l.NoPush = &f.noPush.v
@@ -250,6 +292,7 @@ func envLayer(getenv func(string) string) (settings, error) {
 	for name, dst := range map[string]**[]string{
 		"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses,
 		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses, "SPRINTDOWN_PEOPLE": &l.People,
+		"SPRINTDOWN_REQUIRED_FIELDS": &l.RequiredFields, "SPRINTDOWN_REQUIRED_TEXT": &l.RequiredText,
 	} {
 		if v := getenv(name); v != "" {
 			list := splitList(v)
@@ -262,6 +305,20 @@ func envLayer(getenv func(string) string) (settings, error) {
 			return l, fmt.Errorf("SPRINTDOWN_PORT=%q: not a number", v)
 		}
 		l.Port = &p
+	}
+	if v := getenv("SPRINTDOWN_ALLOWED_POINTS"); v != "" {
+		var o optPoints
+		if err := o.Set(v); err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_ALLOWED_POINTS=%q: %v", v, err)
+		}
+		l.AllowedPoints = &o.v
+	}
+	if v := getenv("SPRINTDOWN_RULES_FROM"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_RULES_FROM=%q: not a number", v)
+		}
+		l.RulesFrom = &n
 	}
 	if v := getenv("SPRINTDOWN_NO_PUSH"); v != "" {
 		b, err := strconv.ParseBool(v)
@@ -418,6 +475,20 @@ func (c *Config) validate() error {
 		}
 	}
 
+	for _, f := range c.RequiredFields {
+		if f == "" {
+			return fmt.Errorf("required_fields: empty field name")
+		}
+	}
+	for _, t := range c.RequiredText {
+		if t == "" {
+			return fmt.Errorf("required_text: empty text")
+		}
+	}
+	if c.RulesFrom != 0 && c.IDPattern != "" {
+		return fmt.Errorf("rules_from %d: id_pattern is set, so sprintdown can't tell which tickets are numbered lower; take one of them out", c.RulesFrom)
+	}
+
 	if c.IDPattern != "" {
 		re, err := regexp.Compile(c.IDPattern)
 		if err != nil {
@@ -502,6 +573,32 @@ func (o *optInt) Set(s string) error {
 		return fmt.Errorf("not a number")
 	}
 	o.v, o.set = n, true
+	return nil
+}
+
+// optPoints is a comma-separated list of numbers, for allowed_points.
+type optPoints struct {
+	v   []float64
+	set bool
+}
+
+func (o *optPoints) String() string {
+	var out []string
+	for _, p := range o.v {
+		out = append(out, strconv.FormatFloat(p, 'f', -1, 64))
+	}
+	return strings.Join(out, ",")
+}
+func (o *optPoints) Set(s string) error {
+	v := []float64{}
+	for _, p := range splitList(s) {
+		n, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			return fmt.Errorf("%q isn't a number", p)
+		}
+		v = append(v, n)
+	}
+	o.v, o.set = v, true
 	return nil
 }
 

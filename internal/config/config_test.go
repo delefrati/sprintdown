@@ -224,6 +224,14 @@ func TestEverySettingLayers(t *testing.T) {
 			func(c *Config) string { return str(c.AvatarURL) }, ""},
 		{"people", "--people", "SPRINTDOWN_PEOPLE", "[ana]", "bo", "cy,di", [3]string{"ana", "bo", "cy di"},
 			func(c *Config) string { return list(c.People) }, ""},
+		{"required_fields", "--required-fields", "SPRINTDOWN_REQUIRED_FIELDS", "[points]", "epic", "points, team", [3]string{"points", "epic", "points team"},
+			func(c *Config) string { return list(c.RequiredFields) }, ""},
+		{"required_text", "--required-text", "SPRINTDOWN_REQUIRED_TEXT", `["**Done when:**"]`, "Why:", "Why:,How:", [3]string{"**Done when:**", "Why:", "Why: How:"},
+			func(c *Config) string { return list(c.RequiredText) }, ""},
+		{"allowed_points", "--allowed-points", "SPRINTDOWN_ALLOWED_POINTS", "[1, 2, 3]", "0.5,1", "1, 2", [3]string{"[1 2 3]", "[0.5 1]", "[1 2]"},
+			func(c *Config) string { return fmt.Sprint(c.AllowedPoints) }, "[]"},
+		{"rules_from", "--rules-from", "SPRINTDOWN_RULES_FROM", "40", "50", "60", [3]string{"40", "50", "60"},
+			func(c *Config) string { return fmt.Sprint(c.RulesFrom) }, "0"},
 		{"port", "--port", "SPRINTDOWN_PORT", "8801", "8802", "8803", [3]string{"8801", "8802", "8803"},
 			func(c *Config) string { return fmt.Sprint(c.Port) }, "0"},
 		{"no_push", "--no-push", "SPRINTDOWN_NO_PUSH", "true", "false", "true", [3]string{"true", "false", "true"},
@@ -401,6 +409,13 @@ func TestErrors(t *testing.T) {
 		{"avatar_url without {owner}", "avatar_url: https://github.com/me.png\n", nil, "avatar_url"},
 		{"avatar_url that isn't a web URL", "avatar_url: 'javascript:{owner}'\n", nil, "avatar_url"},
 		{"avatar_url without a host", "avatar_url: 'https:///{owner}.png'\n", nil, "avatar_url"},
+		{"an empty required field", "required_fields: [points, '']\n", nil, "required_fields: empty field name"},
+		{"an empty required text", "required_text: ['']\n", nil, "required_text: empty text"},
+		{"allowed_points that aren't numbers", "allowed_points: [S, M, L]\n", nil, FileName},
+		{"allowed_points that aren't numbers in the env", "", map[string]string{"SPRINTDOWN_ALLOWED_POINTS": "1,two"}, `"two" isn't a number`},
+		{"rules_from below 1", "rules_from: 0\n", nil, "rules_from 0: want a ticket number"},
+		{"rules_from not a number", "", map[string]string{"SPRINTDOWN_RULES_FROM": "forty"}, "SPRINTDOWN_RULES_FROM"},
+		{"rules_from with id_pattern", "rules_from: 40\nid_pattern: '^[A-Z]+-[0-9]+$'\n", nil, "id_pattern is set, so sprintdown can't tell which tickets are numbered lower"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -436,7 +451,7 @@ func TestPullEvery(t *testing.T) {
 }
 
 func TestBadFlagValues(t *testing.T) {
-	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}, {"--pull-every", "often"}} {
+	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}, {"--pull-every", "often"}, {"--allowed-points", "S,M"}, {"--rules-from", "x"}} {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		AddFlags(fs)

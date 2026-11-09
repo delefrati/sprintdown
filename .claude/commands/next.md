@@ -21,6 +21,8 @@ This works with any project whose tickets are in sprintdown's format.
   also share one repo.
 - **Rules:** read the `CLAUDE.md` of the tickets repo and follow it for the rest of this
   command. Do the same for the code repo when there's one. With several, step 4 says which.
+  When the tickets dir has an `INSTRUCTIONS.md`, the project's rules for writing a ticket,
+  read it too, and follow it for any ticket this command writes or proposes.
 
 ## 2. Load the board
 

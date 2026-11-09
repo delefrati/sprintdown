@@ -303,6 +303,36 @@ Prints one line per problem (file, line when known, and the reason) and exits 1 
 any. It exits 2 if it can't run, for example with a bad `sprintdown.yml`. CI in a tickets repo can
 run it on every push.
 
+### A project's rules for tickets
+
+A project says how to write a ticket in `INSTRUCTIONS.md` in its tickets folder. It's free
+markdown, for people and agents. The New ticket form shows it in a "Rules for new tickets" section,
+and `/next`, `/next-sprint` and `/plan-sprints` follow it. sprintdown doesn't enforce what it says,
+and a project without one works as before. For a made-up shop:
+
+```markdown
+# Writing a ticket for the shop
+
+- **New tickets** go in the backlog: `sprint: backlog`.
+- **Points:** 1 for a fix, 2 for one change, 3 for a feature, 5 across the API and the app.
+- **Epic:** one of `checkout`, `catalog` or `accounts`.
+- **The body** says what the ticket delivers, and ends with a **Done when:** line someone can check.
+```
+
+The rules a project wants checked go in `sprintdown.yml`. They're all off until set, and
+`sprintdown check`, CI and the board then apply them to every ticket, moves and creates too:
+
+```yaml
+required_fields: [points, epic]     # fields a ticket must have
+required_text: ["**Done when:**"]   # text its body must contain
+allowed_points: [1, 2, 3, 5]        # the only values points can take
+rules_from: 120                     # SHOP-119 and older aren't held to them
+```
+
+Each problem names its setting, such as `points 8 isn't in allowed_points: 1, 2, 3, 5`. A create
+that breaks one is stopped. A ticket that already broke one before the rules came in can still
+move. Epic tickets aren't held to them.
+
 ## Check for forbidden words
 
 Both repos are meant to be shareable, so on every push CI fails if a word on a forbidden list

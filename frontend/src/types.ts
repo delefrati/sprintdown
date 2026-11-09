@@ -110,6 +110,10 @@ export interface Settings {
   remote: string;
   avatar_url: string;
   people: string[] | null;
+  required_fields: string[] | null;
+  required_text: string[] | null;
+  allowed_points: number[] | null;
+  rules_from: number;
   port: number;
   no_push: boolean;
   pull_every: string;
@@ -183,6 +187,11 @@ export interface Board {
   avatar_url?: string;
   // The people setting: handles to suggest for a ticket's owner.
   people?: string[];
+  // instructions_html is the project's INSTRUCTIONS.md in the tickets dir, as
+  // HTML, for the New ticket form; missing when there's none. required_fields
+  // is the setting, the frontmatter fields every ticket must have.
+  instructions_html?: string;
+  required_fields?: string[];
 }
 
 // A drop can change a ticket's status or sprint, on the board's targets.

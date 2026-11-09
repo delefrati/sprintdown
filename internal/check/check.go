@@ -6,7 +6,9 @@
 //   - each sprint's state is planned, active or closed, and one at most is active;
 //   - every depends_on target exists;
 //   - no ticket depends on itself, directly or in a loop;
-//   - no ID is used twice.
+//   - no ID is used twice;
+//   - the project's own rules, when it sets them: required_fields, required_text
+//     and allowed_points (see rules).
 package check
 
 import (
@@ -135,6 +137,8 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 				bad(0, "depends_on: %s doesn't exist", d)
 			}
 		}
+
+		rules(c, &t, bad)
 	}
 
 	for _, t := range b.Tickets {
@@ -163,6 +167,80 @@ func Run(c *config.Config, b *tickets.Board) []tickets.Problem {
 		return cmp.Or(strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line))
 	})
 	return problems
+}
+
+// checkedAlways are the fields every ticket must have whatever the settings, so
+// required_fields doesn't report them twice.
+var checkedAlways = []string{"id", "title", "status", "sprint"}
+
+// rules checks t against the project's own rules for tickets, the settings
+// required_fields, required_text and allowed_points. Epic tickets aren't held to
+// them, as they're made with no body or points, nor are tickets numbered below
+// rules_from. Each problem names its setting.
+func rules(c *config.Config, t *tickets.Ticket, bad func(line int, format string, args ...any)) {
+	if t.IsEpic() || !heldToRules(c, t.ID) {
+		return
+	}
+	for _, f := range c.RequiredFields {
+		if !slices.Contains(checkedAlways, f) && !hasField(t, f) && !t.Invalid[f] {
+			bad(t.Lines[f], "%s is missing, and required_fields lists it", f)
+		}
+	}
+	for _, text := range c.RequiredText {
+		if !strings.Contains(t.Body, text) {
+			bad(0, "the body doesn't contain %q, and required_text lists it", text)
+		}
+	}
+	if len(c.AllowedPoints) > 0 && t.Points != nil && !slices.Contains(c.AllowedPoints, *t.Points) {
+		var allowed []string
+		for _, p := range c.AllowedPoints {
+			allowed = append(allowed, strconv.FormatFloat(p, 'f', -1, 64))
+		}
+		bad(t.Lines["points"], "points %s isn't in allowed_points: %s", strconv.FormatFloat(*t.Points, 'f', -1, 64), strings.Join(allowed, ", "))
+	}
+}
+
+// heldToRules says whether the ticket with id is held to the rules: every
+// ticket is, unless rules_from is set and its number is lower. One whose number
+// can't be read, such as a misnamed ID, is held to them.
+func heldToRules(c *config.Config, id string) bool {
+	if c.RulesFrom == 0 {
+		return true
+	}
+	_, num, ok := strings.Cut(id, "-")
+	n, err := strconv.Atoi(num)
+	if !ok || err != nil || !strings.EqualFold(id[:len(id)-len(num)-1], c.IDPrefix) {
+		return true
+	}
+	return n >= c.RulesFrom
+}
+
+// hasField says whether t has field in its frontmatter with a value: not
+// empty, and not an empty list.
+func hasField(t *tickets.Ticket, field string) bool {
+	switch field {
+	case "owner":
+		return t.Owner != ""
+	case "points":
+		return t.Points != nil
+	case "epic":
+		return t.Epic != ""
+	case "depends_on":
+		return len(t.DependsOn) > 0
+	case "rank":
+		return t.Rank != nil
+	}
+	switch v := t.Extra[field].(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	}
+	return true
 }
 
 // dependencyLoops finds the tickets that can never be ready because they
