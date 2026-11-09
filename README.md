@@ -78,7 +78,9 @@ running, it starts nothing and prints that one's URL. Stop it with `sprintdown s
 The List, at `#/list`, groups the tickets by sprint, with a section for each sprint in the scope and
 one for the backlog, each with its tickets and points. It opens on Open, the active and planned sprints
 and the backlog. All adds the closed sprints, or you can pick one sprint. Drag a row to reorder its
-section, and click a header to fold it. Old `#/backlog` links still work.
+section, onto another section's rows to move it to that place, or onto a header or the strip above the
+list to move it to that sprint. Selected rows move together. Click a header to fold it. Old `#/backlog`
+links still work.
 
 The board's picker lists every sprint with its state, then Backlog, and opens on the current sprint.
 A closed sprint can be looked at but not rearranged: its cards can't be dragged or selected, and it

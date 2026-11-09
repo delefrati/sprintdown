@@ -843,16 +843,196 @@ describe("the List", () => {
     expect(ids(wrapper)[0]).toEqual(["SPD-4", "SPD-5", "SPD-3"]);
   });
 
-  it("doesn't take a row from another section", async () => {
-    const { wrapper } = await show("/list");
-    await row(wrapper, "SPD-3").trigger("dragstart");
-    const other = section(wrapper, "Backlog");
-    const over = new Event("dragover", { bubbles: true, cancelable: true });
-    other.element.dispatchEvent(over);
-    await other.trigger("drop", { clientY: 0 });
-    await flushPromises();
-    expect(over.defaultPrevented).toBe(false);
-    expect(post).not.toHaveBeenCalled();
+  describe("dragging rows between sections", () => {
+    const heads = (w: VueWrapper) => w.findAll("tbody.section-head");
+    const head = (w: VueWrapper, name: string) => heads(w)[names(w).findIndex((n) => n.startsWith(name))]!;
+    const strip = (w: VueWrapper, name: string) => w.findAll(".sprint-target").find((t) => t.text() === name)!;
+    const accepts = (el: Element) => {
+      const over = new Event("dragover", { bubbles: true, cancelable: true });
+      el.dispatchEvent(over);
+      return over.defaultPrevented;
+    };
+    const ctrl = (w: VueWrapper, id: string) => row(w, id).trigger("click", { ctrlKey: true });
+
+    beforeEach(() => {
+      vi.mocked(post).mockReturnValue(new Promise(() => {}));
+    });
+
+    it("drops one row at a place in another section", async () => {
+      const { wrapper } = await show("/list");
+      const body = section(wrapper, "Sprint 2");
+      layOut(body, "tr");
+      await row(wrapper, "SPD-6").trigger("dragstart");
+      await body.trigger("dragover", { clientY: 110 });
+      expect(row(wrapper, "SPD-3").classes()).toContain("drop-above");
+      await body.trigger("drop", { clientY: 110 });
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-6/place", {
+        from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "2" },
+        list: "sprint", after: "SPD-4", before: "SPD-3",
+      });
+    });
+
+    it("drops one row in a section with no tickets", async () => {
+      const { wrapper } = await show("/list");
+      await row(wrapper, "SPD-6").trigger("dragstart");
+      const body = section(wrapper, "Sprint 3");
+      await body.trigger("dragover", { clientY: 10 });
+      expect(body.find(".no-tickets").classes()).toContain("over");
+      await body.trigger("drop", { clientY: 10 });
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-6/place", {
+        from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "3" },
+        list: "sprint", after: null, before: null,
+      });
+    });
+
+    it("drops several rows at a place in another section, in the order shown", async () => {
+      const { wrapper } = await show("/list");
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-5");
+      const body = section(wrapper, "Backlog");
+      layOut(body, "tr");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      await body.trigger("drop", { clientY: 10 });
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "sprint", after: null, before: "SPD-6",
+        cards: [
+          { id: "SPD-3", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "backlog" } },
+          { id: "SPD-5", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "backlog" } },
+        ],
+      });
+    });
+
+    it("drops one row on a header, with no place chosen", async () => {
+      const { wrapper } = await show("/list");
+      await row(wrapper, "SPD-6").trigger("dragstart");
+      expect(accepts(head(wrapper, "Sprint 2").element)).toBe(true);
+      await head(wrapper, "Sprint 2").trigger("drop");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-6/place", {
+        from: { status: "todo", sprint: "backlog", rank: null }, to: { status: "todo", sprint: "2" },
+        list: "column", after: null, before: null,
+      });
+    });
+
+    it("drops several rows on a header", async () => {
+      const { wrapper } = await show("/list");
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-5");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      await head(wrapper, "Sprint 3").trigger("drop");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "column", at: "bottom",
+        cards: [
+          { id: "SPD-3", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "3" } },
+          { id: "SPD-5", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "3" } },
+        ],
+      });
+    });
+
+    it("takes a drop on a collapsed section's header", async () => {
+      const { wrapper } = await show("/list");
+      await wrapper.findAll(".section-toggle")[0]!.trigger("click");
+      await row(wrapper, "SPD-6").trigger("dragstart");
+      expect(accepts(head(wrapper, "Sprint 2").element)).toBe(true);
+      await head(wrapper, "Sprint 2").trigger("drop");
+      await flushPromises();
+      expect(vi.mocked(post).mock.lastCall![1]).toMatchObject({ to: { sprint: "2" } });
+    });
+
+    it("doesn't take a row on its own section's header", async () => {
+      const { wrapper } = await show("/list");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      expect(accepts(head(wrapper, "Sprint 2").element)).toBe(false);
+      await head(wrapper, "Sprint 2").trigger("drop");
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("shows the strip, with the sprints that can take a drop", async () => {
+      const { wrapper } = await show("/list?scope=2");
+      expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 2", "Sprint 3", "Backlog"]);
+    });
+
+    it("drops one row on the strip, reaching a sprint outside the scope", async () => {
+      const { wrapper } = await show("/list?scope=2");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      expect(accepts(strip(wrapper, "Sprint 3").element)).toBe(true);
+      await strip(wrapper, "Sprint 3").trigger("drop");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-3/place", {
+        from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "3" },
+        list: "column", after: null, before: null,
+      });
+    });
+
+    it("drops several rows on the strip", async () => {
+      const { wrapper } = await show("/list");
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-5");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      await strip(wrapper, "Backlog").trigger("drop");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/place", {
+        list: "sprint", at: "bottom",
+        cards: [
+          { id: "SPD-3", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "backlog" } },
+          { id: "SPD-5", from: { status: "todo", sprint: "2", rank: null }, to: { status: "todo", sprint: "backlog" } },
+        ],
+      });
+    });
+
+    it("changes nothing when dropped on the strip's target for its own sprint", async () => {
+      const { wrapper } = await show("/list");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      expect(accepts(strip(wrapper, "Sprint 2").element)).toBe(false);
+      await strip(wrapper, "Sprint 2").trigger("drop");
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("skips the rows already there, when others go", async () => {
+      const { wrapper } = await show("/list");
+      await ctrl(wrapper, "SPD-3");
+      await ctrl(wrapper, "SPD-6");
+      await row(wrapper, "SPD-3").trigger("dragstart");
+      await strip(wrapper, "Sprint 2").trigger("drop");
+      await flushPromises();
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(post).mock.lastCall![0]).toBe("/api/tickets/SPD-6/place");
+    });
+
+    describe("a closed section", () => {
+      it("takes no drop on its rows, its header or the strip", async () => {
+        const { wrapper } = await show("/list?scope=all");
+        await row(wrapper, "SPD-3").trigger("dragstart");
+        expect(accepts(section(wrapper, "Sprint 1").element)).toBe(false);
+        expect(accepts(head(wrapper, "Sprint 1").element)).toBe(false);
+        expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 2", "Sprint 3", "Backlog"]);
+        await section(wrapper, "Sprint 1").trigger("drop", { clientY: 0 });
+        await head(wrapper, "Sprint 1").trigger("drop");
+        await flushPromises();
+        expect(post).not.toHaveBeenCalled();
+      });
+    });
+
+    it("moves no row to a sprint the file doesn't have, but reorders inside it", async () => {
+      board.value!.tickets.push(ticket({ id: "SPD-7", sprint: "9" }), ticket({ id: "SPD-8", sprint: "9" }));
+      const { wrapper } = await show("/list");
+      await row(wrapper, "SPD-6").trigger("dragstart");
+      expect(accepts(section(wrapper, "Sprint 9").element)).toBe(false);
+      expect(accepts(head(wrapper, "Sprint 9").element)).toBe(false);
+      dragging.value = null;
+      await row(wrapper, "SPD-8").trigger("dragstart");
+      const body = section(wrapper, "Sprint 9");
+      layOut(body, "tr");
+      await body.trigger("drop", { clientY: 10 });
+      await flushPromises();
+      expect(vi.mocked(post).mock.lastCall![0]).toBe("/api/tickets/SPD-8/place");
+    });
   });
 
   it("selects within a section, and a Shift range stays in it", async () => {

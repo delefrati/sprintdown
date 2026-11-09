@@ -3,7 +3,7 @@
 // see design.md).
 import { computed, reactive, shallowRef } from "vue";
 import { post } from "./api";
-import { selected, selectedTickets, type Sent } from "./selection";
+import { selected, selectedTickets, sendTo, type Sent } from "./selection";
 import { board, inOrder, NO_TOKEN, offline, pending, refreshBoard, setTicket, sortedTickets } from "./store";
 import { heldText, isCancelled, localText, ticketCount } from "./tickets";
 import type { Place, PlaceAll, Problem, Ticket } from "./types";
@@ -207,6 +207,20 @@ export async function placeTicket(t: Ticket, place: Place): Promise<void> {
     if (notice) notices.set(id, notice);
   } finally {
     pending.delete(id);
+  }
+}
+
+// dropOnSprint moves cards to a sprint with no place chosen, as a drop on the strip
+// or on a List section's header does, since the page doesn't show that sprint's
+// list. Cards already there are skipped.
+export function dropOnSprint(cards: Ticket[], sprint: string): void {
+  const moving = cards.filter((c) => c.sprint !== sprint);
+  if (moving.length === 1) {
+    const t = moving[0]!;
+    placeTicket(t, { to: { status: t.status, sprint }, list: "column", after: null, before: null });
+  } else if (moving.length) {
+    const { sent, where } = sendTo(moving, sprint);
+    placeTickets(sent, where);
   }
 }
 

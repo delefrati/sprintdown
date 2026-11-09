@@ -4,7 +4,8 @@ import { RouterLink, useRoute, useRouter, type LocationQueryRaw } from "vue-rout
 import MoveNotices from "../components/MoveNotices.vue";
 import StatusTag from "../components/StatusTag.vue";
 import SelectionMenu from "../components/SelectionMenu.vue";
-import { dragged, dragging, dropClass, middles, onDragStart, placeTicket, placeTickets, slotForAll } from "../moves";
+import SprintStrip from "../components/SprintStrip.vue";
+import { dragged, dragging, dropClass, dropOnSprint, middles, onDragStart, placeTicket, placeTickets, slotForAll } from "../moves";
 import { openMenu, selectClick, selected, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
@@ -89,6 +90,9 @@ interface Section {
   key: string;
   label: string;
   closed: boolean;
+  // inFile says it's the backlog or a sprint in the sprints file, so a ticket can
+  // be moved to it.
+  inFile: boolean;
   rows: Ticket[];
 }
 
@@ -107,6 +111,7 @@ const sections = computed(() => keys.value.map((key): Section => ({
   key,
   label: new Map(sprintChoices(b.value, key)).get(key)!,
   closed: isClosedSprint(b.value, key),
+  inFile: key === "backlog" || b.value.sprints.some((x) => String(x.number) === key),
   rows: inOrder(filtered.value.filter((t) => t.sprint === key)),
 })));
 
@@ -141,11 +146,37 @@ function rowDrag(e: DragEvent, t: Ticket, s: Section) {
   else e.preventDefault();
 }
 
-// line is where a drop would land: the section, and the place in it.
+// line is where a drop would land: the section, and the place in it. head is the
+// section whose header a drag is over.
 const line = ref({ key: "", index: -1 });
+const head = ref("");
 
-// A section only takes its own rows for now, and a closed one none.
-const takes = (s: Section) => !s.closed && dragged.value.every((c) => c.sprint === s.key);
+// A closed section takes nothing. One that isn't in the sprints file can reorder
+// its own rows, but no ticket can be moved to it.
+const takes = (s: Section) => !s.closed && (s.inFile || dragged.value.every((c) => c.sprint === s.key));
+
+// A header takes rows from other sections, with no place chosen.
+const headTakes = (s: Section) => !s.closed && s.inFile && dragged.value.some((c) => c.sprint !== s.key);
+
+function headOver(e: DragEvent, s: Section) {
+  if (!dragging.value || !headTakes(s)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+  head.value = s.key;
+}
+
+function headLeave(e: DragEvent) {
+  const into = e.relatedTarget as Node | null;
+  if (!(into && (e.currentTarget as Node).contains(into))) head.value = "";
+}
+
+function headDrop(e: DragEvent, s: Section) {
+  if (!dragging.value || !headTakes(s)) return;
+  const cards = dragged.value;
+  e.preventDefault();
+  dragEnd();
+  dropOnSprint(cards, s.key);
+}
 
 function slotFor(e: DragEvent, s: Section, cards: Ticket[]) {
   return slotForAll(s.rows, middles(e.currentTarget as Element, "tr"), e.clientY, cards);
@@ -174,9 +205,9 @@ function drop(e: DragEvent, s: Section) {
   dragEnd();
   if (!slot) return;
   if (cards.length === 1) {
-    placeTicket(t, { to: { status: t.status, sprint: t.sprint }, list: "sprint", after: slot.after, before: slot.before });
+    placeTicket(t, { to: { status: t.status, sprint: s.key }, list: "sprint", after: slot.after, before: slot.before });
   } else {
-    const sent = cards.map((c) => ({ ticket: c, to: { status: c.status, sprint: c.sprint } }));
+    const sent = cards.map((c) => ({ ticket: c, to: { status: c.status, sprint: s.key } }));
     placeTickets(sent, { list: "sprint", after: slot.after, before: slot.before });
   }
 }
@@ -184,6 +215,7 @@ function drop(e: DragEvent, s: Section) {
 function dragEnd() {
   dragging.value = null;
   line.value = { key: "", index: -1 };
+  head.value = "";
 }
 </script>
 
@@ -198,6 +230,7 @@ function dragEnd() {
     <!-- The plain list URL brings back the defaults. -->
     <button type="button" @click="router.push('/list')">Clear</button>
   </div>
+  <SprintStrip />
   <MoveNotices />
   <p class="muted summary">{{ results.length }} of {{ b.tickets.length }} tickets · {{ pointCount(points(results)) }}</p>
   <table class="tickets">
@@ -205,7 +238,7 @@ function dragEnd() {
       <tr><th v-for="h in HEADERS" :key="h">{{ h }}</th></tr>
     </thead>
     <template v-for="s in sections" :key="s.key">
-      <tbody class="section-head">
+      <tbody class="section-head" :class="{ over: head === s.key }" @dragover="headOver($event, s)" @dragleave="headLeave" @drop="headDrop($event, s)">
         <tr>
           <th :colspan="HEADERS.length" scope="rowgroup">
             <button type="button" class="section-toggle" :aria-expanded="!collapsed.has(s.key)" @click="toggle(s.key)">
@@ -235,7 +268,7 @@ function dragEnd() {
             </td>
           </tr>
         </template>
-        <tr v-else class="no-tickets"><td :colspan="HEADERS.length" class="empty">{{ filtering ? "No tickets match these filters" : "No tickets" }}</td></tr>
+        <tr v-else class="no-tickets" :class="{ over: line.key === s.key }"><td :colspan="HEADERS.length" class="empty">{{ filtering ? "No tickets match these filters" : "No tickets" }}</td></tr>
       </tbody>
     </template>
   </table>

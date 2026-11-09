@@ -6,11 +6,12 @@ import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
 import MoveNotices from "../components/MoveNotices.vue";
 import SelectionMenu from "../components/SelectionMenu.vue";
+import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
-import { sendTo, useSelection } from "../selection";
+import { useSelection } from "../selection";
 import { inOrder, loadedBoard as b, sortedTickets } from "../store";
-import type { Field, Ticket } from "../types";
-import { boardPath, isCancelled, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, sprintLabel, ticketCount, uniq } from "../tickets";
+import type { Ticket } from "../types";
+import { boardPath, isCancelled, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -70,11 +71,9 @@ const owners = computed(() =>
 const sp = computed(() => b.value.sprints.find((s) => String(s.number) === sprint.value));
 const done = computed(() => tickets.value.filter((t) => isDone(b.value, t.status)));
 
-// Target is somewhere a card can be dropped: a status column, or another
-// sprint.
+// Target is a status column a card can be dropped on.
 interface Target {
   key: string;
-  field: Field;
   to: string;
 }
 
@@ -87,7 +86,7 @@ const columns = computed(() => {
     ({ key, title, target, tickets: ts, points: points(ts) });
   const cols = b.value.statuses.map((s) => {
     const key = "status:" + s;
-    return col(key, s, closed.value ? null : { key, field: "status", to: s }, inOrder(tickets.value.filter((t) => t.status === s)));
+    return col(key, s, closed.value ? null : { key, to: s }, inOrder(tickets.value.filter((t) => t.status === s)));
   });
   const other = tickets.value.filter((t) => !known.has(t.status));
   if (other.length) cols.push(col("other", "Unknown status", null, inOrder(other)));
@@ -96,28 +95,18 @@ const columns = computed(() => {
 
 useSelection(() => columns.value.map((c) => c.tickets));
 
-// sprintTargets are the sprints in the select other than this one, which a
-// card can be dropped on even when they have no tickets. A closed sprint is never
-// one, and a closed sprint's board has none, as its cards don't move.
-const sprintTargets = computed(() => closed.value ? [] :
-  options.value
-    .filter(([v]) => v !== sprint.value && !isClosedSprint(b.value, v))
-    .map(([v]): Target & { label: string } => ({ key: "sprint:" + v, field: "sprint", to: v, label: sprintLabel(v) })));
-
 // over is the drop target under a drag, to highlight it, and line where in its
 // list the drop would land.
 const over = ref("");
 const line = ref(-1);
 
-// slotFor is where a drop of cards on the element of a target lands in list. A
-// sprint has no list here, so no place is chosen, and the server picks one. It's
+// slotFor is where a drop of cards on the element of a target lands in list. It's
 // null where the cards already are.
-function slotFor(e: DragEvent, cards: Ticket[], list?: Ticket[]) {
-  if (!list) return { index: -1, after: null, before: null };
+function slotFor(e: DragEvent, cards: Ticket[], list: Ticket[]) {
   return slotForAll(list, middles(e.currentTarget as Element, ".card"), e.clientY, cards);
 }
 
-function dragOver(e: DragEvent, target: Target | null, list?: Ticket[]) {
+function dragOver(e: DragEvent, target: Target | null, list: Ticket[]) {
   if (!dragging.value || !target) return; // not a drop target for this card
   const slot = slotFor(e, dragged.value, list);
   if (!slot) {
@@ -136,9 +125,8 @@ function dragLeave(e: DragEvent, target: Target | null) {
 }
 
 // drop clears the drag here as well as on dragend: a status move redraws the
-// card in another column, so its dragend may not fire. Several cards dropped on a
-// sprint are sent there, as the menu sends them.
-function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
+// card in another column, so its dragend may not fire.
+function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
   const t = dragging.value;
   if (!t || !target) return;
   const cards = dragged.value;
@@ -148,11 +136,7 @@ function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
   over.value = "";
   if (!slot) return;
   if (cards.length === 1) {
-    const to = { status: t.status, sprint: t.sprint, [target.field]: target.to };
-    placeTicket(t, { to, list: "column", after: slot.after, before: slot.before });
-  } else if (target.field === "sprint") {
-    const { sent, where } = sendTo(cards, target.to);
-    placeTickets(sent, where);
+    placeTicket(t, { to: { status: target.to, sprint: t.sprint }, list: "column", after: slot.after, before: slot.before });
   } else {
     const sent = cards.map((c) => ({ ticket: c, to: { status: target.to, sprint: c.sprint } }));
     placeTickets(sent, { list: "column", after: slot.after, before: slot.before });
@@ -180,13 +164,7 @@ function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
     </div>
     <SyncReasons />
   </div>
-  <div v-if="sprintTargets.length" class="sprint-targets" :class="{ dragging }">
-    <span class="muted">Drop a card here to move it to</span>
-    <div v-for="s in sprintTargets" :key="s.key" class="sprint-target" :class="{ over: over === s.key }"
-      @dragover="dragOver($event, s)" @dragleave="dragLeave($event, s)" @drop="drop($event, s)">
-      {{ s.label }}
-    </div>
-  </div>
+  <SprintStrip v-if="!closed" :except="sprint" />
   <MoveNotices />
   <div class="columns">
     <section v-for="c in columns" :key="c.key" class="column" :class="{ other: c.key === 'other', over: over === c.key }"
