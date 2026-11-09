@@ -83,8 +83,12 @@ what you report. Report:
 - uncommitted changes, and which ticket they look like they're for;
 - commits that haven't been pushed;
 - tickets set to a done status that haven't been committed;
+- open tickets whose optional `repos` field has a name that isn't one of the code repos from
+  step 1, with the name. This holds with one code repo too, and with none every name counts.
+  It only reads the tickets, so it's checked even when step 1 skips the code repo checks;
 - tickets set to `in-progress` with no related change in the code repos named in their
-  optional `repos` field, or in any code repo when they have no such field.
+  `repos` field, or in any code repo when they have no such field. One with an unlisted name
+  is reported as above instead, since that repo can't be checked.
 
 If a `sprintdown` binary is available, run `sprintdown check --config <its sprintdown.yml>`
 and report what it finds.

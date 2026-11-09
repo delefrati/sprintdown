@@ -384,7 +384,8 @@ One tickets repo can hold the work for several code repos. Name them in its `CLA
 where its work goes. `/next` works in those repos and follows their `CLAUDE.md` files, runs each
 one's checks, and proposes a commit for each, with the ticket's `done` commit landing last. It
 asks when a ticket has no `repos` field or names a repo that isn't listed. `/whats-next` checks
-every repo for loose ends. A project with one code repo needs none of this.
+every repo for loose ends, and reports open tickets whose `repos` field names a repo that isn't listed.
+A project with one code repo needs none of this.
 
 They work in sessions opened in this repo. To have them in every project, link them into
 your user commands folder:
