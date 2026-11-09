@@ -121,10 +121,20 @@ count from there:
 When the ticket's "Done when" is met:
 1. Set its `status:` to `done`, again as a one-line edit.
 2. Show what changed in the tickets repo and in each code repo you changed, and propose commit
-   messages: `<ID>: <what>` for each code repo, `<ID>: done` for the ticket.
+   messages: `<ID>: <what>` for each code repo, `<ID>: done` for the ticket. In each of these
+   repos, also show what a commit and push would take along that isn't this ticket's work:
+   - **Other uncommitted files:** list the changed or untracked files this ticket's work
+     didn't touch. They stay out of the commit.
+   - **Unpushed commits:** list the commits the push would send that are already there, the
+     ones ahead of the branch's upstream, or not on the remote when it has none, with their
+     diff. The push sends them too.
+   With none of either, say nothing about them.
 3. **Wait for the user's go-ahead before these commits and pushes.** A go-ahead covers only
-   the diff that was shown.
+   the diff that was shown, and the unpushed commits only when they were listed with it. When
+   there are some, ask about them by name: push them along, or leave that repo unpushed.
 4. **Land the code first:** commits in different repos can't land together, so commit and push
-   each code repo in turn, and the ticket's `<ID>: done` last. A repo has landed once its push
-   succeeds. If a commit or push fails, stop there, say which repos have landed and which
-   haven't, and leave the ticket's `done` uncommitted.
+   each code repo in turn, and the ticket's `<ID>: done` last. Commit only the files this
+   ticket's work changed, naming each one, never with `git add -A`, `git add .` or
+   `git commit -a`. A repo has landed once its push succeeds. If a commit or push fails, or the
+   user leaves a repo unpushed, stop there, say which repos have landed and which haven't, and
+   leave the ticket's `done` uncommitted.
