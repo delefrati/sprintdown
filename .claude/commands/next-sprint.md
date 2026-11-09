@@ -126,4 +126,35 @@ they agree.
 1. Show the diff and propose the commit message `Sprint <n>: start` followed by the goal.
 2. **Wait for the user's go-ahead before every commit and push.** A go-ahead covers only
    the diff that was shown.
-3. Then suggest running `/next` to start the first ticket.
+3. When a sprint ended, say whether a release is due (step 9).
+4. Then suggest running `/next` to start the first ticket.
+
+## 9. Release
+
+Never create or push a tag: whether a version is worth keeping is the user's call. Do this
+for each code repo with a **release workflow**, a file in `.github/workflows/` that runs on a
+pushed tag (`on: push: tags`). For a repo without one, say nothing about releases. With
+several code repos, name the repo.
+
+1. **Last release:** the newest tag starting with `v` on the remote's default branch, such
+   as `git describe --tags --abbrev=0 --match 'v*' origin/main`. With none yet, every commit
+   counts as new.
+2. **Changes users would notice:** the commits since then that change the program or the
+   page. A commit that only touches tests or docs doesn't count. The tickets repo's
+   `CLAUDE.md` may have a **Releases** section that says which paths count. If no commit
+   counts, say nothing about releases.
+3. **Not now:** if the latest run of a workflow on the default branch failed (`gh run list
+   --branch <branch>`), or the repo has commits not pushed or changes not committed, say
+   that instead of suggesting a tag.
+4. **The project's conditions:** the Releases section may say what a version waits on. While
+   one of those conditions holds, say what the version waits on instead of suggesting a tag.
+5. **Tickets:** take the ticket IDs at the start of the commit subjects since the last release,
+   such as `SPD-12: ...`. Count them, and how many of them have a commit that counts in 2.
+6. **Version:** read the tickets that change the program. Before `1.0`, a new feature or a
+   breaking change makes the next `0.x`, and fixes alone make the next `0.x.y`. From `1.0`
+   on, a breaking change makes the next major version. With no release yet, it's the version
+   the Releases section names, else `v0.1.0`.
+7. **Say it:** in one line, the tickets done since the last release, how many change the
+   program, and the version, with why. Then the commands to tag the default branch and push
+   the tag, such as `git tag v0.2.0 origin/main && git push origin v0.2.0`, run in the code
+   repo.

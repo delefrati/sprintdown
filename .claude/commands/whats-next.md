@@ -20,7 +20,7 @@ many candidates in each list instead of 5.
 - **Code repos:** the ones named in the tickets repo's `CLAUDE.md` or `README.md`, usually
   one, or several with what each one holds. If they don't name any and the tickets repo is
   called `<name>-docs`, use the sibling `<name>` folder. If there's still none, skip the code
-  repo checks in step 4. Tickets and code may also share one repo.
+  repo checks in steps 4 and 5. Tickets and code may also share one repo.
 
 ## 2. Load the board
 
@@ -91,7 +91,37 @@ and report what it finds.
 
 Leave out anything that's clean.
 
-## 5. Recommend
+## 5. Release
+
+Say whether a release is due. Never create or push a tag: whether a version is worth keeping
+is the user's call. Do this for each code repo with a **release workflow**, a file in
+`.github/workflows/` that runs on a pushed tag (`on: push: tags`). For a repo without one,
+say nothing about releases. With several code repos, name the repo.
+
+1. **Last release:** the newest tag starting with `v` on the remote's default branch, such
+   as `git describe --tags --abbrev=0 --match 'v*' origin/main`. With none yet, every commit
+   counts as new.
+2. **Changes users would notice:** the commits since then that change the program or the
+   page. A commit that only touches tests or docs doesn't count. The tickets repo's
+   `CLAUDE.md` may have a **Releases** section that says which paths count. If no commit
+   counts, say nothing about releases.
+3. **Not now:** if the latest run of a workflow on the default branch failed (`gh run list
+   --branch <branch>`), or the repo has commits not pushed or changes not committed (step 4),
+   say that instead of suggesting a tag.
+4. **The project's conditions:** the Releases section may say what a version waits on. While
+   one of those conditions holds, say what the version waits on instead of suggesting a tag.
+5. **Tickets:** take the ticket IDs at the start of the commit subjects since the last release,
+   such as `SPD-12: ...`. Count them, and how many of them have a commit that counts in 2.
+6. **Version:** read the tickets that change the program. Before `1.0`, a new feature or a
+   breaking change makes the next `0.x`, and fixes alone make the next `0.x.y`. From `1.0`
+   on, a breaking change makes the next major version. With no release yet, it's the version
+   the Releases section names, else `v0.1.0`.
+7. **Say it:** in one line, the tickets done since the last release, how many change the
+   program, and the version, with why. Then the commands to tag the default branch and push
+   the tag, such as `git tag v0.2.0 origin/main && git push origin v0.2.0`, run in the code
+   repo.
+
+## 6. Recommend
 
 End with the single next step that fits best, and the command to run for it:
 
@@ -105,5 +135,6 @@ End with the single next step that fits best, and the command to run for it:
    or there are no sprints yet.
 
 Add up to two other steps that would also make sense, each in one line. When no sprint is
-planned and the backlog has ready tickets, one of them is `/plan-sprints` to plan ahead. Keep the whole
+planned and the backlog has ready tickets, one of them is `/plan-sprints` to plan ahead. When
+a release is due (step 5), one of them is its tag commands. Keep the whole
 report short enough to read at a glance. Don't start any of the work.
