@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // FieldEditor shows a ticket's field, its slot, with an Edit button, and
 // edits it in place: Save or Enter saves it, Cancel or Escape puts it back. The
-// owner's box suggests handles, and says when one is new.
+// owner's box suggests handles and says when one is new, and the epic's box
+// suggests open epics and says when a label is new or its epic is closed.
 import { computed, nextTick, ref, shallowRef } from "vue";
 import { inputText, saveInput, type EditField } from "../edits";
 import type { Notice } from "../moves";
 import { collaborators, loadCollaborators, loadedBoard, serverIndex } from "../store";
-import { ownerSuggestions } from "../tickets";
+import { epicHint, epicSuggestions, ownerSuggestions } from "../tickets";
 import type { Ticket } from "../types";
 
 const props = defineProps<{
@@ -36,13 +37,20 @@ async function stop() {
 const server = () => serverIndex.value.get(props.ticket.id) ?? props.ticket;
 
 const isOwner = computed(() => props.field === "owner");
+const isEpic = computed(() => props.field === "epic");
+const listID = computed(() => (isOwner.value ? "owner-suggestions" : isEpic.value ? "epic-suggestions" : undefined));
 const suggestions = computed(() =>
-  isOwner.value ? ownerSuggestions(loadedBoard.value.tickets, loadedBoard.value.people, collaborators.value ?? []) : []);
+  isOwner.value ? ownerSuggestions(loadedBoard.value.tickets, loadedBoard.value.people, collaborators.value ?? [])
+    : isEpic.value ? epicSuggestions(loadedBoard.value) : []);
 // isNew says the handle typed is in none of them. It waits for the collaborators,
 // so it doesn't call one of them new. Owners are free text, so it can still be saved.
 const isNew = computed(() => {
   const typed = text.value.trim();
   return isOwner.value && collaborators.value !== null && typed !== "" && !suggestions.value.includes(typed);
+});
+const hint = computed(() => {
+  if (isEpic.value) return epicHint(loadedBoard.value, text.value);
+  return isNew.value ? "New owner: no ticket, people list or collaborator has this handle." : "";
 });
 
 async function start() {
@@ -73,8 +81,8 @@ async function submit() {
 <template>
   <div class="field-editor">
     <form v-if="editing" class="field-edit" @submit.prevent="submit" @keydown.esc.prevent="cancel">
-      <input ref="box" v-model="text" :aria-label="field" :disabled="busy" :list="isOwner ? 'owner-suggestions' : undefined">
-      <datalist v-if="isOwner" id="owner-suggestions">
+      <input ref="box" v-model="text" :aria-label="field" :disabled="busy" :list="listID">
+      <datalist v-if="listID" :id="listID">
         <option v-for="h in suggestions" :key="h" :value="h"></option>
       </datalist>
       <button type="submit" :disabled="busy">{{ busy ? "Saving…" : "Save" }}</button>
@@ -85,7 +93,7 @@ async function submit() {
       <button v-if="!locked" ref="editButton" type="button" class="edit" :aria-label="'Edit ' + field" @click="start">Edit</button>
       <span v-else class="edit-locked muted" :title="locked" tabindex="0">can't edit</span>
     </template>
-    <p v-if="editing && isNew" class="field-hint muted">New owner: no ticket, people list or collaborator has this handle.</p>
+    <p v-if="editing && hint" class="field-hint muted">{{ hint }}</p>
     <p v-if="notice" :class="['banner', 'field-notice', notice.kind]">{{ notice.text }}</p>
   </div>
 </template>

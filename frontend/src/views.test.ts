@@ -1992,10 +1992,10 @@ describe("the owner box's suggestions", () => {
   it("doesn't ask before an owner box opens, or for another field", async () => {
     vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1" })));
     const { wrapper } = await show("/ticket/SPD-1");
-    await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
+    await wrapper.find('button[aria-label="Edit points"]').trigger("click");
     await flushPromises();
     expect(asked()).toBe(0);
-    expect(wrapper.find('input[aria-label="epic"]').attributes("list")).toBeUndefined();
+    expect(wrapper.find('input[aria-label="points"]').attributes("list")).toBeUndefined();
     expect(wrapper.find("#owner-suggestions").exists()).toBe(false);
   });
 });
@@ -2074,6 +2074,124 @@ describe("the board's owner filter", () => {
     expect(router.currentRoute.value.fullPath).toBe("/board/backlog?owner=-");
     expect(wrapper.findAll(".card").length).toBe(0);
     expect(picks(wrapper)).toEqual(["@bo", "Unassigned*"]);
+  });
+});
+
+describe("the epic box", () => {
+  const epicTicket = (id: string, title: string, status = "todo") =>
+    ticket({ id, title, status, sprint: "backlog", extra: { type: "epic" } });
+  function epicBoard() {
+    const b = testBoard();
+    b.problems = [];
+    b.tickets = [
+      ticket({ id: "SPD-1", epic: "Zebra" }), // backs an open epic
+      ticket({ id: "SPD-2", epic: "beta label" }), ticket({ id: "SPD-3", epic: "alpha label" }),
+      ticket({ id: "SPD-4", epic: "Finished" }), // its epic is closed
+      ticket({ id: "SPD-5", epic: "only cancelled", status: "cancelled" }),
+      epicTicket("SPD-20", "Zebra"), epicTicket("SPD-21", "Apple", "in-progress"), epicTicket("SPD-22", "Finished", "done"), epicTicket("SPD-23", "Dropped", "cancelled"),
+    ];
+    return b;
+  }
+  const WANT = ["Apple", "Zebra", "alpha label", "beta label"];
+  const offered = (w: VueWrapper) => w.findAll("#epic-suggestions option").map((o) => o.attributes("value"));
+
+  describe("on the ticket page", () => {
+    const box = (w: VueWrapper) => w.find('input[aria-label="epic"]');
+    const hint = (w: VueWrapper) => w.find(".field-hint");
+    async function open() {
+      board.value = epicBoard();
+      vi.mocked(api).mockImplementation(async (path: string) =>
+        path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1", epic: "Zebra" })));
+      const { wrapper } = await show("/ticket/SPD-1");
+      await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
+      await flushPromises();
+      return wrapper;
+    }
+
+    it("offers open epics, then labels with no epic ticket, and no closed ones", async () => {
+      const wrapper = await open();
+      expect(box(wrapper).attributes("list")).toBe("epic-suggestions");
+      expect(offered(wrapper)).toEqual(WANT);
+    });
+
+    it("says nothing about a label it offers", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("alpha label");
+      expect(hint(wrapper).exists()).toBe(false);
+    });
+
+    it("says when a label is new, comparing exactly, and still saves it", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const wrapper = await open();
+      await box(wrapper).setValue("zebra");
+      expect(hint(wrapper).text()).toContain("New epic");
+      await wrapper.find(".field-edit").trigger("submit");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/edit", expect.objectContaining({ field: "epic", to: "zebra" }));
+    });
+
+    for (const label of ["Finished", "Dropped"]) {
+      it(`says when ${label}'s epic is closed, and still saves it`, async () => {
+        vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+        const wrapper = await open();
+        await box(wrapper).setValue(label);
+        expect(hint(wrapper).text()).toContain("Closed epic");
+        await wrapper.find(".field-edit").trigger("submit");
+        await flushPromises();
+        expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/edit", expect.objectContaining({ field: "epic", to: label }));
+      });
+    }
+
+    it("doesn't touch the other boxes", async () => {
+      board.value = epicBoard();
+      vi.mocked(api).mockImplementation(async (path: string) =>
+        path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1" })));
+      const { wrapper } = await show("/ticket/SPD-1");
+      await wrapper.find('button[aria-label="Edit points"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('input[aria-label="points"]').attributes("list")).toBeUndefined();
+      expect(wrapper.find("#epic-suggestions").exists()).toBe(false);
+    });
+  });
+
+  describe("on the New ticket form", () => {
+    const box = (w: VueWrapper) => w.findAll(".new-ticket label").find((l) => l.text().startsWith("Epic"))!.find("input");
+    const hint = (w: VueWrapper) => w.find(".new-ticket .field-hint");
+    const open = async () => {
+      board.value = epicBoard();
+      return (await show("/new")).wrapper;
+    };
+
+    it("offers open epics, then labels with no epic ticket, and no closed ones", async () => {
+      const wrapper = await open();
+      expect(box(wrapper).attributes("list")).toBe("epic-suggestions");
+      expect(offered(wrapper)).toEqual(WANT);
+      expect(hint(wrapper).exists()).toBe(false);
+    });
+
+    it("says nothing about a label it offers", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("Apple");
+      expect(hint(wrapper).exists()).toBe(false);
+    });
+
+    it("says when a label is new", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("Brand new");
+      expect(hint(wrapper).text()).toContain("New epic");
+    });
+
+    it("says when a label's epic is closed, and sends it", async () => {
+      vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, ticket: { ...board.value!.tickets[1]!, id: "SPD-30" } }));
+      vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-30" })));
+      const wrapper = await open();
+      await box(wrapper).setValue("Finished");
+      expect(hint(wrapper).text()).toContain("Closed epic");
+      await wrapper.findAll(".new-ticket label").find((l) => l.text().startsWith("Title"))!.find("input").setValue("A title");
+      await wrapper.find(".new-ticket").trigger("submit");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets", expect.objectContaining({ epic: "Finished" }));
+    });
   });
 });
 

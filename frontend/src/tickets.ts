@@ -177,6 +177,27 @@ export function ownerSuggestions(tickets: Ticket[], people: string[] = [], colla
   return [...new Set([...uniq(tickets.map((t) => t.owner)), ...people, ...collaborators])];
 }
 
+// epicSuggestions is what the epic box offers: the open epic tickets' titles, then
+// the labels in use that have no epic ticket. A closed epic isn't offered, and a
+// cancelled ticket is in no epic.
+export function epicSuggestions(b: Board): string[] {
+  const epics = b.tickets.filter(isEpic);
+  const closed = (t: Ticket) => isDone(b, t.status) || isCancelled(b, t.status);
+  const titles = new Set(epics.map((t) => t.title));
+  const labels = uniq(b.tickets.filter((t) => !isEpic(t) && !isCancelled(b, t.status)).map((t) => t.epic));
+  return [...new Set([...uniq(epics.filter((t) => !closed(t)).map((t) => t.title)), ...labels.filter((l) => !titles.has(l))])];
+}
+
+// epicHint says what's special about the label typed in an epic box, "" when it's
+// one of the suggestions or empty. Labels are free text, so it can still be saved.
+export function epicHint(b: Board, typed: string): string {
+  const label = typed.trim();
+  if (!label || epicSuggestions(b).includes(label)) return "";
+  return b.tickets.some((t) => isEpic(t) && t.title === label)
+    ? "Closed epic: this label's epic ticket is done or cancelled."
+    : "New epic: no epic ticket or other ticket has this label.";
+}
+
 // searchText is a ticket's lowercased searchable text, built once per load:
 // each /api/board response brings new ticket objects.
 const searchTexts = new WeakMap<Ticket, string>();

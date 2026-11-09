@@ -8,7 +8,7 @@ import { useRoute, useRouter } from "vue-router";
 import { parseInput } from "../edits";
 import { notices, sendChange } from "../moves";
 import { loadedBoard as b } from "../store";
-import { sprintLabel, ticketPath } from "../tickets";
+import { epicHint, epicSuggestions, sprintLabel, ticketPath } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -32,6 +32,9 @@ const form = ref({
 });
 const busy = ref(false);
 const error = ref("");
+
+const epics = computed(() => epicSuggestions(b.value));
+const epicNote = computed(() => epicHint(b.value, form.value.epic));
 
 async function submit() {
   error.value = "";
@@ -81,7 +84,11 @@ async function submit() {
     </label>
     <label>Owner <input v-model="form.owner" :disabled="busy" placeholder="a handle, such as delefrati"></label>
     <label>Points <input v-model="form.points" :disabled="busy" inputmode="decimal"></label>
-    <label>Epic <input v-model="form.epic" :disabled="busy"></label>
+    <label>Epic <input v-model="form.epic" :disabled="busy" list="epic-suggestions"></label>
+    <datalist id="epic-suggestions">
+      <option v-for="e in epics" :key="e" :value="e"></option>
+    </datalist>
+    <p v-if="epicNote" class="field-hint muted">{{ epicNote }}</p>
     <label>Depends on <input v-model="form.depends_on" :disabled="busy" placeholder="SPD-1, SPD-2"></label>
     <label>Body <textarea v-model="form.body" rows="8" :disabled="busy" placeholder="Markdown"></textarea></label>
     <p v-if="error" class="banner error">{{ error }}</p>
