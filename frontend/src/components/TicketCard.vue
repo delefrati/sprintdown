@@ -8,8 +8,9 @@ import type { Ticket } from "../types";
 import { heldText, isDone, localText, ticketPath, waitingOn } from "../tickets";
 import Avatar from "./Avatar.vue";
 
-// list is the list the card shows in, for selecting a range of it.
-const { ticket, list } = defineProps<{ ticket: Ticket; list: Ticket[] }>();
+// list is the list the card shows in, for selecting a range of it. A read-only
+// card, in a closed sprint, can only be opened.
+const { ticket, list, readOnly = false } = defineProps<{ ticket: Ticket; list: Ticket[]; readOnly?: boolean }>();
 
 const unknownStatus = computed(() => ticket.status !== "" && !loadedBoard.value.statuses.includes(ticket.status));
 const waiting = computed(() =>
@@ -19,7 +20,7 @@ const waiting = computed(() =>
 // again until it's answered. One the user's clone changed can't move either,
 // but its card is draggable, so the drag can say why (see startDrag).
 const moving = computed(() => pending.has(ticket.id));
-const movable = computed(() => !!ticket.id && !moving.value);
+const movable = computed(() => !!ticket.id && !moving.value && !readOnly);
 
 const LOCAL_TITLE = "Changed in your clone, not pushed yet: it can't move until you push or discard the change";
 
@@ -31,8 +32,8 @@ const held = computed(() => heldText(ticket));
 <template>
   <RouterLink class="card" :class="{ pending: moving, local: !!local, selected: selected.has(ticket.id) }" :to="ticketPath(ticket.id)"
     :draggable="movable ? 'true' : 'false'" :title="local ? LOCAL_TITLE : undefined"
-    @click="selectClick($event, ticket, list)" @contextmenu="openMenu($event, ticket)"
-    @dragstart="onDragStart($event, ticket)" @dragend="dragging = null">
+    @click="readOnly || selectClick($event, ticket, list)" @contextmenu="readOnly || openMenu($event, ticket)"
+    @dragstart="readOnly ? $event.preventDefault() : onDragStart($event, ticket)" @dragend="dragging = null">
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>
     <div class="card-meta">

@@ -5,7 +5,7 @@ import { defineComponent, h } from "vue";
 import { addPage } from "./pages";
 import App from "./App.vue";
 import { api, post } from "./api";
-import { notices, placeTicket } from "./moves";
+import { dragging, notices, placeTicket } from "./moves";
 import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
 import { board, forgetCollaborators, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
@@ -334,30 +334,112 @@ describe("moves", () => {
     expect(wrapper.findAll(".card-id").map((c) => c.text())).toEqual(["SPD-1", "SPD-4"]);
   });
 
-  it("marks the current sprint and other active ones in the sprint menu", async () => {
+  // withStates is the test board with a third sprint, and these states.
+  function withStates(...states: ("closed" | "active" | "planned")[]) {
     const sprints = [...testBoard().sprints, { number: 3, start: "2026-11-30", end: "2026-12-11", goal: "" }];
-    const states = ["closed", "active", "active"] as const;
-    board.value = { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
+    return { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
+  }
+  const picker = (wrapper: VueWrapper) => wrapper.find("select").findAll("option").map((o) => o.text());
+
+  it("lists every sprint in the file's order with its state, then Backlog", async () => {
+    board.value = withStates("closed", "active", "planned");
     const { wrapper } = await show("/board");
-    expect(wrapper.find("select").findAll("option").map((o) => o.text())).toEqual([
-      "Sprint 2 (current)", "Sprint 3 (active)", "Backlog",
-    ]);
+    expect(picker(wrapper)).toEqual(["Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (planned)", "Backlog"]);
+    expect((wrapper.find("select").element as HTMLSelectElement).value).toBe("2");
   });
 
-  it("leaves closed sprints out of the menu and the drop targets", async () => {
-    const sprints = [...testBoard().sprints, { number: 3, start: "2026-11-30", end: "2026-12-11", goal: "" }];
-    const states = ["closed", "active", "planned"] as const;
-    board.value = { ...testBoard(), current_sprint: 2, sprints: sprints.map((s, i) => ({ ...s, state: states[i] })) };
-    let { wrapper } = await show("/board");
-    expect(wrapper.find("select").findAll("option").map((o) => o.text())).toEqual(["Sprint 2 (current)", "Sprint 3", "Backlog"]);
-    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 3", "Backlog"]);
+  it("keeps the file's order, not one by state or number", async () => {
+    const b = withStates("planned", "closed", "active");
+    board.value = { ...b, current_sprint: 3, sprints: [b.sprints[2]!, b.sprints[0]!, b.sprints[1]!] };
+    const { wrapper } = await show("/board");
+    expect(picker(wrapper)).toEqual(["Sprint 3 (current)", "Sprint 1 (planned)", "Sprint 2 (closed)", "Backlog"]);
+  });
 
-    // A closed sprint's URL still shows its board, marked closed, and still
-    // isn't a target from elsewhere.
-    ({ wrapper } = await show("/board/1"));
-    expect((wrapper.find("select").element as HTMLSelectElement).selectedOptions[0]!.text).toBe("Sprint 1 (closed)");
+  it("marks another active sprint as active", async () => {
+    board.value = withStates("closed", "active", "active");
+    const { wrapper } = await show("/board");
+    expect(picker(wrapper)).toEqual(["Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (active)", "Backlog"]);
+  });
+
+  it("still lists a sprint the file doesn't have, while it's the one open", async () => {
+    board.value = withStates("closed", "active", "planned");
+    const { wrapper } = await show("/board/9");
+    expect(picker(wrapper)).toEqual(["Sprint 9 (not in the sprints file)", "Sprint 1 (closed)", "Sprint 2 (current)", "Sprint 3 (planned)", "Backlog"]);
+  });
+
+  it("opens a closed sprint from the picker", async () => {
+    board.value = withStates("closed", "active", "planned");
+    const { wrapper, router } = await show("/board");
+    await wrapper.find("select").setValue("1");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/board/1");
     expect(wrapper.findAll(".card")).toHaveLength(4); // sprint 1's tickets
-    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 2", "Sprint 3", "Backlog"]);
+  });
+
+  it("never offers a closed sprint as a drop target", async () => {
+    board.value = withStates("closed", "active", "planned");
+    let { wrapper } = await show("/board");
+    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 3", "Backlog"]);
+    ({ wrapper } = await show("/board/3"));
+    expect(wrapper.findAll(".sprint-target").map((t) => t.text())).toEqual(["Sprint 2", "Backlog"]);
+  });
+
+  describe("a closed sprint's board", () => {
+    beforeEach(() => {
+      board.value = withStates("closed", "active", "planned");
+    });
+
+    it("has cards that can't be dragged", async () => {
+      const { wrapper } = await show("/board/1");
+      expect(card(wrapper, "SPD-1").attributes("draggable")).toBe("false");
+      await drag(wrapper, "SPD-1", wrapper.findAll(".column")[1]!);
+      expect(dragging.value).toBeNull();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("has cards that can't be selected", async () => {
+      const { wrapper } = await show("/board/1");
+      await card(wrapper, "SPD-1").trigger("click", { ctrlKey: true });
+      await card(wrapper, "SPD-1").trigger("click", { shiftKey: true });
+      expect(wrapper.findAll(".card.selected")).toHaveLength(0);
+    });
+
+    it("has no right-click menu on its cards", async () => {
+      const { wrapper } = await show("/board/1");
+      await card(wrapper, "SPD-1").trigger("contextmenu");
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+    });
+
+    it("still opens a ticket on a click", async () => {
+      const { wrapper } = await show("/board/1");
+      expect(card(wrapper, "SPD-1").attributes("href")).toContain("/ticket/SPD-1");
+    });
+
+    it("takes no drop", async () => {
+      const { wrapper } = await show("/board/1");
+      dragging.value = testBoard().tickets.find((t) => t.id === "SPD-1")!;
+      const column = wrapper.findAll(".column")[1]!;
+      const over = new Event("dragover", { bubbles: true, cancelable: true });
+      column.element.dispatchEvent(over);
+      await column.trigger("drop", { clientY: 0 });
+      await flushPromises();
+      expect(over.defaultPrevented).toBe(false);
+      expect(wrapper.findAll(".column.over")).toHaveLength(0);
+      expect(post).not.toHaveBeenCalled();
+      dragging.value = null;
+    });
+
+    it("has no drop strip, and only the unknown statuses' column is marked", async () => {
+      const { wrapper } = await show("/board/1");
+      expect(wrapper.find(".sprint-targets").exists()).toBe(false);
+      expect(wrapper.findAll(".column.other").map((c) => c.find("h2").text())).toEqual([expect.stringContaining("Unknown status")]);
+    });
+  });
+
+  it("leaves another sprint's cards movable", async () => {
+    board.value = withStates("closed", "active", "planned");
+    const { wrapper } = await show("/board/2");
+    expect(wrapper.findAll(".card").every((c) => c.attributes("draggable") === "true")).toBe(true);
   });
 
   it("lists every other sprint as a target, including one the sprints file doesn't have", async () => {

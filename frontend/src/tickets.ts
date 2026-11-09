@@ -214,6 +214,24 @@ export function syncNote(l: Local): string {
   return parts.join(" ");
 }
 
+// sprintChoices are the scopes to choose from: every sprint in the sprints file's
+// order, each with its state, then Backlog. shown, the one open, is there even when
+// the sprints file doesn't have it.
+export function sprintChoices(b: Board, shown: string): [string, string][] {
+  const choices = b.sprints.map((s): [string, string] => {
+    const state = s.number === b.current_sprint ? "current" : s.state;
+    return [String(s.number), sprintLabel(String(s.number)) + (state ? ` (${state})` : "")];
+  });
+  choices.push(["backlog", "Backlog"]);
+  if (!choices.some(([v]) => v === shown)) choices.unshift([shown, sprintLabel(shown) + " (not in the sprints file)"]);
+  return choices;
+}
+
+// isClosedSprint says whether the sprint or Backlog v is a closed sprint.
+export function isClosedSprint(b: Board, v: string): boolean {
+  return b.sprints.some((s) => String(s.number) === v && s.state === "closed");
+}
+
 // pullWhy and pushWhy say why the switches aren't doing their job, "" when
 // there's nothing to say.
 export function pullWhy(l: Local | undefined): string {

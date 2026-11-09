@@ -75,6 +75,10 @@ the URL and names the log. The log is in sprintdown's cache folder, one for each
 branch, readable only by you, and starts over on each start. If this project's `serve` is already
 running, it starts nothing and prints that one's URL. Stop it with `sprintdown stop`.
 
+The board's picker lists every sprint with its state, then Backlog, and opens on the current sprint.
+A closed sprint can be looked at but not rearranged: its cards can't be dragged or selected, and it
+takes no drops. Its tickets can still be edited on their own pages.
+
 It shows the sprint board, a backlog with filters and search, ticket pages, charts (burndown,
 burn-up, cumulative flow, velocity and cycle time), a report for each sprint and epic, and a
 page for new tickets. The board shows the branch as it is on the remote: while the page is

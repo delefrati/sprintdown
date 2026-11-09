@@ -10,7 +10,7 @@ import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotF
 import { sendTo, useSelection } from "../selection";
 import { inOrder, loadedBoard as b, sortedTickets } from "../store";
 import type { Field, Ticket } from "../types";
-import { boardPath, isCancelled, isDone, ownerText, points, reportPath, sprintLabel, ticketCount, uniq } from "../tickets";
+import { boardPath, isCancelled, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, sprintLabel, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -48,23 +48,11 @@ function toggle(owner: string) {
   setPicked(next);
 }
 
-// options are the sprints to work in: the active and planned ones, and
-// Backlog. A closed sprint is only there while it's the one shown, as when
-// opened from a link.
-const options = computed(() => {
-  const opts: [string, string][] = b.value.sprints
-    .filter((s) => s.state !== "closed" || String(s.number) === sprint.value)
-    .map((s) => [
-      String(s.number),
-      sprintLabel(String(s.number)) + (s.number === b.value.current_sprint ? " (current)"
-        : s.state === "closed" ? " (closed)" : s.state === "active" ? " (active)" : ""),
-    ]);
-  opts.push(["backlog", "Backlog"]);
-  if (!opts.some(([v]) => v === sprint.value)) {
-    opts.unshift([sprint.value, sprintLabel(sprint.value) + " (not in the sprints file)"]);
-  }
-  return opts;
-});
+const options = computed(() => sprintChoices(b.value, sprint.value));
+
+// A closed sprint can be looked at here, but its cards don't move, so what it
+// delivered doesn't change by accident. The ticket page and the server still can.
+const closed = computed(() => isClosedSprint(b.value, sprint.value));
 
 // Cancelled tickets stay in their sprint, but aren't on its board.
 const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !isCancelled(b.value, t.status)));
@@ -91,7 +79,7 @@ interface Target {
 }
 
 // One column per status, plus one for statuses that aren't configured, which
-// isn't a drop target. Keys are prefixed, so a status named "other" can't
+// isn't a drop target, and nor is any column of a closed sprint. Keys are prefixed, so a status named "other" can't
 // clash with that column.
 const columns = computed(() => {
   const known = new Set(b.value.statuses);
@@ -99,7 +87,7 @@ const columns = computed(() => {
     ({ key, title, target, tickets: ts, points: points(ts) });
   const cols = b.value.statuses.map((s) => {
     const key = "status:" + s;
-    return col(key, s, { key, field: "status", to: s }, inOrder(tickets.value.filter((t) => t.status === s)));
+    return col(key, s, closed.value ? null : { key, field: "status", to: s }, inOrder(tickets.value.filter((t) => t.status === s)));
   });
   const other = tickets.value.filter((t) => !known.has(t.status));
   if (other.length) cols.push(col("other", "Unknown status", null, inOrder(other)));
@@ -109,11 +97,11 @@ const columns = computed(() => {
 useSelection(() => columns.value.map((c) => c.tickets));
 
 // sprintTargets are the sprints in the select other than this one, which a
-// card can be dropped on even when they have no tickets. Closed sprints
-// aren't in the select, except the one shown, which isn't a target.
-const sprintTargets = computed(() =>
+// card can be dropped on even when they have no tickets. A closed sprint is never
+// one, and a closed sprint's board has none, as its cards don't move.
+const sprintTargets = computed(() => closed.value ? [] :
   options.value
-    .filter(([v]) => v !== sprint.value)
+    .filter(([v]) => v !== sprint.value && !isClosedSprint(b.value, v))
     .map(([v]): Target & { label: string } => ({ key: "sprint:" + v, field: "sprint", to: v, label: sprintLabel(v) })));
 
 // over is the drop target under a drag, to highlight it, and line where in its
@@ -201,13 +189,13 @@ function drop(e: DragEvent, target: Target | null, list?: Ticket[]) {
   </div>
   <MoveNotices />
   <div class="columns">
-    <section v-for="c in columns" :key="c.key" class="column" :class="{ other: !c.target, over: over === c.key }"
+    <section v-for="c in columns" :key="c.key" class="column" :class="{ other: c.key === 'other', over: over === c.key }"
       @dragover="dragOver($event, c.target, c.tickets)" @dragleave="dragLeave($event, c.target)" @drop="drop($event, c.target, c.tickets)">
       <h2>
         {{ c.title }}<span class="count">{{ c.tickets.length + (c.points ? " · " + c.points + " pts" : "") }}</span>
       </h2>
       <template v-if="c.tickets.length">
-        <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t" :list="c.tickets"
+        <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t" :list="c.tickets" :read-only="closed"
           :class="over === c.key ? dropClass(line, i, c.tickets.length) : undefined" />
       </template>
       <p v-else class="empty">No tickets</p>
