@@ -7,10 +7,11 @@ import ChartsView from "./views/ChartsView.vue";
 import ReportView from "./views/ReportView.vue";
 import EpicsView from "./views/EpicsView.vue";
 import NewTicketView from "./views/NewTicketView.vue";
+import SettingsView from "./views/SettingsView.vue";
 
 // Routes live in the URL's hash, so the server only serves one page:
 // #/board/<sprint>, #/backlog?<filters>, #/ticket/<ID>?tab=history, #/charts/<sprint>,
-// #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new. A route with
+// #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new, #/settings. A route with
 // meta.nav has a link in the navigation (see pages.ts).
 export function createAppRouter(history: RouterHistory = createWebHashHistory()) {
   return createRouter({
@@ -35,6 +36,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       },
       { path: "/ticket/:id", name: "ticket", component: TicketView },
       { path: "/new", name: "new", component: NewTicketView, meta: { nav: { label: "New ticket", order: 60 } } },
+      { path: "/settings", name: "settings", component: SettingsView, meta: { nav: { label: "Settings", order: 65 } } },
       // Anything else shows the current sprint's board.
       { path: "/:rest(.*)*", component: BoardView },
     ],

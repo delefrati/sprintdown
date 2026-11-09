@@ -70,6 +70,32 @@ export interface Local {
   // why it isn't pulling while it's on.
   auto_pull?: boolean;
   auto_pull_why?: string;
+  // auto_push is the Auto-push switch (POST /api/auto-push), auto_push_why why
+  // it isn't pushing while it's on, and no_push that this board doesn't push.
+  auto_push?: boolean;
+  auto_push_why?: string;
+  no_push?: boolean;
+}
+
+// Settings is what GET /api/settings answers: the settings in effect for this
+// serve. settings_file is empty when there's no settings file.
+export interface Settings {
+  settings_file: string;
+  repo: string;
+  tickets_dir: string;
+  sprints_file: string;
+  id_prefix: string;
+  id_pattern: string;
+  statuses: string[];
+  done_statuses: string[];
+  cancelled_statuses: string[];
+  branch: string;
+  remote: string;
+  avatar_url: string;
+  people: string[] | null;
+  port: number;
+  no_push: boolean;
+  pull_every: string;
 }
 
 // HistoryEvent is one commit that created, changed or deleted a ticket file
@@ -131,6 +157,8 @@ export interface Board {
   // What the user's clone has that isn't pushed yet. Missing while moves
   // are off, since the board then reads the clone itself.
   local?: Local;
+  // read_only says why moves are off, when they are.
+  read_only?: string;
   // The avatar_url setting: a URL template for owners' pictures, with
   // {owner} in it. Missing for initials only.
   avatar_url?: string;

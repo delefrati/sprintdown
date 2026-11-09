@@ -10,7 +10,7 @@ import { parseInput } from "./edits";
 import { createAppRouter } from "./router";
 import { board, forgetCollaborators, forgetHistory, NO_TOKEN, offline, pending, pullNow } from "./store";
 import { answer, boardWith, deferred, historyTicket, localTime as at, testBoard, ticket, ticketPage } from "./testdata";
-import type { History } from "./types";
+import type { History, Settings } from "./types";
 import styles from "./style.css?raw";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
@@ -83,12 +83,12 @@ describe("shell", () => {
 
   it("lists the pages in the navigation, marking the one shown", async () => {
     let { wrapper, router } = await show("/board/2");
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket"]);
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
     await router.push("/backlog?sprint=all");
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report", "New ticket"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog*", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
     ({ wrapper } = await show("/ticket/SPD-1"));
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings"]);
   });
 
   it("keeps every existing URL", async () => {
@@ -113,11 +113,11 @@ describe("shell", () => {
       nav: { label: "Reports", order: 70 },
     });
     await flushPromises();
-    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Reports"]);
-    await wrapper.findAll("nav a")[6]!.trigger("click");
+    expect(navText(wrapper)).toEqual(["Board*", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports"]);
+    await wrapper.findAll("nav a")[7]!.trigger("click");
     await flushPromises();
     expect(wrapper.find("main .reports").text()).toBe("Reports page");
-    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Reports*"]);
+    expect(navText(wrapper)).toEqual(["Board", "Backlog", "Charts", "Sprint report", "Epic report", "New ticket", "Settings", "Reports*"]);
   });
 
   it("shows plugin pages in their own group, only when there are any", async () => {
@@ -1750,82 +1750,227 @@ describe("the Sync button", () => {
   });
 });
 
-describe("the Auto-pull switch", () => {
-  function pullBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
+describe("the Settings page", () => {
+  function syncBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
     const b = testBoard();
     b.local = { remote: "origin/main", branch: "main", other_branch: false, ...local };
     return b;
   }
-  const button = (wrapper: VueWrapper) => wrapper.find(".auto-pull button");
+  const settings: Settings = {
+    settings_file: "/work/shop/sprintdown.yml", repo: "/work/shop", tickets_dir: "tickets", sprints_file: "tickets/sprints.yml",
+    id_prefix: "SPD", id_pattern: "", statuses: ["todo", "done"], done_statuses: ["done"], cancelled_statuses: ["cancelled"],
+    branch: "main", remote: "origin", avatar_url: "", people: null, port: 8801, no_push: false, pull_every: "5s",
+  };
+  // answers has the page's calls answered: the settings, and what's asked of boards.
+  function answers(boards: () => Response, s: Partial<Settings> = {}) {
+    vi.mocked(api).mockImplementation(async (path) =>
+      path === "/api/settings" ? answer(200, { ...settings, ...s }) : boards());
+  }
+  const switchOf = (wrapper: VueWrapper, name: string) =>
+    wrapper.findAll(".sync-switch-row").find((r) => r.find("button").text().startsWith(name))!;
+  const row = (wrapper: VueWrapper, name: string) =>
+    wrapper.findAll("table tr").find((r) => r.find("th").text() === name)?.find("td").text();
 
-  it("is off until the server says it's on", async () => {
-    board.value = pullBoard({ auto_pull: false });
-    const { wrapper } = await show("/board/1");
-    expect(button(wrapper).text()).toBe("Auto-pull: off");
-    expect(button(wrapper).attributes("aria-checked")).toBe("false");
+  beforeEach(() => {
+    answers(() => answer(304));
   });
 
-  it("isn't offered on a read-only board", async () => {
-    board.value = testBoard();
-    const { wrapper } = await show("/board/1");
-    expect(wrapper.find(".auto-pull").exists()).toBe(false);
+  it("has both switches, off until the server says they're on", async () => {
+    board.value = syncBoard({ auto_pull: false, auto_push: false });
+    const { wrapper } = await show("/settings");
+    for (const name of ["Auto-pull", "Auto-push"]) {
+      expect(switchOf(wrapper, name).find("button").text()).toBe(name + ": off");
+      expect(switchOf(wrapper, name).find("button").attributes("aria-checked")).toBe("false");
+    }
   });
 
-  it("turns on and off, and shows what the server answers, as every tab does", async () => {
-    board.value = pullBoard({ auto_pull: false });
-    vi.mocked(post).mockResolvedValue(answer(200, { pushed: false }));
-    vi.mocked(api).mockResolvedValue(answer(200, pullBoard({ auto_pull: true }), { ETag: '"on"' }));
-    const { wrapper } = await show("/board/1");
-    await button(wrapper).trigger("click");
-    await flushPromises();
-    expect(post).toHaveBeenCalledWith("/api/auto-pull", { on: true });
-    expect(button(wrapper).text()).toBe("Auto-pull: on");
-    expect(button(wrapper).attributes("aria-checked")).toBe("true");
+  for (const [name, path, field] of [["Auto-pull", "/api/auto-pull", "auto_pull"], ["Auto-push", "/api/auto-push", "auto_push"]] as const) {
+    it(`turns ${name} on and off, and shows what the server answers, as every tab does`, async () => {
+      board.value = syncBoard({ [field]: false });
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: false }));
+      answers(() => answer(200, syncBoard({ [field]: true }), { ETag: '"on"' }));
+      const { wrapper } = await show("/settings");
+      await switchOf(wrapper, name).find("button").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith(path, { on: true });
+      expect(switchOf(wrapper, name).find("button").text()).toBe(name + ": on");
+      expect(switchOf(wrapper, name).find("button").attributes("aria-checked")).toBe("true");
 
-    vi.mocked(api).mockResolvedValue(answer(200, pullBoard({ auto_pull: false }), { ETag: '"off"' }));
-    await button(wrapper).trigger("click");
-    await flushPromises();
-    expect(post).toHaveBeenLastCalledWith("/api/auto-pull", { on: false });
-    expect(button(wrapper).text()).toBe("Auto-pull: off");
+      answers(() => answer(200, syncBoard({ [field]: false }), { ETag: '"off"' }));
+      await switchOf(wrapper, name).find("button").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenLastCalledWith(path, { on: false });
+      expect(switchOf(wrapper, name).find("button").text()).toBe(name + ": off");
+    });
+
+    it(`says so when ${name} can't be changed, and stays as it was`, async () => {
+      board.value = syncBoard({ [field]: false });
+      vi.mocked(post).mockResolvedValue(answer(500, { error: "can't save the setting, so nothing changed: disk full" }));
+      const { wrapper } = await show("/settings");
+      await switchOf(wrapper, name).find("button").trigger("click");
+      await flushPromises();
+      expect(switchOf(wrapper, name).find(".banner.error").text()).toContain("can't save the setting");
+      expect(switchOf(wrapper, name).find("button").text()).toBe(name + ": off");
+    });
+  }
+
+  it("says that turning Auto-push on pushes at once, before it's on", async () => {
+    board.value = syncBoard({ auto_push: false });
+    const { wrapper } = await show("/settings");
+    expect(switchOf(wrapper, "Auto-push").text()).toContain("Turning it on pushes at once");
   });
 
-  it("says why it isn't pulling, next to the switch", async () => {
-    board.value = pullBoard({ auto_pull: true, auto_pull_why: "your clone is on spike, not main" });
-    const { wrapper } = await show("/board/1");
-    expect(wrapper.find(".auto-pull").text()).toContain("Not pulling: your clone is on spike, not main.");
+  it("says why each switch isn't working, next to it", async () => {
+    board.value = syncBoard({ auto_pull: true, auto_pull_why: "your clone is on spike, not main", auto_push: true, auto_push_why: "a merge is in progress in your clone." });
+    const { wrapper } = await show("/settings");
+    expect(switchOf(wrapper, "Auto-pull").find(".why").text()).toBe("Not pulling: your clone is on spike, not main.");
+    expect(switchOf(wrapper, "Auto-push").find(".why").text()).toBe("Not pushing: a merge is in progress in your clone.");
   });
 
-  it("says nothing while it's pulling, or off", async () => {
-    board.value = pullBoard({ auto_pull: true });
-    const { wrapper } = await show("/board/1");
-    expect(wrapper.find(".auto-pull").text()).toBe("Auto-pull: on");
+  it("says nothing about a switch that's working, or off", async () => {
+    board.value = syncBoard({ auto_pull: true, auto_push: false, auto_push_why: "left over" });
+    const { wrapper } = await show("/settings");
+    expect(wrapper.find(".why").exists()).toBe(false);
   });
 
-  it("says so when it can't be changed, and stays as it was", async () => {
-    board.value = pullBoard({ auto_pull: false });
-    vi.mocked(post).mockResolvedValue(answer(500, { error: "can't save the setting, so nothing changed: disk full" }));
-    vi.mocked(api).mockResolvedValue(answer(304));
-    const { wrapper } = await show("/board/1");
-    await button(wrapper).trigger("click");
-    await flushPromises();
-    expect(wrapper.find(".auto-pull .banner.error").text()).toContain("can't save the setting");
-    expect(button(wrapper).text()).toBe("Auto-pull: off");
+  it("disables Auto-push on a board that doesn't push, and says why", async () => {
+    board.value = syncBoard({ auto_push: false, no_push: true });
+    answers(() => answer(304), { no_push: true });
+    const { wrapper } = await show("/settings");
+    const s = switchOf(wrapper, "Auto-push");
+    expect(s.find("button").attributes("disabled")).toBeDefined();
+    expect(s.text()).toContain("this board doesn't push");
+    expect(switchOf(wrapper, "Auto-pull").find("button").attributes("disabled")).toBeUndefined();
+    expect(row(wrapper, "no_push")).toBe("true");
   });
 
-  it("hides the Sync button only while it's about to do the same", async () => {
-    board.value = pullBoard({ auto_pull: true, sync_commit: "abc123", sync_in: 1 });
+  it("offers neither switch on a read-only board, and says why", async () => {
+    board.value = { ...testBoard(), read_only: "the sprintdown serve on port 8801 is using this repo's branch main." };
+    const { wrapper } = await show("/settings");
+    expect(wrapper.find(".sync-switch").exists()).toBe(false);
+    expect(wrapper.find(".read-only").text()).toContain("the sprintdown serve on port 8801 is using this repo's branch main.");
+  });
+
+  it("shows the settings in effect, and where they change", async () => {
+    board.value = syncBoard({});
+    const { wrapper } = await show("/settings");
+    expect(wrapper.findAll("table th").map((h) => h.text())).toEqual([
+      "settings file", "repo", "tickets_dir", "sprints_file", "id_prefix", "statuses", "done_statuses", "cancelled_statuses",
+      "branch", "remote", "avatar_url", "people", "port", "no_push", "pull_every",
+    ]);
+    expect(row(wrapper, "settings file")).toBe("/work/shop/sprintdown.yml");
+    expect(row(wrapper, "statuses")).toBe("todo, done");
+    expect(row(wrapper, "people")).toBe("none");
+    expect(row(wrapper, "port")).toBe("8801");
+    expect(wrapper.text()).toContain("They change in the settings file, or when starting serve.");
+  });
+
+  it("shows id_pattern in place of id_prefix when it's set, and no settings file when there's none", async () => {
+    board.value = syncBoard({});
+    answers(() => answer(304), { id_pattern: "[A-Z]+-[0-9]+", settings_file: "" });
+    const { wrapper } = await show("/settings");
+    expect(row(wrapper, "id_pattern")).toBe("[A-Z]+-[0-9]+");
+    expect(row(wrapper, "id_prefix")).toBeUndefined();
+    expect(row(wrapper, "settings file")).toBe("none");
+  });
+
+  it("says so when the settings can't be read", async () => {
+    board.value = syncBoard({});
+    vi.mocked(api).mockImplementation(async () => answer(500));
+    const { wrapper } = await show("/settings");
+    expect(wrapper.find(".settings .banner.error").text()).toContain("Can't show the settings");
+  });
+
+  describe("the theme", () => {
+    const radio = (wrapper: VueWrapper, value: string) => wrapper.find<HTMLInputElement>(`input[type=radio][value=${value}]`);
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      localStorage.clear();
+      delete document.documentElement.dataset.theme;
+    });
+
+    it("starts on system", async () => {
+      board.value = syncBoard({});
+      const { wrapper } = await show("/settings");
+      expect(radio(wrapper, "system").element.checked).toBe(true);
+      expect(wrapper.find(".theme-not-kept").exists()).toBe(false);
+    });
+
+    it("applies a choice at once and keeps it, and system goes back to the machine's", async () => {
+      board.value = syncBoard({});
+      const { wrapper } = await show("/settings");
+      await radio(wrapper, "dark").trigger("change");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(radio(wrapper, "dark").element.checked).toBe(true);
+      await radio(wrapper, "light").trigger("change");
+      expect(document.documentElement.dataset.theme).toBe("light");
+      await radio(wrapper, "system").trigger("change");
+      expect(document.documentElement.dataset.theme).toBeUndefined();
+    });
+
+    it("shows the kept choice", async () => {
+      localStorage.setItem("sprintdown.theme", "dark");
+      board.value = syncBoard({});
+      const { wrapper } = await show("/settings");
+      expect(radio(wrapper, "dark").element.checked).toBe(true);
+    });
+
+    it("says the choice won't be kept when storage is off", async () => {
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("storage is off"); }, removeItem: () => {} });
+      board.value = syncBoard({});
+      const { wrapper } = await show("/settings");
+      expect(wrapper.find(".theme-not-kept").text()).toContain("won't be kept");
+    });
+  });
+});
+
+describe("the board and the clone's switches", () => {
+  function syncBoard(local: Partial<NonNullable<ReturnType<typeof testBoard>["local"]>>) {
+    const b = testBoard();
+    b.local = { remote: "origin/main", branch: "main", other_branch: false, ...local };
+    return b;
+  }
+
+  it("has no switch of its own", async () => {
+    board.value = syncBoard({ auto_pull: true, auto_push: true });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".sync-switch").exists()).toBe(false);
+    expect(wrapper.find(".sync-reasons").exists()).toBe(false);
+  });
+
+  it("still says why they aren't working", async () => {
+    board.value = syncBoard({ auto_pull: true, auto_pull_why: "your clone is on spike, not main", auto_push: true, auto_push_why: "your clone is also behind origin/main" });
+    const { wrapper } = await show("/board/1");
+    expect(wrapper.find(".sync-reasons").text()).toContain("Not pulling: your clone is on spike, not main.");
+    expect(wrapper.find(".sync-reasons").text()).toContain("Not pushing: your clone is also behind origin/main.");
+  });
+
+  it("hides the Sync button only while a switch is about to do the same", async () => {
+    board.value = syncBoard({ auto_pull: true, sync_commit: "abc123", sync_in: 1 });
     const { wrapper } = await show("/board/1");
     expect(wrapper.find("#banners .sync").exists()).toBe(false);
 
-    board.value = pullBoard({ auto_pull: true, auto_pull_why: "can't pull into your clone", sync_commit: "abc123", sync_in: 1 });
+    board.value = syncBoard({ auto_pull: true, auto_pull_why: "can't pull into your clone", sync_commit: "abc123", sync_in: 1 });
     await flushPromises();
     expect(wrapper.find("#banners .sync button").exists()).toBe(true);
 
-    board.value = pullBoard({ auto_pull: true, auto_pull_why: "your clone has commits not pushed yet", sync_commit: "abc123", sync_in: 1, sync_out: 1 });
+    board.value = syncBoard({ auto_pull: true, auto_pull_why: "your clone has commits not pushed yet", sync_commit: "abc123", sync_in: 1, sync_out: 1 });
     await flushPromises();
     expect(wrapper.find("#banners .sync button").exists()).toBe(true);
 
-    board.value = pullBoard({ auto_pull: true, sync_commit: "abc123", sync_out: 1 });
+    board.value = syncBoard({ auto_pull: true, sync_commit: "abc123", sync_out: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync button").exists()).toBe(true);
+
+    board.value = syncBoard({ auto_push: true, sync_commit: "abc123", sync_out: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync").exists()).toBe(false);
+
+    board.value = syncBoard({ auto_push: true, auto_push_why: "can't push: rejected", sync_commit: "abc123", sync_out: 1 });
+    await flushPromises();
+    expect(wrapper.find("#banners .sync button").exists()).toBe(true);
+
+    board.value = syncBoard({ auto_push: true, sync_commit: "abc123", sync_in: 1, sync_out: 1 });
     await flushPromises();
     expect(wrapper.find("#banners .sync button").exists()).toBe(true);
   });

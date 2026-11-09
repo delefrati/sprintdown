@@ -27,21 +27,21 @@ func autoPullFile(wt *worktree.Worktree) string {
 	return wt.Dir + "..auto-pull"
 }
 
-// saveAutoPull keeps the setting for the next serve.
-func saveAutoPull(wt *worktree.Worktree, on bool) error {
+// saveSwitch keeps a switch for the next serve, in file.
+func saveSwitch(file string, on bool) error {
 	if on {
-		return os.WriteFile(autoPullFile(wt), []byte("on\n"), 0o600)
+		return os.WriteFile(file, []byte("on\n"), 0o600)
 	}
-	if err := os.Remove(autoPullFile(wt)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-// autoPullSaved reads the setting. One that can't be read is off, as that leaves
-// the clone alone.
-func autoPullSaved(wt *worktree.Worktree) bool {
-	_, err := os.Stat(autoPullFile(wt))
+// switchSaved reads a switch. One that can't be read is off, as that leaves the
+// clone alone.
+func switchSaved(file string) bool {
+	_, err := os.Stat(file)
 	return err == nil
 }
 
@@ -166,26 +166,35 @@ func (s *Server) handleAutoPull(w http.ResponseWriter, r *http.Request) {
 	if wt == nil {
 		return
 	}
-	var req struct {
-		On *bool `json:"on"`
-	}
-	if err := decode(w, r, 4<<10, &req); err != nil || req.On == nil {
-		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad request: send on as true or false"})
+	on, ok := decodeSwitch(w, r)
+	if !ok {
 		return
 	}
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
-	if err := saveAutoPull(wt, *req.On); err != nil {
+	if err := saveSwitch(autoPullFile(wt), on); err != nil {
 		writeJSON(w, http.StatusInternalServerError, moveResponse{Error: "can't save the setting, so nothing changed: " + err.Error()})
 		return
 	}
 	s.autoPullRefused = autoPullRefusal{}
 	s.mu.Lock()
-	s.autoPull, s.autoPullWhy = *req.On, ""
+	s.autoPull, s.autoPullWhy = on, ""
 	s.wakeLocked()
 	s.mu.Unlock()
-	if *req.On {
+	if on {
 		s.pullClone(wt)
 	}
 	writeJSON(w, http.StatusOK, moveResponse{})
+}
+
+// decodeSwitch reads {"on": true or false}, and answers when it isn't that.
+func decodeSwitch(w http.ResponseWriter, r *http.Request) (on, ok bool) {
+	var req struct {
+		On *bool `json:"on"`
+	}
+	if err := decode(w, r, 4<<10, &req); err != nil || req.On == nil {
+		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad request: send on as true or false"})
+		return false, false
+	}
+	return *req.On, true
 }

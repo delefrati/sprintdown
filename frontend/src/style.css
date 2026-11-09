@@ -13,8 +13,26 @@
   --err-line: #e5a0a0;
   color-scheme: light dark;
 }
+/* The Settings page's choice: data-theme is missing for "system". Keep the two
+   sets of dark colors the same; theme.test.ts checks it. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #15181e;
+  --panel: #1e222a;
+  --text: #e3e6eb;
+  --muted: #98a1b0;
+  --line: #2f3440;
+  --accent: #7aa5f5;
+  --pill: #2a2f39;
+  --done: #5cc98a;
+  --warn-bg: #3a3220;
+  --warn-line: #7a6326;
+  --err-bg: #3a2224;
+  --err-line: #7a3a3e;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #15181e;
     --panel: #1e222a;
     --text: #e3e6eb;
@@ -141,10 +159,21 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-pick { padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; line-height: 0; }
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
 .owner-filter .clear { padding: 0 8px; font-size: 12px; }
-.auto-pull { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
-.auto-pull-switch { padding: 0 8px; font-size: 12px; }
-.auto-pull-switch.on { background: var(--pill); border-color: var(--accent); font-weight: 600; }
-.auto-pull .banner { margin: 0; padding: 2px 8px; }
+.sync-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
+.settings { max-width: 760px; }
+.settings section { margin-top: 20px; }
+.settings h2 { font-size: 15px; margin: 0 0 8px; }
+.settings p { margin: 4px 0; }
+.theme-choice { display: flex; gap: 16px; }
+.sync-switch-row { margin-top: 10px; }
+.sync-switch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.sync-switch { padding: 2px 10px; }
+.sync-switch.on { background: var(--pill); border-color: var(--accent); font-weight: 600; }
+.sync-switch-row .banner { margin: 0; padding: 2px 8px; }
+.settings table { border-collapse: collapse; width: 100%; }
+.settings th, .settings td { text-align: left; padding: 3px 12px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.settings th { font-weight: 400; color: var(--muted); white-space: nowrap; }
+.settings td { overflow-wrap: anywhere; }
 
 /* The ticket body's editor. */
 .body-editor textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace; }

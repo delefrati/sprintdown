@@ -252,6 +252,8 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	go srv.FollowWhileWatched(ctx, server.FollowEvery, c.PullEvery, pullReporter(stderr, branch))
 	// The Auto-pull switch keeps the user's clone up to date, while it's on.
 	go srv.AutoPullWhileWatched(ctx, server.FollowEvery, c.PullEvery)
+	// The Auto-push switch sends the clone's own commits, while it's on.
+	go srv.AutoPushWhileWatched(ctx, server.FollowEvery, c.PullEvery)
 	if err := srv.Serve(ctx, ln); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1

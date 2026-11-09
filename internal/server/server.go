@@ -105,9 +105,9 @@ type Server struct {
 	OnStop func()
 	// name is the user's clone's folder name, shown as the board's name.
 	name string
-	// repo is the path of the user's clone. Once the worktree is open, the
-	// settings' Repo is the worktree's instead.
-	repo string
+	// repo and file are the paths of the user's clone and of the settings file
+	// serve read. Once the worktree is open, the settings' are the worktree's.
+	repo, file string
 	// page is the page's files: the built page, or a fake one in tests.
 	page fs.FS
 
@@ -124,6 +124,9 @@ type Server struct {
 	// autoPullRefused is the last pull into the clone that git refused (see
 	// autopull.go). Under moveMu.
 	autoPullRefused autoPullRefusal
+	// autoPushRefused is the last push of the clone's commits that failed (see
+	// autopush.go). Under moveMu.
+	autoPushRefused autoPullRefusal
 
 	mu sync.Mutex
 	// watch says which files to watch: the settings of the last load attempt
@@ -148,6 +151,10 @@ type Server struct {
 	// pulling, "" when nothing's in the way (see autopull.go).
 	autoPull    bool
 	autoPullWhy string
+	// autoPush is the Auto-push switch, and autoPushWhy why it isn't pushing
+	// (see autopush.go).
+	autoPush    bool
+	autoPushWhy string
 	// localMu guards lastLocal, the last read of the user's clone, whose
 	// changes not pushed yet the board shows (see local.go).
 	localMu   sync.Mutex
@@ -185,7 +192,7 @@ func New(flags *config.Flags, getenv func(string) string) (*Server, error) {
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
-	s.repo = s.state.cfg.Repo
+	s.repo, s.file = s.state.cfg.Repo, s.state.cfg.File
 	s.name = filepath.Base(s.repo)
 	return s, nil
 }
@@ -216,6 +223,12 @@ func (s *Server) current() (*state, string, error) {
 	}
 	if s.autoPull {
 		tag += "\x00auto-pull: " + s.autoPullWhy
+	}
+	if s.autoPush {
+		tag += "\x00auto-push: " + s.autoPushWhy
+	}
+	if s.wt == nil && s.movesErr != nil {
+		tag += "\x00read-only: " + s.movesErr.Error()
 	}
 	return s.state, tag, s.err
 }
@@ -314,6 +327,8 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/preview", s.handlePreview)
 	mux.HandleFunc("POST /api/sync", s.handleSync)
 	mux.HandleFunc("POST /api/auto-pull", s.handleAutoPull)
+	mux.HandleFunc("POST /api/auto-push", s.handleAutoPush)
+	mux.HandleFunc("GET /api/settings", s.handleSettings)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	mux.HandleFunc("POST /api/stop", s.handleStop)
 	return headers(guard(addr, s.Token, mux))
@@ -374,6 +389,8 @@ type boardJSON struct {
 	// Local is what the user's clone has that isn't pushed yet. It's nil
 	// while moves are off, since the board then reads the clone itself.
 	Local *localJSON `json:"local,omitempty"`
+	// ReadOnly says why moves are off, when they are.
+	ReadOnly string `json:"read_only,omitempty"`
 	// AvatarURL is the avatar_url setting: a URL template for owners'
 	// pictures, with {owner} in it. Empty for initials only.
 	AvatarURL string `json:"avatar_url,omitempty"`
@@ -405,6 +422,12 @@ type localJSON struct {
 	// why it isn't pulling while it's on: what's in the way, or why a pull failed.
 	AutoPull    bool   `json:"auto_pull"`
 	AutoPullWhy string `json:"auto_pull_why,omitempty"`
+	// AutoPush is the Auto-push switch (POST /api/auto-push), and AutoPushWhy why
+	// it isn't pushing while it's on. NoPush says this board doesn't push, so
+	// the switch is off and can't be turned on.
+	AutoPush    bool   `json:"auto_push"`
+	AutoPushWhy string `json:"auto_push_why,omitempty"`
+	NoPush      bool   `json:"no_push,omitempty"`
 }
 
 type sprintJSON struct {
@@ -499,7 +522,10 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	if s.pullErr != nil {
 		out.PullError = s.pullErr.Error()
 	}
-	autoPull, autoPullWhy := s.autoPull, s.autoPullWhy
+	autoPull, autoPullWhy, autoPush, autoPushWhy := s.autoPull, s.autoPullWhy, s.autoPush, s.autoPushWhy
+	if s.wt == nil && s.movesErr != nil {
+		out.ReadOnly = s.movesErr.Error()
+	}
 	s.mu.Unlock()
 	for _, sp := range st.board.Sprints {
 		out.Sprints = append(out.Sprints, sprintJSON{
@@ -515,6 +541,10 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	out.Local = loc.json()
 	if out.Local != nil {
 		out.Local.AutoPull, out.Local.AutoPullWhy = autoPull, autoPullWhy
+		out.Local.NoPush = st.cfg.NoPush
+		if !st.cfg.NoPush {
+			out.Local.AutoPush, out.Local.AutoPushWhy = autoPush, autoPushWhy
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

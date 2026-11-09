@@ -213,3 +213,12 @@ export function syncNote(l: Local): string {
   else if (l.sync_other) parts.push(`${l.sync_other} files other than tickets come along too.`);
   return parts.join(" ");
 }
+
+// pullWhy and pushWhy say why the switches aren't doing their job, "" when
+// there's nothing to say.
+export function pullWhy(l: Local | undefined): string {
+  return l?.auto_pull && l.auto_pull_why ? `Not pulling: ${l.auto_pull_why.replace(/\.$/, "")}.` : "";
+}
+export function pushWhy(l: Local | undefined): string {
+  return l?.auto_push && l.auto_push_why ? `Not pushing: ${l.auto_push_why.replace(/\.$/, "")}.` : "";
+}

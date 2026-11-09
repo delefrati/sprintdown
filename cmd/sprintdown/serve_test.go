@@ -348,3 +348,35 @@ func TestCheckTakesTheSettings(t *testing.T) {
 		t.Errorf("--config: exit %d\n%s%s", code, out, errOut)
 	}
 }
+
+// The settings in effect have what the flags set, and a board that doesn't push
+// can't have Auto-push on.
+func TestSettingsShowTheFlagsThisServeWasGiven(t *testing.T) {
+	testrepo.IsolateGit(t)
+	r, _ := project(t)
+	p := startServe(t, r.Dir, t.TempDir(), "--pull-every", "7s", "--no-push", "--people", "ana,bo")
+
+	code, body := p.api(t, "GET", "/api/settings", "")
+	if code != http.StatusOK {
+		t.Fatalf("settings: %d: %s", code, body)
+	}
+	var got struct {
+		Repo      string   `json:"repo"`
+		Port      int      `json:"port"`
+		NoPush    bool     `json:"no_push"`
+		PullEvery string   `json:"pull_every"`
+		People    []string `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.PullEvery != "7s" || !got.NoPush || got.Port != p.port || got.Repo != r.Dir || strings.Join(got.People, ",") != "ana,bo" {
+		t.Errorf("settings: %+v, port %d, repo %s", got, p.port, r.Dir)
+	}
+	if strings.Contains(body, p.token) {
+		t.Errorf("the settings have the token: %s", body)
+	}
+	if code, body := p.api(t, "POST", "/api/auto-push", `{"on":true}`); code != http.StatusConflict || !strings.Contains(body, "doesn't push") {
+		t.Errorf("auto-push on: %d: %s", code, body)
+	}
+}
