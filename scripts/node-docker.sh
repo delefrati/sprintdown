@@ -2,6 +2,7 @@
 # Node doesn't need to be installed. Source this file from the repo root.
 #
 #   node_docker [docker run options...] -- <command> [args...]   # run a command in frontend/
+#   page_deps                         # install the page's packages, if the lockfile changed
 #   page_build [--check]              # build the page into internal/server/web/dist;
 #                                     # --check runs its type check and tests first
 
@@ -29,11 +30,15 @@ node_docker() {
     "${cmd[@]}"
 }
 
-page_build() {
+page_deps() {
   # npm ci only when the lockfile is newer than the last install.
   if [ ! .cache/node-modules/.package-lock.json -nt frontend/package-lock.json ]; then
     node_docker -- npm ci --no-audit --no-fund || return
   fi
+}
+
+page_build() {
+  page_deps || return
   local steps="npm run --silent build"
   if [ "${1:-}" = --check ]; then
     steps="npm run --silent typecheck && npm test --silent && $steps"

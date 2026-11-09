@@ -23,7 +23,7 @@ You need Docker. You don't need Node or Go.
 ./build.sh            # native binary for this machine -> bin/sprintdown
 ./test.sh             # all the checks: the page's type check and tests, then the Go tests
 ./serve.sh            # build, then restart the board in the background (see below)
-./dev.sh              # serve.sh, then the page's dev server with hot reload (see below)
+./dev.sh              # serve.sh without the page build, then the page's dev server with hot reload (see below)
 ./test.sh -run TestX -v ./internal/...   # only the page build, then go test with these; name the packages too
 ```
 
@@ -274,9 +274,15 @@ dev server; `serve` keeps running, as after `serve.sh`. After a change to the Go
 `./serve.sh` in another terminal, with the arguments you gave `dev.sh`: the dev page keeps
 working, since the port and the token stay.
 
+`dev.sh` starts without running `vite build`: the dev page is Vite's own, so the binary skips
+the page's production build and embeds the last one, or no page. `serve`'s API works either
+way. `npm ci` still runs only when the lockfile changed. To skip the page build elsewhere, set
+`SPRINTDOWN_NO_PAGE_BUILD=1` for `build.sh` or `serve.sh`.
+
 The dev page runs without `serve`'s CSP, since hot reload adds `<style>` tags. So something
 the CSP blocks, such as a style added at runtime, works there but not on the real page:
-check a change on the URL `serve.sh` prints before calling it done.
+check a change on the URL `serve.sh` prints before calling it done. Run `./serve.sh` for
+that, since after `dev.sh` that URL shows the last page build, not your change.
 
 `serve` checks every request's Host and Origin (see above). The dev server makes a request
 from its own page look like one from `serve`'s page, and passes any other through as it

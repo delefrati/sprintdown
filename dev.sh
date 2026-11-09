@@ -2,7 +2,8 @@
 # The dev loop: the page's Vite dev server with hot reload, next to sprintdown serve.
 # Needs only Docker, like build.sh.
 #
-#   ./dev.sh                         # (re)start serve as serve.sh does, then the dev server
+#   ./dev.sh                         # (re)start serve as serve.sh does, without the
+#                                    # page's production build, then the dev server
 #   ./dev.sh --repo X --no-push      # any arguments go to serve.sh, so to sprintdown serve
 #   SPRINTDOWN_DEV_PORT=5174 ./dev.sh
 #   ./dev.sh stop                    # stop serve, as ./serve.sh stop does
@@ -13,6 +14,10 @@
 # running, as after serve.sh. A change to the Go code needs ./serve.sh again, with the
 # same arguments; the dev server keeps working across it, since the port and the token
 # stay.
+#
+# The dev page is Vite's, from frontend/src, so serve's binary skips the page's production
+# build: it embeds the last one, if any. Run ./serve.sh to check a change on serve's own
+# page, which has the real CSP.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -24,7 +29,9 @@ fi
 
 port="${SPRINTDOWN_DEV_PORT:-5173}"
 
-./serve.sh "$@"
+# The dev server needs the page's packages, which page_build would otherwise install.
+page_deps
+SPRINTDOWN_NO_PAGE_BUILD=1 ./serve.sh "$@"
 
 # serve's URL, which serve.sh keeps, as http://127.0.0.1:<port>/?token=...: the dev
 # server gets only the address, and the page the token.
