@@ -6,6 +6,7 @@ import Avatar from "../components/Avatar.vue";
 import TicketCard from "../components/TicketCard.vue";
 import MoveNotices from "../components/MoveNotices.vue";
 import SelectionMenu from "../components/SelectionMenu.vue";
+import SprintActions from "../components/SprintActions.vue";
 import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
 import { useSelection } from "../selection";
@@ -164,6 +165,7 @@ function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
       <button v-if="picked.size" type="button" class="clear" @click="setPicked(new Set())">Clear</button>
     </div>
     <SyncReasons />
+    <SprintActions :sprint="sprint" />
   </div>
   <SprintStrip v-if="!closed" :except="sprint" />
   <MoveNotices />

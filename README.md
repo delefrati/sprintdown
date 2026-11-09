@@ -82,6 +82,10 @@ section, onto another section's rows to move it to that place, or onto a header 
 list to move it to that sprint. Selected rows move together. Click a header to fold it. Old `#/backlog`
 links still work.
 
+The board's toolbar can close the current sprint, start the next one, and reopen the last closed one.
+A dialog shows the dates and goal, where open tickets go, and backlog tickets to pick, and nothing
+changes until you confirm. It's one commit, and the notice afterwards has an Undo button.
+
 The board's picker lists every sprint with its state, then Backlog, and opens on the current sprint.
 A closed sprint can be looked at but not rearranged: its cards can't be dragged or selected, and it
 takes no drops. Its tickets can still be edited on their own pages.

@@ -234,6 +234,8 @@ type moveResponse struct {
 	IDTaken string `json:"id_taken,omitempty"`
 	// NewEpic is the epic ticket the change made, if it made one.
 	NewEpic string `json:"new_epic,omitempty"`
+	// Undo is what a sprint action changed, for the page to send back.
+	Undo *sprintUndo `json:"undo,omitempty"`
 }
 
 // fail is a move answer with only an error.
@@ -419,9 +421,9 @@ type fileEdit struct {
 // apply runs a change's last steps, for one file or more, all in one commit:
 // change the lines, run the checker, commit, push. If any step stops it,
 // every file goes back as it was. st is what the first steps loaded.
-func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, edits []fileEdit) (int, moveResponse) {
+func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, edits []fileEdit, raw ...rawFile) (int, moveResponse) {
 	// 3. Change exactly the lines asked for: each field's, or a new one.
-	paths, rels, undo, code, res := editFiles(st, edits)
+	paths, rels, undo, code, res := editFiles(st, edits, raw...)
 	if code != 0 {
 		return code, res
 	}
@@ -435,13 +437,17 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 	}
 	if len(added) > 0 {
 		undo()
-		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", brokenBy(edits, added), noun)
+		who := brokenBy(edits, added)
+		if who == "" {
+			who = id // a file that isn't a ticket's, such as the sprints file
+		}
+		code, res := fail(http.StatusUnprocessableEntity, "%s: the %s would break the ticket", who, noun)
 		res.Problems = added
 		return code, res
 	}
 
 	// 5. Commit as the user.
-	if err := wt.CommitFiles(paths, msg); err != nil {
+	if err := wt.CommitNew(paths, msg); err != nil {
 		undo()
 		return fail(http.StatusBadGateway, "can't commit: %v", err)
 	}
@@ -454,15 +460,45 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 	return s.publish(wt, st, rels, id, noun, edits)
 }
 
-// editFiles changes the lines edits asks for, in each ticket's file. It returns the
-// files, by path and relative to the repo, and how to put them back. If one fails,
-// all go back, and code and res are the answer.
-func editFiles(st *state, edits []fileEdit) (paths, rels []string, undo func(), code int, res moveResponse) {
+// rawFile is a file a change writes whole, such as the sprints file. rel is relative
+// to the repo.
+type rawFile struct {
+	rel   string
+	after []byte
+}
+
+// editFiles changes the lines edits asks for, in each ticket's file, and writes raw.
+// It returns the files, by path and relative to the repo, and how to put them back.
+// If one fails, all go back, and code and res are the answer.
+func editFiles(st *state, edits []fileEdit, raw ...rawFile) (paths, rels []string, undo func(), code int, res moveResponse) {
 	var saved [][]byte
 	undo = func() {
 		for i, before := range saved {
-			_ = replaceFile(paths[i], before)
+			if before == nil {
+				_ = os.Remove(paths[i]) // it wasn't there
+			} else {
+				_ = replaceFile(paths[i], before)
+			}
 		}
+	}
+	for _, f := range raw {
+		path := filepath.Join(st.cfg.Repo, filepath.FromSlash(f.rel))
+		before, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			undo()
+			code, res = fail(http.StatusInternalServerError, "%v", err)
+			return nil, nil, nil, code, res
+		}
+		write := replaceFile
+		if before == nil {
+			write = func(p string, b []byte) error { return os.WriteFile(p, b, 0o644) }
+		}
+		if err := write(path, f.after); err != nil {
+			undo()
+			code, res = fail(http.StatusInternalServerError, "%v", err)
+			return nil, nil, nil, code, res
+		}
+		paths, rels, saved = append(paths, path), append(rels, f.rel), append(saved, before)
 	}
 	for _, e := range edits {
 		path := filepath.Join(st.cfg.Repo, filepath.FromSlash(e.t.Path))

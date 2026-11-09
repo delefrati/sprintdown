@@ -249,6 +249,24 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .card.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .tickets tr.selected td { background: var(--pill); }
 .drag-count { position: fixed; top: -100px; left: -100px; padding: 2px 10px; border-radius: 6px; background: var(--accent); color: var(--panel); font-size: 13px; }
+.sprint-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.dialog-back { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow: auto; background: rgba(0, 0, 0, .45); }
+.dialog { width: 100%; max-width: 560px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
+.dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.dialog h3 { margin: 12px 0 6px; font-size: 14px; }
+.dialog p { margin: 8px 0; }
+.dialog .banner { margin: 8px 0; }
+.dialog label { display: block; margin: 8px 0; }
+.dialog label.check { display: flex; align-items: center; gap: 6px; }
+.dialog fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin: 10px 0; border: 1px solid var(--line); border-radius: 6px; }
+.dialog fieldset .wide, .dialog fieldset .banner { grid-column: 1 / -1; }
+.dialog fieldset input { display: block; width: 100%; }
+.picks ul { margin: 0; padding: 0; list-style: none; max-height: 240px; overflow: auto; }
+.picks li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 2px 0; }
+.picks li label { margin: 0; }
+.pick-id { color: var(--muted); }
+.pick-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.dialog-buttons { display: flex; gap: 8px; margin-top: 12px; }
 .selection-menu { position: fixed; z-index: 10; display: flex; flex-direction: column; min-width: 220px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
 .selection-menu button { display: block; padding: 4px 10px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .selection-menu button:hover:enabled, .selection-menu button:focus-visible { background: var(--pill); }

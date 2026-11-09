@@ -2460,6 +2460,313 @@ describe("renaming an epic", () => {
   });
 });
 
+describe("closing, starting and reopening sprints", () => {
+  type Sp = NonNullable<ReturnType<typeof testBoard>["sprints"]>[number];
+  const sp = (number: number, state: Sp["state"], start: string, end: string, goal = ""): Sp => ({ number, state, start, end, goal });
+  function sprintBoard(sprints: Sp[], tickets: ReturnType<typeof ticket>[] = []) {
+    const b = testBoard();
+    b.problems = [];
+    b.current_sprint = sprints.find((x) => x.state === "active")?.number ?? null;
+    b.sprints = sprints;
+    b.tickets = tickets;
+    b.local = { remote: "origin/main", branch: "main", other_branch: false };
+    return b;
+  }
+  const active = sp(1, "active", "2026-11-02", "2026-11-15", "First");
+  const planned = sp(2, "planned", "2026-11-20", "2026-11-29", "Second");
+  const cards = [ticket({ id: "SPD-1", points: 3 }), ticket({ id: "SPD-2", status: "done", points: 2 })];
+  const undo = { action: "start", number: 2, sprints: [], tickets: [] };
+  const form = (w: VueWrapper) => w.find(".sprint-dialog");
+  const lastBody = () => vi.mocked(post).mock.lastCall![1] as Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(at(10, 12));
+    vi.mocked(api).mockImplementation(async () => answer(304));
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true, undo }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    notices.delete("sprints");
+  });
+
+  describe("the options", () => {
+    const has = (w: VueWrapper, c: string) => w.find("button." + c).exists();
+
+    it("aren't on a read-only board", async () => {
+      board.value = { ...sprintBoard([active]), local: undefined };
+      const { wrapper } = await show("/board/1");
+      expect(wrapper.find(".sprint-actions").exists()).toBe(false);
+    });
+
+    it("offer closing on the current sprint's board only", async () => {
+      board.value = sprintBoard([active, planned]);
+      let { wrapper } = await show("/board/1");
+      expect(has(wrapper, "close-sprint")).toBe(true);
+      expect(has(wrapper, "start-sprint")).toBe(false);
+      ({ wrapper } = await show("/board/2"));
+      expect(has(wrapper, "close-sprint")).toBe(false);
+    });
+
+    it("offer starting on every board when no sprint is current", async () => {
+      board.value = sprintBoard([sp(1, "closed", "2026-11-02", "2026-11-09"), planned]);
+      for (const path of ["/board/1", "/board/2", "/board/backlog"]) {
+        const { wrapper } = await show(path);
+        expect(has(wrapper, "start-sprint"), path).toBe(true);
+      }
+    });
+
+    it("offer reopening on the last closed sprint's board only", async () => {
+      board.value = sprintBoard([sp(1, "closed", "2026-10-01", "2026-10-09"), sp(2, "closed", "2026-10-10", "2026-10-19")]);
+      let { wrapper } = await show("/board/2");
+      expect(has(wrapper, "reopen-sprint")).toBe(true);
+      expect(wrapper.find("button.reopen-sprint").attributes("disabled")).toBeUndefined();
+      ({ wrapper } = await show("/board/1"));
+      expect(has(wrapper, "reopen-sprint")).toBe(false);
+    });
+
+    it("turn reopening off while another sprint is active, and say why", async () => {
+      board.value = sprintBoard([sp(1, "closed", "2026-10-01", "2026-10-09"), sp(2, "active", "2026-11-01", "2026-11-20")]);
+      const { wrapper } = await show("/board/1");
+      expect(wrapper.find("button.reopen-sprint").attributes("disabled")).toBeDefined();
+      expect(wrapper.find(".why-not").text()).toContain("Sprint 2 is active");
+    });
+  });
+
+  describe("closing a sprint", () => {
+    async function open(sprints = [active, planned], tickets = cards) {
+      board.value = sprintBoard(sprints, tickets);
+      const { wrapper, router } = await show("/board/1");
+      await wrapper.find("button.close-sprint").trigger("click");
+      return { wrapper, router };
+    }
+
+    it("says what's done and open, and changes nothing until it's confirmed", async () => {
+      const { wrapper } = await open();
+      expect(form(wrapper).find(".closing-counts").text()).toBe("1 ticket and 2 points done, 1 ticket and 3 points open.");
+      expect(post).not.toHaveBeenCalled();
+      await form(wrapper).findAll(".dialog-buttons button")[1]!.trigger("click");
+      expect(form(wrapper).exists()).toBe(false);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("shows the planned sprint's dates and goal, and starts it by default", async () => {
+      const { wrapper } = await open();
+      expect(form(wrapper).find("legend").text()).toBe("Sprint 2 (planned)");
+      expect((form(wrapper).find('input[name="start"]').element as HTMLInputElement).value).toBe("2026-11-10");
+      expect((form(wrapper).find('input[name="end"]').element as HTMLInputElement).value).toBe("2026-11-19");
+      expect((form(wrapper).find('input[name="goal"]').element as HTMLInputElement).value).toBe("Second");
+      expect((form(wrapper).find('input[name="start-next"]').element as HTMLInputElement).checked).toBe(true);
+    });
+
+    it("closes and starts in one request, and opens the new sprint", async () => {
+      const { wrapper, router } = await open();
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/sprints/run", {
+        seen: [
+          { number: 1, state: "active", start: "2026-11-02", end: "2026-11-15", goal: "First" },
+          { number: 2, state: "planned", start: "2026-11-20", end: "2026-11-29", goal: "Second" },
+        ],
+        close: { number: 1, end: "2026-11-09" },
+        next: { number: 2, planned: true, start: "2026-11-10", end: "2026-11-19", goal: "Second" },
+        open_to: "2",
+      });
+      expect(router.currentRoute.value.path).toBe("/board/2");
+      expect(form(wrapper).exists()).toBe(false);
+    });
+
+    it("sends what was changed in the dialog", async () => {
+      const { wrapper } = await open();
+      await form(wrapper).find('input[name="end"]').setValue("2026-11-30");
+      await form(wrapper).find('input[name="goal"]').setValue("  Better  ");
+      await form(wrapper).find('select[name="open-to"]').setValue("backlog");
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(lastBody()).toMatchObject({ next: { end: "2026-11-30", goal: "Better" }, open_to: "backlog" });
+    });
+
+    it("won't confirm an end before the start", async () => {
+      const { wrapper } = await open();
+      await form(wrapper).find('input[name="end"]').setValue("2026-11-01");
+      expect(form(wrapper).find('button[type="submit"]').attributes("disabled")).toBeDefined();
+      expect(form(wrapper).find(".banner.error").text()).toContain("can't be before");
+    });
+
+    it("sends a new sprint when none is planned", async () => {
+      const { wrapper } = await open([active]);
+      expect(form(wrapper).find("legend").text()).toBe("Sprint 2 (new)");
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(lastBody()).toMatchObject({ next: { number: 2, planned: false, start: "2026-11-10", end: "2026-11-23", goal: "" }, open_to: "2" });
+    });
+
+    it("sends only the close, with tickets to the first planned sprint by default", async () => {
+      const { wrapper, router } = await open();
+      await form(wrapper).find('input[name="start-next"]').setValue(false);
+      expect(form(wrapper).find("fieldset").exists()).toBe(false);
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      const body = lastBody();
+      expect(body).toMatchObject({ close: { number: 1, end: "2026-11-09" }, open_to: "2" });
+      expect(body.next).toBeUndefined();
+      expect(router.currentRoute.value.path).toBe("/board/1");
+    });
+
+    it("can only send open tickets to the backlog when closing with none planned", async () => {
+      const { wrapper } = await open([active]);
+      await form(wrapper).find('input[name="start-next"]').setValue(false);
+      expect(form(wrapper).find('select[name="open-to"]').findAll("option").map((o) => o.text())).toEqual(["Backlog"]);
+    });
+
+    it("doesn't ask where open tickets go when there are none", async () => {
+      const { wrapper } = await open([active, planned], [ticket({ id: "SPD-2", status: "done" })]);
+      expect(form(wrapper).find('select[name="open-to"]').exists()).toBe(false);
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(lastBody().open_to).toBeUndefined();
+    });
+
+    // The board reloads while the answer is handled, with no sprint active any more.
+    it("finishes when closing only leaves no sprint active", async () => {
+      const { wrapper } = await open();
+      const after = sprintBoard([{ ...active, state: "closed", end: "2026-11-09" }, planned], cards);
+      vi.mocked(api).mockImplementation(async () => answer(200, after, { ETag: '"closed"' }));
+      await form(wrapper).find('input[name="start-next"]').setValue(false);
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(form(wrapper).exists()).toBe(false);
+      expect(wrapper.find(".notices").text()).toContain("Sprint 1 closed.");
+      expect(wrapper.find(".notices button.undo").exists()).toBe(true);
+      expect(wrapper.find("button.start-sprint").exists()).toBe(true);
+    });
+
+    it("keeps the dialog open and says why when it's refused", async () => {
+      vi.mocked(post).mockResolvedValue(answer(409, { error: "sprint 1 changed since the page read it, so nothing changed: look again" }));
+      const { wrapper, router } = await open();
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(form(wrapper).find(".banner.error").text()).toContain("sprint 1 changed");
+      expect(router.currentRoute.value.path).toBe("/board/1");
+    });
+  });
+
+  describe("picking backlog tickets", () => {
+    const backlog = [
+      ticket({ id: "SPD-5", sprint: "backlog", points: 5, owner: "ana" }),
+      ticket({ id: "SPD-6", sprint: "backlog", points: 1, depends_on: ["SPD-5"], rank: 1 }),
+      ticket({ id: "SPD-7", sprint: "backlog", points: 1, depends_on: ["SPD-1"] }),
+    ];
+    async function open() {
+      board.value = sprintBoard([active, planned], [...cards, ...backlog]);
+      const { wrapper } = await show("/board/1");
+      await wrapper.find("button.close-sprint").trigger("click");
+      return wrapper;
+    }
+    const box = (w: VueWrapper, id: string) => w.find<HTMLInputElement>(`.picks input[value="${id}"]`);
+
+    it("lists them in the board's order, none picked, saying what each waits on", async () => {
+      const wrapper = await open();
+      expect(wrapper.findAll(".pick-id").map((p) => p.text())).toEqual(["SPD-6", "SPD-5", "SPD-7"]);
+      expect(wrapper.findAll<HTMLInputElement>(".picks input").every((i) => !i.element.checked)).toBe(true);
+      expect(box(wrapper, "SPD-6").attributes("disabled")).toBeDefined();
+      expect(wrapper.findAll(".waits").map((x) => x.text())).toEqual(["waits on SPD-5", "waits on SPD-1"]);
+    });
+
+    it("sends the picks in the order shown, and a ticket can come with what it waits on", async () => {
+      const wrapper = await open();
+      await box(wrapper, "SPD-5").trigger("change");
+      expect(box(wrapper, "SPD-6").attributes("disabled")).toBeUndefined();
+      await box(wrapper, "SPD-6").trigger("change");
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      expect(lastBody().pick).toEqual(["SPD-6", "SPD-5"]);
+    });
+
+    it("drops a pick when what it waits on is unpicked", async () => {
+      const wrapper = await open();
+      await box(wrapper, "SPD-5").trigger("change");
+      await box(wrapper, "SPD-6").trigger("change");
+      await box(wrapper, "SPD-5").trigger("change");
+      expect(box(wrapper, "SPD-6").element.checked).toBe(false);
+    });
+
+    it("totals the sprint against what the last finished sprint got done", async () => {
+      const wrapper = await open();
+      expect(wrapper.find(".planning").text()).toBe("3 points in the sprint, and the last finished sprint got 2 done.");
+      await box(wrapper, "SPD-5").trigger("change");
+      expect(wrapper.find(".planning").text()).toContain("8 points in the sprint");
+    });
+
+    it("offers none when only closing", async () => {
+      const wrapper = await open();
+      await form(wrapper).find('input[name="start-next"]').setValue(false);
+      expect(wrapper.find(".picks").exists()).toBe(false);
+    });
+  });
+
+  it("starts a sprint with none current", async () => {
+    board.value = sprintBoard([sp(1, "closed", "2026-11-02", "2026-11-08"), planned]);
+    const { wrapper, router } = await show("/board/2");
+    await wrapper.find("button.start-sprint").trigger("click");
+    await form(wrapper).trigger("submit");
+    await flushPromises();
+    const body = lastBody();
+    expect(body.close).toBeUndefined();
+    expect(body).toMatchObject({ next: { number: 2, planned: true, start: "2026-11-10", end: "2026-11-19" } });
+    expect(router.currentRoute.value.path).toBe("/board/2");
+  });
+
+  it("reopens after a confirmation that names the sprint", async () => {
+    vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+    board.value = sprintBoard([sp(1, "closed", "2026-10-01", "2026-10-09", "Old")]);
+    const { wrapper } = await show("/board/1");
+    await wrapper.find("button.reopen-sprint").trigger("click");
+    expect(wrapper.find(".reopen-dialog").text()).toContain("Reopen Sprint 1?");
+    expect(post).not.toHaveBeenCalled();
+    await wrapper.find(".reopen-dialog").trigger("submit");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/sprints/reopen", { number: 1, state: "closed", start: "2026-10-01", end: "2026-10-09", goal: "Old" });
+    expect(wrapper.find(".reopen-dialog").exists()).toBe(false);
+    expect(wrapper.find(".notices button.undo").exists()).toBe(false);
+  });
+
+  describe("undo", () => {
+    async function closed() {
+      board.value = sprintBoard([active, planned], cards);
+      const { wrapper } = await show("/board/1");
+      await wrapper.find("button.close-sprint").trigger("click");
+      await form(wrapper).trigger("submit");
+      await flushPromises();
+      return wrapper;
+    }
+
+    it("is offered after the action, and sends back what its answer listed", async () => {
+      const wrapper = await closed();
+      expect(wrapper.find(".notices").text()).toContain("Sprint 2 started.");
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      await wrapper.find(".notices button.undo").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenLastCalledWith("/api/sprints/undo", undo);
+      expect(wrapper.find(".notices button.undo").exists()).toBe(false);
+    });
+
+    it("says why when something changed", async () => {
+      const wrapper = await closed();
+      vi.mocked(post).mockResolvedValue(answer(409, { error: "can't undo: SPD-1's sprint has changed since, so nothing changed" }));
+      await wrapper.find(".notices button.undo").trigger("click");
+      await flushPromises();
+      expect(wrapper.find(".notices .banner.error").text()).toContain("SPD-1's sprint has changed");
+    });
+
+    it("goes away when dismissed", async () => {
+      const wrapper = await closed();
+      await wrapper.find('.notices button[aria-label^="Dismiss"]').trigger("click");
+      expect(wrapper.find(".notices").exists()).toBe(false);
+    });
+  });
+});
+
 describe("new ticket", () => {
   async function fill(wrapper: VueWrapper, fields: Record<string, string>) {
     for (const [label, value] of Object.entries(fields)) {

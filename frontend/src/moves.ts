@@ -15,6 +15,8 @@ export interface Notice {
   text: string;
   // link is a ticket the notice points to, shown after the text.
   link?: string;
+  // undo is what a sprint action changed, for its Undo button to send back.
+  undo?: unknown;
 }
 
 // The server's answer to a move, an edit or a new ticket. ticket is the
@@ -28,6 +30,7 @@ export interface ChangeAnswer {
   problems?: Problem[];
   id_taken?: string;
   new_epic?: string;
+  undo?: unknown; // what a sprint action changed, to send back to undo it
 }
 
 // Words say what a change is in its notices: failed, such as "Couldn't move
@@ -230,6 +233,15 @@ export function dropOnSprint(cards: Ticket[], sprint: string): void {
     const { sent, where } = sendTo(moving, sprint);
     placeTickets(sent, where);
   }
+}
+
+// undoSprints undoes the sprint action a notice is about. It says why if it can't.
+export async function undoSprints(key: string): Promise<void> {
+  const undo = notices.get(key)?.undo;
+  if (!undo) return;
+  const { notice } = await sendChange("/api/sprints/undo", undo, { failed: "Couldn't undo", done: "Undid it" });
+  if (notice) notices.set(key, notice);
+  else notices.delete(key);
 }
 
 // inFlight is where each card shows while they're in flight: the first by the
