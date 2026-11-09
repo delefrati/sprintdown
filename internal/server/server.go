@@ -113,10 +113,11 @@ type Server struct {
 
 	// moveMu makes moves one at a time.
 	moveMu sync.Mutex
-	// pullMu makes pulls and follows one at a time (see Pull and Follow).
+	// pullMu makes pulls one at a time (see Pull). Follows don't take it, so
+	// a follow never makes a pull do nothing.
 	pullMu sync.Mutex
 	// followed is the remote-tracking commit the last pull or follow rebased
-	// onto. Under pullMu.
+	// onto. Under mu.
 	followed string
 	// beforePush, when set, runs before each push. Tests use it to push from
 	// another clone in between.

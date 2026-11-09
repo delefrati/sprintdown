@@ -44,19 +44,23 @@ const FollowEvery = time.Second
 // moved since the last pull or follow, as it does at once after a push or a
 // fetch from the user's clone. It's a pull without the fetch, so it needs no
 // network, and like a pull it sets aside what no longer applies. It does
-// nothing while a pull runs, or while moves are off. It leaves the last
-// pull's error on the board, since it didn't fetch, unless its own rebase
-// fails.
+// nothing while moves are off. It leaves the last pull's error on the board,
+// since it didn't fetch, unless its own rebase fails.
+//
+// It doesn't take pullMu. The follow loop ticks with the pull loop, and a
+// follow holding it would make the pull on the same tick do nothing, so a
+// push from elsewhere could wait several intervals. A follow and a pull may
+// run together: their rebases take turns under the move lock, and the second
+// one finds nothing to do.
 func (s *Server) Follow() (aside string, err error) {
 	s.mu.Lock()
-	wt := s.wt
+	wt, followed := s.wt, s.followed
 	s.mu.Unlock()
-	if wt == nil || !s.pullMu.TryLock() {
+	if wt == nil {
 		return "", nil
 	}
-	defer s.pullMu.Unlock()
 	tracked, err := wt.Tracking()
-	if err != nil || tracked == s.followed {
+	if err != nil || tracked == followed {
 		return "", nil // a pull will report a missing ref
 	}
 	aside, err = s.rebase(wt)
@@ -69,11 +73,14 @@ func (s *Server) Follow() (aside string, err error) {
 // rebase is the rest of a pull, under the move lock: rebase onto what was
 // fetched, set aside what no longer applies, and reload if HEAD moved.
 // It notes the remote-tracking commit it rebased onto, so Follow only acts
-// when that moves again. Callers hold pullMu.
+// when that moves again.
 func (s *Server) rebase(wt *worktree.Worktree) (aside string, err error) {
 	s.moveMu.Lock()
 	defer s.moveMu.Unlock()
-	s.followed, _ = wt.Tracking()
+	tracked, _ := wt.Tracking()
+	s.mu.Lock()
+	s.followed = tracked
+	s.mu.Unlock()
 	before, _ := wt.Head()
 	err = wt.Rebase()
 	if errors.Is(err, worktree.ErrConflict) {

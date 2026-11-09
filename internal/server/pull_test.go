@@ -182,6 +182,44 @@ func TestPullWhileOneRunsDoesNothing(t *testing.T) {
 	}
 }
 
+// The follow loop ticks with the pull loop, so a follow runs as often as not
+// when a pull starts. That pull must still fetch, or a push from elsewhere
+// waits for a later tick (SPD-84).
+func TestPullWhileAFollowRunsStillFetches(t *testing.T) {
+	e := setupMove(t, nil)
+	e.pushFromClone(t, ticket("SPD-2", "review", "1"))
+	// A move holds the lock, so the follow, with a ref to follow, waits in its
+	// rebase: it's running when the pull starts.
+	e.s.moveMu.Lock()
+	followed := make(chan error, 1)
+	go func() { _, err := e.s.Follow(); followed <- err }()
+	time.Sleep(100 * time.Millisecond)
+
+	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
+	want := testrepo.Git(t, e.bare, "rev-parse", "main")
+	pulled := make(chan error, 1)
+	go func() { _, err := e.s.Pull(); pulled <- err }()
+	deadline := time.Now().Add(5 * time.Second)
+	for testrepo.Git(t, e.user.Dir, "rev-parse", "refs/remotes/origin/main") != want {
+		if time.Now().After(deadline) {
+			e.s.moveMu.Unlock()
+			t.Fatal("the pull didn't fetch while a follow ran")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e.s.moveMu.Unlock()
+	if err := <-followed; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pulled; err != nil {
+		t.Fatal(err)
+	}
+	b := board(t, e.ts)
+	if b.Tickets[0].Status != "review" || b.Tickets[1].Status != "review" {
+		t.Errorf("the board shows SPD-1 %s, SPD-2 %s; want both review", b.Tickets[0].Status, b.Tickets[1].Status)
+	}
+}
+
 func TestPullEndpointPullsNow(t *testing.T) {
 	e := setupMove(t, nil)
 	e.pushFromElsewhere(t, ticket("SPD-1", "review", "1"))
