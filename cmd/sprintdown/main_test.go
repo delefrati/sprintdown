@@ -78,7 +78,7 @@ func TestHelp(t *testing.T) {
 }
 
 func TestHelpForACommandIsOnStdout(t *testing.T) {
-	for _, name := range []string{"serve", "stop", "check", "token"} {
+	for _, name := range []string{"serve", "stop", "check", "import", "token"} {
 		code, out, errOut := runArgs("help", name)
 		if code != 0 || errOut != "" || !strings.Contains(out, "Usage: sprintdown "+name) {
 			t.Errorf("help %s: exit %d, stdout %q, stderr %q", name, code, out, errOut)
@@ -90,7 +90,7 @@ func TestHelpForACommandIsOnStdout(t *testing.T) {
 }
 
 func TestCommandHelpSaysWhereSettingsComeFrom(t *testing.T) {
-	for _, name := range []string{"serve", "stop", "check"} {
+	for _, name := range []string{"serve", "stop", "check", "import"} {
 		if _, _, errOut := runArgs(name, "-h"); !strings.Contains(errOut, "sprintdown.yml and from SPRINTDOWN_*") {
 			t.Errorf("%s -h: stderr %q", name, errOut)
 		}

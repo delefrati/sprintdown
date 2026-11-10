@@ -333,6 +333,28 @@ Each problem names its setting, such as `points 8 isn't in allowed_points: 1, 2,
 that breaks one is stopped. A ticket that already broke one before the rules came in can still
 move. Epic tickets aren't held to them.
 
+## Import tickets from another tracker
+
+Export the tickets as CSV or JSON, then, in the tickets repo:
+
+```sh
+./bin/sprintdown import export.csv --map 'Key=id,Summary=title,Story Points=points,Blocked by=depends_on,Description=body'
+```
+
+A column named like a field, such as `title` or `depends_on`, fills it, and `--map` names the
+others. The other columns are left out, and listed. Statuses and sprints the project doesn't have
+are listed with what they can map to, and nothing is written until each is mapped:
+
+```sh
+./bin/sprintdown import export.csv --map '...' --status 'Open=todo,In Progress=in-progress,Done=done' --sprint 'Sprint 12=backlog'
+```
+
+Keys that match the ID pattern, such as `SPD-12`, are kept. Otherwise every ticket gets the next
+free ID, in the export's order, `depends_on` too, and the commit message lists the old keys. The
+result must pass `sprintdown check` before anything is written. The tickets then land in one
+commit, with nothing else in it, and aren't pushed. The details are in the
+[design](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#importing-tickets).
+
 ## Check for forbidden words
 
 Both repos are meant to be shareable, so on every push CI fails if a word on a forbidden list

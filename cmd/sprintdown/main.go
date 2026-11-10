@@ -33,6 +33,7 @@ Commands:
   serve     show the board in the browser, to move, create and edit tickets
   stop      stop this project's serve
   check     validate every ticket and the sprints file
+  import    turn another tracker's export, CSV or JSON, into tickets, in one commit
   token     print the saved token that serve uses
   version   print the version
   help      show this help
@@ -41,9 +42,9 @@ Run "sprintdown help <command>" for a command's flags.
 
 ` + settingsHelp
 
-// settingsHelp says where serve's, stop's and check's settings come from.
-const settingsHelp = `serve, stop and check also read settings from sprintdown.yml and from SPRINTDOWN_*
-environment variables, such as SPRINTDOWN_TICKETS_DIR for --tickets-dir. Flags
+// settingsHelp says where the commands' settings come from.
+const settingsHelp = `serve, stop, check and import read settings from sprintdown.yml and from SPRINTDOWN_*
+environment variables too, such as SPRINTDOWN_TICKETS_DIR for --tickets-dir. Flags
 win over the environment, and both over the file.
 `
 
@@ -66,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	switch args[0] {
 	case "check":
 		return runCheck(args[1:], stdout, stderr, getenv)
+	case "import":
+		return runImport(args[1:], stdout, stderr, getenv)
 	case "serve":
 		return runServe(args[1:], stdout, stderr, getenv)
 	case "stop":
@@ -91,7 +94,7 @@ func runHelp(args []string, stdout, stderr io.Writer, getenv func(string) string
 		return 0
 	}
 	switch args[0] {
-	case "serve", "stop", "check", "token":
+	case "serve", "stop", "check", "import", "token":
 		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
 	case "version", "help":
 		fmt.Fprint(stdout, usage)
@@ -117,10 +120,22 @@ func printFlags(fs *flag.FlagSet, w io.Writer, hide []string) {
 // own that extra adds. extra may be nil. Its help leaves out the flags in hide.
 // When flags is nil the command should exit with code.
 func parseFlags(name, about string, args []string, stderr io.Writer, hide []string, extra func(*flag.FlagSet)) (flags *config.Flags, code int) {
+	flags, rest, code := parseFlagsAndArgs(name, "", about, args, stderr, hide, extra)
+	if flags != nil && len(rest) > 0 {
+		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, rest[0])
+		return nil, 2
+	}
+	return flags, code
+}
+
+// parseFlagsAndArgs is parseFlags for a command that takes arguments too, named
+// in its usage by argsUsage, such as "FILE". Flags can come before or after
+// them. It returns the arguments.
+func parseFlagsAndArgs(name, argsUsage, about string, args []string, stderr io.Writer, hide []string, extra func(*flag.FlagSet)) (flags *config.Flags, rest []string, code int) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: sprintdown %s [flags]\n\n%s\n\nFlags:\n", name, about)
+		fmt.Fprintf(stderr, "Usage: sprintdown %s [flags]%s\n\n%s\n\nFlags:\n", name, map[bool]string{true: "", false: " " + argsUsage}[argsUsage == ""], about)
 		printFlags(fs, stderr, hide)
 		fmt.Fprintf(stderr, "\n%s", settingsHelp)
 	}
@@ -128,17 +143,19 @@ func parseFlags(name, about string, args []string, stderr io.Writer, hide []stri
 	if extra != nil {
 		extra(fs)
 	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil, 0
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, nil, 0
+			}
+			return nil, nil, 2
 		}
-		return nil, 2
+		if fs.NArg() == 0 {
+			return flags, rest, 0
+		}
+		rest = append(rest, fs.Arg(0))
+		args = fs.Args()[1:]
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, fs.Arg(0))
-		return nil, 2
-	}
-	return flags, 0
 }
 
 // warnIfNoPage says so when the binary was built without its page.

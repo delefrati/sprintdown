@@ -163,17 +163,23 @@ func Load(root, ticketsDir, sprintsFile string, id *regexp.Regexp) (*Board, erro
 		}
 	}
 
+	sprints, problems := LoadSprints(root, sprintsFile)
+	b.Sprints = sprints
+	b.Problems = append(b.Problems, problems...)
+	return b, nil
+}
+
+// LoadSprints reads the sprints file at sprintsFile, relative to root, as Load
+// does. A missing file means no sprints.
+func LoadSprints(root, sprintsFile string) ([]Sprint, []Problem) {
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(sprintsFile)))
 	switch {
 	case os.IsNotExist(err):
+		return nil, nil
 	case err != nil:
-		b.Problems = append(b.Problems, Problem{Path: sprintsFile, Msg: err.Error()})
-	default:
-		sprints, problems := parseSprints(sprintsFile, data)
-		b.Sprints = sprints
-		b.Problems = append(b.Problems, problems...)
+		return nil, []Problem{{Path: sprintsFile, Msg: err.Error()}}
 	}
-	return b, nil
+	return parseSprints(sprintsFile, data)
 }
 
 // ParseFile parses the file at rel, a path relative to the repo root, as Load
