@@ -168,6 +168,9 @@ people:
   - bo
 ```
 
+Names need v0.3.0 or later: an older `sprintdown` fails to load a settings file that has them. Have
+everyone upgrade before adding names to a shared `sprintdown.yml`.
+
 The owners' avatars above the columns filter the board: pick one or more to show only their
 tickets, or Unassigned for those with no owner. The counts follow, and the pick stays in the
 URL, so a reload or a shared link keeps it.
