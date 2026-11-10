@@ -11,6 +11,7 @@ import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import EpicPill from "../components/EpicPill.vue";
+import ExportDialog from "../components/ExportDialog.vue";
 import { inNoList, isCancelled, isClosedSprint, isEpic, ownerText, pointCount, points, searchText, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
@@ -121,6 +122,16 @@ const sections = computed(() => keys.value.map((key): Section => ({
 })));
 
 const results = computed(() => sections.value.flatMap((s) => s.rows));
+
+// exporting opens the export dialog, which saves the tickets shown, collapsed
+// sections too, in the List's order. The file is named for the board and the
+// scope, such as shop-sprint-4.csv.
+const exporting = ref(false);
+const exportName = computed(() => {
+  const { scope } = f.value;
+  const what = /^\d+$/.test(scope) ? `sprint-${scope}` : scope;
+  return `${b.value.name || "tickets"}-${what}`.replace(/[^\w.-]+/g, "-") + ".csv";
+});
 const filtering = computed(() => !!(f.value.status || f.value.owner || f.value.epic || f.value.q));
 
 // collapsed are the sections folded away, for as long as the page is open.
@@ -234,6 +245,7 @@ function dragEnd() {
     </select>
     <!-- The plain list URL brings back the defaults. -->
     <button type="button" @click="router.push('/list')">Clear</button>
+    <button type="button" class="export" :disabled="!results.length" @click="exporting = true">Export CSV…</button>
   </div>
   <SprintStrip />
   <MoveNotices />
@@ -278,4 +290,5 @@ function dragEnd() {
     </template>
   </table>
   <SelectionMenu list="sprint" />
+  <ExportDialog v-if="exporting" :tickets="results" :file-name="exportName" @done="exporting = false" />
 </template>

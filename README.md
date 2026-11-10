@@ -80,7 +80,9 @@ one for the backlog, each with its tickets and points. It opens on Open, the act
 and the backlog. All adds the closed sprints, or you can pick one sprint. Drag a row to reorder its
 section, onto another section's rows to move it to that place, or onto a header or the strip above the
 list to move it to that sprint. Selected rows move together. Click a header to fold it. Old `#/backlog`
-links still work.
+links still work. Export CSV… saves the tickets the filters show, in the List's order, with a column for
+each frontmatter field, and the body too when the dialog's checkbox is ticked, so a spreadsheet opens it
+and `sprintdown import` reads it back.
 
 The board's toolbar can close the current sprint, start the next one, and reopen the last closed one.
 A dialog shows the dates and goal, where open tickets go, and backlog tickets to pick, and nothing

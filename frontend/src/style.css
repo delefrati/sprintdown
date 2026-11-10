@@ -291,6 +291,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .pick-id { color: var(--muted); }
 .pick-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .dialog-buttons { display: flex; gap: 8px; margin-top: 12px; }
+.export-dialog .export-columns { overflow-wrap: anywhere; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .selection-menu { position: fixed; z-index: 10; display: flex; flex-direction: column; min-width: 220px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
 .selection-menu button { display: block; padding: 4px 10px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .selection-menu button:hover:enabled, .selection-menu button:focus-visible { background: var(--pill); }

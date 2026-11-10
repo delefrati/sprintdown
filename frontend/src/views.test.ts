@@ -881,6 +881,90 @@ describe("the List", () => {
     expect(wrapper.findAll("thead th").map((h) => h.text())).toEqual(["ID", "Title", "Status", "Owner", "Points", "Epic", "Depends on"]);
   });
 
+  describe("Export CSV", () => {
+    let saved: { name: string; blob: Blob }[] = [];
+    beforeEach(() => {
+      saved = [];
+      let blob: Blob | undefined;
+      URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return "blob:test"; });
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        saved.push({ name: this.download, blob: blob! });
+      });
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    const dialog = (w: VueWrapper) => w.find(".export-dialog");
+    const button = (w: VueWrapper, label: string) => dialog(w).findAll("button").find((x) => x.text() === label)!;
+
+    // exported opens the dialog, does what's asked in it, and downloads. It returns
+    // the file saved: its name, its text, its header and its rows' first cells, the IDs.
+    async function exported(path: string, { before, inDialog }: { before?: (w: VueWrapper) => Promise<void>; inDialog?: (w: VueWrapper) => Promise<void> } = {}) {
+      const { wrapper } = await show(path);
+      if (before) await before(wrapper);
+      await wrapper.find("button.export").trigger("click");
+      if (inDialog) await inDialog(wrapper);
+      await button(wrapper, "Download").trigger("click");
+      expect(dialog(wrapper).exists()).toBe(false);
+      expect(saved).toHaveLength(1);
+      const text = await saved[0]!.blob.text();
+      const lines = text.split("\r\n");
+      return { name: saved[0]!.name, text, header: lines[0]!.replace("\ufeff", ""), ids: lines.slice(1, -1).map((l) => l.split(",")[0]) };
+    }
+
+    it("saves nothing until Download, and says what it will save", async () => {
+      const { wrapper } = await show("/list?scope=2");
+      expect(wrapper.find("button.export").text()).toBe("Export CSV…");
+      await wrapper.find("button.export").trigger("click");
+      expect(dialog(wrapper).text()).toContain("3 tickets, as the List shows them now, saved as demo-sprint-2.csv");
+      expect(dialog(wrapper).find(".export-columns").text()).toBe("id, title, status, sprint, owner, points, epic, depends_on, rank");
+      await dialog(wrapper).find('input[name="with-body"]').setValue(true);
+      expect(dialog(wrapper).find(".export-columns").text()).toMatch(/, rank, body$/);
+      expect(saved).toEqual([]);
+    });
+
+    it("closes with Cancel or Escape, saving nothing", async () => {
+      const { wrapper } = await show("/list");
+      await wrapper.find("button.export").trigger("click");
+      await button(wrapper, "Cancel").trigger("click");
+      expect(dialog(wrapper).exists()).toBe(false);
+      await wrapper.find("button.export").trigger("click");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await flushPromises();
+      expect(dialog(wrapper).exists()).toBe(false);
+      expect(saved).toEqual([]);
+    });
+
+    it("saves the tickets shown, in the List's order, one column per field", async () => {
+      board.value!.tickets[2]!.extra = { reporter: "ana" }; // SPD-3, in sprint 2
+      const got = await exported("/list");
+      expect(got.name).toBe("demo-open.csv");
+      expect(got.header).toBe("id,title,status,sprint,owner,points,epic,depends_on,rank,reporter");
+      expect(got.ids).toEqual(["SPD-4", "SPD-3", "SPD-5", "SPD-6"]);
+    });
+
+    it("saves only what the filters leave, collapsed sections too", async () => {
+      const got = await exported("/list?scope=all&status=done", { before: (w) => w.findAll(".section-toggle")[0]!.trigger("click") });
+      expect(got.name).toBe("demo-all.csv");
+      expect(got.ids).toEqual(["SPD-2", "SPD-4"]);
+    });
+
+    it("adds the body as a last column when asked, and only then", async () => {
+      board.value!.tickets[2]!.body = "First line, with a comma\n\n- a list\n";
+      const got = await exported("/list?scope=2", { inDialog: (w) => dialog(w).find('input[name="with-body"]').setValue(true) });
+      expect(got.header).toBe("id,title,status,sprint,owner,points,epic,depends_on,rank,body");
+      expect(got.text).toContain('SPD-3,Ticket SPD-3,todo,2,,3,,,,"First line, with a comma\n\n- a list"\r\n');
+      expect(got.text).toContain("SPD-5,Ticket SPD-5,todo,2,,,,,,\r\n");
+      saved = [];
+      expect((await exported("/list?scope=2")).header).not.toContain("body");
+    });
+
+    it("can't open when nothing is shown", async () => {
+      const { wrapper } = await show("/list?q=nothing-matches");
+      expect(wrapper.find("button.export").attributes("disabled")).toBeDefined();
+    });
+  });
+
   it("gives a sprint the file doesn't have a section before Backlog", async () => {
     board.value!.tickets.push(ticket({ id: "SPD-7", sprint: "9" }));
     const { wrapper } = await show("/list");
