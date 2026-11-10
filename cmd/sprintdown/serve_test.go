@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 	if args := os.Getenv(runArgsEnv); args != "" {
 		os.Exit(run(strings.Split(args, "\x1f"), os.Stdout, os.Stderr, os.Getenv))
 	}
+	if args := os.Getenv(hungEnv); args != "" {
+		hang(strings.Split(args, "\x1f"))
+	}
 	os.Exit(m.Run())
 }
 

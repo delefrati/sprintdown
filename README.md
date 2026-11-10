@@ -213,6 +213,13 @@ project's usual port. A `serve` that moved to another port and holds no lock nee
 exits with 0 when nothing is running, and with 1 if it can't stop that `serve`, or if another
 project's `serve` answered on the port.
 
+A `serve` that hangs, not answering or still running 10 seconds after it agreed, isn't killed:
+`stop` names its PID and exits with 1. `sprintdown stop --force` kills it, but only the process
+the worktree's lock names for this project, never another project's, and never one from an older
+sprintdown, whose lock has no PID. `sprintdown stop --all` stops every `serve` on the machine
+that holds a lock, whatever its project, with a line for each, and takes no settings flags. Add
+`--force` to kill the ones that hang.
+
 ## When there's a conflict
 
 sprintdown never merges a conflict for you. It stops, says why, and leaves your clone as it was.

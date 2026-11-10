@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -342,5 +343,287 @@ func TestStopFlagsAndArguments(t *testing.T) {
 	}
 	if code, out, _ := runArgs("help"); code != 0 || !strings.Contains(out, "stop ") {
 		t.Errorf("help doesn't list stop: %q", out)
+	}
+}
+
+// hungEnv, when set, makes the test binary act as a serve that hangs instead of
+// running the tests: see hang.
+const hungEnv = "SPRINTDOWN_TEST_HUNG"
+
+// hang is a serve that hangs, for stop to deal with. args are its mode, the repo
+// whose lock it takes, and the repo its lock says it shows. It listens on a port
+// of its own, and its mode says what it does with requests: "silent" never
+// answers, and "stays" answers 200 to all, /api/stop too, and keeps running.
+func hang(args []string) {
+	mode, repo, shown := args[0], args[1], args[2]
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	cache, err := worktree.CacheDir()
+	if err == nil {
+		_, err = worktree.TakeLock(repo, "origin", "main", cache, port)
+	}
+	if err == nil && shown != repo {
+		err = rewriteLock(cache, fmt.Sprintf("%d\n%s\n%d\n", port, shown, os.Getpid()))
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	if mode == "stays" {
+		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{}`)
+		}))
+	} else {
+		go func() {
+			var held []net.Conn
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				held = append(held, conn)
+			}
+		}()
+	}
+	fmt.Printf("hung on %d\n", port)
+	select {}
+}
+
+// rewriteLock writes content in the one lock on main in cache, as an older or
+// another project's serve would have.
+func rewriteLock(cache, content string) error {
+	paths, err := filepath.Glob(filepath.Join(cache, "*", "main.lock"))
+	if err != nil || len(paths) != 1 {
+		return fmt.Errorf("want one lock, have %v: %v", paths, err)
+	}
+	return os.WriteFile(paths[0], []byte(content), 0o600)
+}
+
+var hungLine = regexp.MustCompile(`hung on (\d+)`)
+
+// startHung starts a serve that hangs, as hang says, with cache as its cache
+// folder. It's killed when the test ends.
+func startHung(t *testing.T, cache, mode, repo, shown string) *serveProc {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), hungEnv+"="+strings.Join([]string{mode, repo, shown}, "\x1f"),
+		"XDG_CACHE_HOME="+cache, "HOME="+cache, "LOCALAPPDATA="+cache)
+	out := &output{}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p := &serveProc{cmd: cmd, out: out}
+	t.Cleanup(p.kill)
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if m := hungLine.FindStringSubmatch(out.String()); m != nil {
+			fmt.Sscan(m[1], &p.port)
+			return p
+		}
+	}
+	t.Fatalf("it never hung:\n%s", out.String())
+	return nil
+}
+
+// wantKilled checks that a hung serve was killed, with its port and its lock
+// free.
+func wantKilled(t *testing.T, p *serveProc, repo string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- p.cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("it ended by itself, not killed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it's still running")
+	}
+	if answers(p.port) {
+		t.Error("its port still answers")
+	}
+	cache, err := worktree.CacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, held := worktree.HolderOf(repo, "origin", "main", cache); held {
+		t.Errorf("its lock is still held: %+v", h)
+	}
+}
+
+// wantRunning checks that p hasn't been killed.
+func wantRunning(t *testing.T, p *serveProc) {
+	t.Helper()
+	if !answers(p.port) {
+		t.Errorf("its port doesn't answer:\n%s", p.out.String())
+	}
+}
+
+// quickStop makes stop wait less, for a serve that never answers or never goes.
+func quickStop(t *testing.T) {
+	oldAsk, oldStop := askWait, stopWait
+	askWait, stopWait = 300*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { askWait, stopWait = oldAsk, oldStop })
+}
+
+func TestStopForceKillsAServeThatDoesNotAnswer(t *testing.T) {
+	testrepo.IsolateGit(t)
+	cache := useTempCache(t)
+	quickStop(t)
+	r, _ := project(t)
+	p := startHung(t, cache, "silent", r.Dir, r.Dir)
+	pid := strconv.Itoa(p.cmd.Process.Pid)
+
+	code, out, errOut := runArgs("stop", "--repo", r.Dir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "doesn't answer") || !strings.Contains(errOut, "PID "+pid) || !strings.Contains(errOut, "--force") {
+		t.Errorf("no --force: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	wantRunning(t, p)
+
+	code, out, errOut = runArgs("stop", "--repo", r.Dir, "--force")
+	if want := fmt.Sprintf("Killed the serve on port %d (PID %s), which didn't answer", p.port, pid); code != 0 || !strings.Contains(out, want) || errOut != "" {
+		t.Errorf("--force: exit %d, stdout %q, stderr %q; want %q", code, out, errOut, want)
+	}
+	wantKilled(t, p, r.Dir)
+}
+
+func TestStopForceKillsAServeThatStaysUp(t *testing.T) {
+	testrepo.IsolateGit(t)
+	cache := useTempCache(t)
+	quickStop(t)
+	r, _ := project(t)
+	p := startHung(t, cache, "stays", r.Dir, r.Dir)
+	pid := strconv.Itoa(p.cmd.Process.Pid)
+
+	code, out, errOut := runArgs("stop", "--repo", r.Dir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "still running") || !strings.Contains(errOut, "PID "+pid) || !strings.Contains(errOut, "--force") {
+		t.Errorf("no --force: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	wantRunning(t, p)
+
+	code, out, errOut = runArgs("stop", "--repo", r.Dir, "--force")
+	if code != 0 || !strings.Contains(out, "Killed the serve on port "+strconv.Itoa(p.port)) || !strings.Contains(out, "still running after") {
+		t.Errorf("--force: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	wantKilled(t, p, r.Dir)
+}
+
+// The lock on a branch is shared by two projects in one git repo, so it can name
+// another project's serve. That one isn't killed.
+func TestStopForceLeavesAnotherProjectsServe(t *testing.T) {
+	testrepo.IsolateGit(t)
+	cache := useTempCache(t)
+	quickStop(t)
+	r, _ := project(t)
+	p := startHung(t, cache, "silent", r.Dir, "/somewhere/else")
+
+	code, out, errOut := runArgs("stop", "--repo", r.Dir, "--force")
+	if code != 1 || out != "" || !strings.Contains(errOut, "/somewhere/else") || !strings.Contains(errOut, "keeps running") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	wantRunning(t, p)
+}
+
+// A lock with no process ID, from an older serve, or one naming stop's own
+// process, is never acted on.
+func TestStopForceNeedsAProcessIDThatIsntItsOwn(t *testing.T) {
+	testrepo.IsolateGit(t)
+	useTempCache(t)
+	quickStop(t)
+	r, _ := project(t)
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	port := silent.Addr().(*net.TCPAddr).Port
+	cache, err := worktree.CacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := worktree.TakeLock(r.Dir, "origin", "main", cache, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+
+	code, out, errOut := runArgs("stop", "--repo", r.Dir, "--force")
+	if code != 1 || out != "" || !strings.Contains(errOut, "names this process") {
+		t.Errorf("its own PID: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	if err := rewriteLock(cache, fmt.Sprintf("%d\n%s\n", port, r.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runArgs("stop", "--repo", r.Dir, "--force")
+	if code != 1 || out != "" || !strings.Contains(errOut, "older sprintdown") || !strings.Contains(errOut, "by hand") {
+		t.Errorf("no PID: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	code, _, errOut = runArgs("stop", "--repo", r.Dir)
+	if code != 1 || !strings.Contains(errOut, "doesn't answer") || !strings.Contains(errOut, "by hand") || strings.Contains(errOut, "--force") {
+		t.Errorf("no PID, no --force: exit %d, stderr %q", code, errOut)
+	}
+}
+
+func TestStopAllStopsEveryServe(t *testing.T) {
+	testrepo.IsolateGit(t)
+	cache := useTempCache(t)
+	a, _ := project(t)
+	b, _ := project(t)
+	pa := startServe(t, a.Dir, cache)
+	pb := startServe(t, b.Dir, cache)
+
+	code, out, errOut := stopIn(t, t.TempDir(), cache, "--all")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, p := range []*serveProc{pa, pb} {
+		if want := fmt.Sprintf("branch main, port %d: stopped", p.port); !strings.Contains(out, want) {
+			t.Errorf("stdout %q, want %q", out, want)
+		}
+	}
+	wantGone(t, pa, a.Dir)
+	wantGone(t, pb, b.Dir)
+
+	code, out, errOut = stopIn(t, t.TempDir(), cache, "--all")
+	if code != 0 || !strings.Contains(out, "No serve is running") || errOut != "" {
+		t.Errorf("nothing left: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestStopAllWithAServeThatHangs(t *testing.T) {
+	testrepo.IsolateGit(t)
+	cache := useTempCache(t)
+	quickStop(t)
+	a, _ := project(t)
+	b, _ := project(t)
+	fine := startServe(t, a.Dir, cache)
+	hung := startHung(t, cache, "silent", b.Dir, b.Dir)
+	pid := strconv.Itoa(hung.cmd.Process.Pid)
+
+	code, out, errOut := runArgs("stop", "--all")
+	if code != 1 || !strings.Contains(out, fmt.Sprintf("port %d: stopped", fine.port)) {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if want := fmt.Sprintf("port %d: not stopped, as it didn't answer. It's PID %s, and --force kills it", hung.port, pid); !strings.Contains(errOut, want) {
+		t.Errorf("stderr %q, want %q", errOut, want)
+	}
+	wantGone(t, fine, a.Dir)
+	wantRunning(t, hung)
+
+	code, out, errOut = runArgs("stop", "--all", "--force")
+	if want := fmt.Sprintf("port %d: killed (PID %s), as it didn't answer", hung.port, pid); code != 0 || !strings.Contains(out, want) || errOut != "" {
+		t.Errorf("--force: exit %d, stdout %q, stderr %q; want %q", code, out, errOut, want)
+	}
+	wantKilled(t, hung, b.Dir)
+}
+
+func TestStopAllTakesNoSettingsFlags(t *testing.T) {
+	if code, _, errOut := runArgs("stop", "--all", "--force", "--repo", t.TempDir(), "--port", "1"); code != 2 || !strings.Contains(errOut, "takes no --port, --repo") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
 	}
 }

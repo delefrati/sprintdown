@@ -222,3 +222,87 @@ func TestEachProjectAndBranchHasItsOwnLog(t *testing.T) {
 		paths[p] = true
 	}
 }
+
+func TestTheLockNamesItsHolder(t *testing.T) {
+	a, b := lockRepo(t), lockRepo(t)
+	cache := t.TempDir()
+	if hs := Holders(cache); len(hs) != 0 {
+		t.Errorf("before any lock: %+v", hs)
+	}
+	la, err := TakeLock(a.Dir, "origin", "main", cache, 8801)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer la.Release()
+	lb, err := TakeLock(b.Dir, "origin", "feat/x", cache, 8802)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h, ok := HolderOf(a.Dir, "origin", "main", cache)
+	if !ok || h.Port != 8801 || h.Repo != a.Dir || h.PID != os.Getpid() || h.Branch != "main" || !h.StillHeld() {
+		t.Errorf("HolderOf: %+v, %v", h, ok)
+	}
+	if !h.Shows(a.Dir) || h.Shows(b.Dir) {
+		t.Errorf("Shows: %+v", h)
+	}
+	hs := Holders(cache)
+	if len(hs) != 2 {
+		t.Fatalf("Holders: %+v", hs)
+	}
+	got := map[string]Holder{hs[0].Repo: hs[0], hs[1].Repo: hs[1]}
+	if g := got[b.Dir]; g.Port != 8802 || g.Branch != "feat/x" || g.PID != os.Getpid() {
+		t.Errorf("b's holder: %+v", g)
+	}
+
+	held := got[b.Dir]
+	lb.Release()
+	if held.StillHeld() {
+		t.Error("still held after the release")
+	}
+	if _, ok := HolderOf(b.Dir, "origin", "feat/x", cache); ok {
+		t.Error("HolderOf after the release")
+	}
+	if hs := Holders(cache); len(hs) != 1 || hs[0].Repo != a.Dir {
+		t.Errorf("Holders after the release: %+v", hs)
+	}
+	// Another serve on the same lock is another holder.
+	again, err := TakeLock(b.Dir, "origin", "feat/x", cache, 8803)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Release()
+	if held.StillHeld() {
+		t.Error("a new serve's lock counts as the old one's")
+	}
+}
+
+// An older serve wrote no process ID, and one older still no repo.
+func TestALockFromAnOlderServe(t *testing.T) {
+	r := lockRepo(t)
+	cache := t.TempDir()
+	lock, err := TakeLock(r.Dir, "origin", "main", cache, 8801)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	path, err := filepath.Glob(filepath.Join(cache, "*", "main.lock"))
+	if err != nil || len(path) != 1 {
+		t.Fatalf("%v %v", path, err)
+	}
+	for content, want := range map[string]Holder{
+		"8801\n" + r.Dir + "\n": {Port: 8801, Repo: r.Dir},
+		"8801\n":                {Port: 8801},
+	} {
+		if err := os.WriteFile(path[0], []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h, ok := HolderOf(r.Dir, "origin", "main", cache)
+		if !ok || h.Port != want.Port || h.Repo != want.Repo || h.PID != 0 {
+			t.Errorf("%q: %+v, %v", content, h, ok)
+		}
+		if port, same := HeldFor(r.Dir, "origin", "main", cache); port != 8801 || !same {
+			t.Errorf("%q: HeldFor %d %v", content, port, same)
+		}
+	}
+}

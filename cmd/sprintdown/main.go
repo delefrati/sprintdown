@@ -31,7 +31,7 @@ Usage:
 
 Commands:
   serve     show the board in the browser, to move, create and edit tickets
-  stop      stop this project's serve
+  stop      stop this project's serve, or every one with --all; --force kills one that hangs
   check     validate every ticket and the sprints file
   import    turn another tracker's export, CSV or JSON, into tickets, in one commit
   token     print the saved token that serve uses

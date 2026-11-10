@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -33,9 +34,9 @@ func (e *HeldError) Error() string {
 	return where + " is using this repo's branch " + e.Branch + ". Two on one branch would run into each other's moves, so use that one, or stop it"
 }
 
-// TakeLock takes the lock on the worktree Open would open, and writes port and
-// repo in it for others to read. When another serve has it, the error is a
-// *HeldError.
+// TakeLock takes the lock on the worktree Open would open, and writes port, repo
+// and this process's ID in it for others to read. When another serve has it, the
+// error is a *HeldError.
 func TakeLock(repo, remote, branch, cacheDir string, port int) (*Lock, error) {
 	w, _, err := locate(repo, remote, branch, cacheDir)
 	if err != nil {
@@ -58,17 +59,36 @@ func TakeLock(repo, remote, branch, cacheDir string, port int) (*Lock, error) {
 	}
 	if held {
 		f.Close()
-		other, _ := readLock(path)
-		return nil, &HeldError{Branch: branch, Port: other}
+		return nil, &HeldError{Branch: branch, Port: readLock(path, branch).Port}
 	}
 	if err := f.Truncate(0); err == nil {
-		_, err = f.WriteAt([]byte(strconv.Itoa(port)+"\n"+repo+"\n"), 0)
+		_, err = f.WriteAt([]byte(strconv.Itoa(port)+"\n"+repo+"\n"+strconv.Itoa(os.Getpid())+"\n"), 0)
 		if err == nil {
 			return &Lock{f}, nil
 		}
 	}
 	f.Close()
 	return nil, fmt.Errorf("worktree: can't write %s", path)
+}
+
+// Holder is the serve that holds a worktree's lock, as its lock file says.
+type Holder struct {
+	// Port is 0 when the serve hasn't written it yet.
+	Port int
+	// Repo is the repo it shows, "" from an older serve.
+	Repo string
+	// PID is its process's ID, 0 from an older serve. While the lock is held,
+	// that process is alive, so the ID can't be another program's.
+	PID int
+	// Branch is the branch of its worktree.
+	Branch string
+	path   string
+}
+
+// StillHeld says whether the lock is held still, by the same serve.
+func (h Holder) StillHeld() bool {
+	now, ok := holderAt(h.path, h.Branch)
+	return ok && now.PID == h.PID && now.Port == h.Port
 }
 
 // HeldPort is the port of the serve that holds the lock on the worktree Open
@@ -83,31 +103,81 @@ func HeldPort(repo, remote, branch, cacheDir string) int {
 // repo. Two projects in one git repo on one branch share a lock. A lock with no
 // repo in it, from an older serve, counts as showing it.
 func HeldFor(repo, remote, branch, cacheDir string) (port int, sameRepo bool) {
-	w, _, err := locate(repo, remote, branch, cacheDir)
-	if err != nil {
+	h, ok := HolderOf(repo, remote, branch, cacheDir)
+	if !ok {
 		return 0, false
 	}
-	path := w.Dir + ".lock"
+	return h.Port, h.Shows(repo)
+}
+
+// Shows says whether the holder is showing repo. A lock with no repo in it, from
+// an older serve, counts as showing it.
+func (h Holder) Shows(repo string) bool {
+	return h.Repo == "" || RealPath(h.Repo) == RealPath(repo)
+}
+
+// HolderOf is the serve that holds the lock on the worktree Open would open,
+// whichever repo it shows. ok is false when no serve holds it.
+func HolderOf(repo, remote, branch, cacheDir string) (h Holder, ok bool) {
+	w, _, err := locate(repo, remote, branch, cacheDir)
+	if err != nil {
+		return Holder{}, false
+	}
+	return holderAt(w.Dir+".lock", branch)
+}
+
+// Holders is every serve that holds a worktree's lock in cacheDir, whatever
+// project it shows, by repo and then branch.
+func Holders(cacheDir string) []Holder {
+	paths, _ := filepath.Glob(filepath.Join(cacheDir, "*", "*.lock"))
+	var hs []Holder
+	for _, path := range paths {
+		branch, err := url.PathUnescape(strings.TrimSuffix(filepath.Base(path), ".lock"))
+		if err != nil {
+			continue
+		}
+		if h, ok := holderAt(path, branch); ok {
+			hs = append(hs, h)
+		}
+	}
+	sort.Slice(hs, func(i, j int) bool {
+		if hs[i].Repo != hs[j].Repo {
+			return hs[i].Repo < hs[j].Repo
+		}
+		return hs[i].Branch < hs[j].Branch
+	})
+	return hs
+}
+
+// holderAt is the serve that holds the lock file at path, for branch.
+func holderAt(path, branch string) (h Holder, ok bool) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
-		return 0, false
+		return Holder{}, false
 	}
 	// When no serve holds it, this takes it for a moment and closing lets go.
 	defer f.Close()
 	if held, err := lockFile(f); err != nil || !held {
-		return 0, false
+		return Holder{}, false
 	}
-	port, holder := readLock(path)
-	return port, holder == "" || RealPath(holder) == RealPath(repo)
+	return readLock(path, branch), true
 }
 
-// readLock is what's written in the lock file at path: the port, 0 if there's
-// none, and the repo.
-func readLock(path string) (port int, repo string) {
+// readLock is what's written in the lock file at path, one line each: the port,
+// the repo and the process ID. An older serve wrote no ID, and one older still
+// no repo.
+func readLock(path, branch string) Holder {
 	data, _ := os.ReadFile(path)
-	first, rest, _ := strings.Cut(string(data), "\n")
-	port, _ = strconv.Atoi(strings.TrimSpace(first))
-	return port, strings.TrimSpace(rest)
+	lines := strings.Split(string(data), "\n")
+	field := func(i int) string {
+		if i < len(lines) {
+			return strings.TrimSpace(lines[i])
+		}
+		return ""
+	}
+	port, _ := strconv.Atoi(field(0))
+	pid, _ := strconv.Atoi(field(2))
+	return Holder{Port: port, Repo: field(1), PID: pid, Branch: branch, path: path}
 }
 
 // RealPath is path with its symlinks followed, or path when it can't be.
