@@ -8,9 +8,10 @@ import (
 )
 
 // historyCache keeps the last history walked. It stays right until HEAD moves,
-// after a move or a pull, or the settings it was walked with change. A walk
-// of 3000 commits takes about 0.2 s, while checking HEAD takes a few
-// milliseconds.
+// after a move or a pull, or the settings it was walked with change. When
+// HEAD moves on from it, only the new commits are walked: a full walk takes
+// about 66 µs a commit, 0.2 s at 3000 commits and 6.6 s at 100k, while
+// checking HEAD takes a few milliseconds.
 type historyCache struct {
 	mu   sync.Mutex // one walk at a time
 	key  string     // repo, tickets dir and ID pattern
@@ -28,10 +29,11 @@ func (s *Server) history(st *state) (*history.History, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.last != nil && c.key == key && c.last.Head == head {
-		return c.last, nil
+	prev := c.last
+	if c.key != key {
+		prev = nil // walked with other settings: start again
 	}
-	h, err := history.Load(repo, dir, head, st.cfg.IDRegexp)
+	h, err := history.Update(prev, repo, dir, head, st.cfg.IDRegexp)
 	if err != nil {
 		return nil, err
 	}

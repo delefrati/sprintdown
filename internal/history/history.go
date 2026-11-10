@@ -70,6 +70,18 @@ type Ticket struct {
 type History struct {
 	Head    string   `json:"head"`
 	Tickets []Ticket `json:"tickets"`
+
+	// files is every file the walk has seen, ticket or not yet, for Update
+	// to carry on from. It's never changed once the History is returned.
+	files map[string]*file
+	// walked is how many commits the walk that made it read.
+	walked int
+}
+
+// file is where the walk is with one file.
+type file struct {
+	ticket Ticket
+	fields map[string]any // nil while the file isn't a ticket
 }
 
 // Of returns the history of the ticket file at path, or nil.
@@ -92,7 +104,46 @@ func Head(repo string) (string, error) {
 // loader's rule (see tickets.IsTicket), and a version of it that can't be
 // parsed changes nothing.
 func Load(repo, ticketsDir, head string, id *regexp.Regexp) (*History, error) {
-	commits, err := log(repo, ticketsDir, head)
+	return walk(nil, repo, ticketsDir, head, head, id)
+}
+
+// Update brings prev up to the commit head. prev is a history that Load or
+// Update returned for the same repo, ticketsDir and id; it isn't changed.
+// When prev.Head is on head's first-parent line, as after a move or a pull,
+// only the commits after it are walked. Otherwise, such as after a force push
+// or a reset, everything is walked again, as Load does. The history is the
+// same either way.
+func Update(prev *History, repo, ticketsDir, head string, id *regexp.Regexp) (*History, error) {
+	switch {
+	case prev == nil || prev.files == nil:
+		return Load(repo, ticketsDir, head, id)
+	case prev.Head == head:
+		return prev, nil
+	case !follows(repo, prev.Head, head):
+		return Load(repo, ticketsDir, head, id)
+	}
+	return walk(prev, repo, ticketsDir, prev.Head+".."+head, head, id)
+}
+
+// follows says whether head descends from old along its first parents, so
+// that walking old..head and adding it to the walk up to old is the walk up to
+// head. A commit that only reaches old through a merge's other parent doesn't
+// count: a full walk follows only the first parents.
+func follows(repo, old, head string) bool {
+	out, err := worktree.Git(repo, "rev-list", "--first-parent", "--parents", "--reverse", old+".."+head)
+	if err != nil || out == "" {
+		return false // such as old no longer there, or head behind it
+	}
+	oldest, _, _ := strings.Cut(out, "\n")
+	parents := strings.Fields(oldest)
+	return len(parents) >= 2 && parents[1] == old
+}
+
+// walk reads the commits of revs that touched ticket files and adds them to
+// prev's walk, or to an empty one when prev is nil. revs is head or a range
+// ending at head.
+func walk(prev *History, repo, ticketsDir, revs, head string, id *regexp.Regexp) (*History, error) {
+	commits, err := log(repo, ticketsDir, revs)
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +153,16 @@ func Load(repo, ticketsDir, head string, id *regexp.Regexp) (*History, error) {
 	}
 	defer blobs.close()
 
-	type file struct {
-		ticket Ticket
-		fields map[string]any // nil while the file isn't a ticket
-	}
 	files := map[string]*file{}
+	if prev != nil {
+		// Copies, so prev stays as it was for whoever still reads it. A clipped
+		// list of events gets a new array on the next append.
+		for p, f := range prev.files {
+			c := *f
+			c.ticket.Events = slices.Clip(c.ticket.Events)
+			files[p] = &c
+		}
+	}
 	for _, c := range commits {
 		for _, fc := range c.files {
 			if fc.status == 'R' {
@@ -166,7 +222,7 @@ func Load(repo, ticketsDir, head string, id *regexp.Regexp) (*History, error) {
 		}
 	}
 
-	h := &History{Head: head, Tickets: []Ticket{}}
+	h := &History{Head: head, Tickets: []Ticket{}, files: files, walked: len(commits)}
 	for _, f := range files {
 		if len(f.ticket.Events) > 0 {
 			h.Tickets = append(h.Tickets, f.ticket)
@@ -231,13 +287,14 @@ type fileChange struct {
 	from   string // for a rename, the path before
 }
 
-// log lists the commits on head's first-parent line that touched ticketsDir,
-// oldest first. A merge counts as one commit with the changes it brought in.
-// Paths are relative to repo, which may be below the top of the git repo.
-func log(repo, ticketsDir, head string) ([]commit, error) {
+// log lists the commits of revs, head or a range ending at it, on head's
+// first-parent line that touched ticketsDir, oldest first. A merge counts as
+// one commit with the changes it brought in. Paths are relative to repo,
+// which may be below the top of the git repo.
+func log(repo, ticketsDir, revs string) ([]commit, error) {
 	dir := path.Clean(strings.Trim(ticketsDir, "/"))
 	out, err := worktree.Git(repo, "log", "--first-parent", "--diff-merges=first-parent", "--reverse",
-		"-M", "--relative", "-z", "--format=%x1e%H%x1f%ct%x1f%an", "--name-status", head, "--", dir)
+		"-M", "--relative", "-z", "--format=%x1e%H%x1f%ct%x1f%an", "--name-status", revs, "--", dir)
 	if err != nil {
 		return nil, fmt.Errorf("history: %w", err)
 	}

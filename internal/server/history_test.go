@@ -67,7 +67,18 @@ func TestHistoryIsWalkedAgainOnlyWhenHeadMoves(t *testing.T) {
 	st, _, _ = e.s.current()
 	moved, err := e.s.history(st)
 	if err != nil || moved == first || moved.Head == first.Head {
-		t.Errorf("after a move: %v, same history: %v", err, moved == first)
+		t.Fatalf("after a move: %v, same history: %v", err, moved == first)
+	}
+
+	// Brought up to date from the cached one, it's what a full walk gives.
+	full, err := history.Load(st.cfg.Repo, st.cfg.TicketsDir, moved.Head, st.cfg.IDRegexp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(moved)
+	want, _ := json.Marshal(full)
+	if string(got) != string(want) {
+		t.Errorf("after a move:\ngot  %s\nwant %s", got, want)
 	}
 }
 
