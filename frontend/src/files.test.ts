@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fileURL, MISSING, showFiles, type BlobURLs, type Fetcher } from "./files";
+import { fileSize, fileURL, MISSING, showFiles, type BlobURLs, type Fetcher } from "./files";
 
 const SHOT = "files/3f9a1c2b7d4e/empty-column.png";
 const LOG = "files/9b04e7c1aa52/build.log";
@@ -39,6 +39,10 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => { document.body.innerHTML = ""; });
 
 describe("files kept with a ticket", () => {
+  it("gives sizes for people to read", () => {
+    expect([0, 512, 1024, 1536, 5 * 1024 * 1024].map(fileSize)).toEqual(["0 B", "512 B", "1.0 KB", "1.5 KB", "5.0 MB"]);
+  });
+
   it("asks for each with the path in the tickets dir", () => {
     expect(fileURL(SHOT)).toBe("/api/files/files/3f9a1c2b7d4e/empty-column.png");
   });

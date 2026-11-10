@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import Attachments from "../components/Attachments.vue";
 import Avatar from "../components/Avatar.vue";
 import BodyEditor from "../components/BodyEditor.vue";
 import DepList from "../components/DepList.vue";
@@ -188,6 +189,7 @@ function tabKey(e: KeyboardEvent, i: number) {
       <BodyEditor :ticket="t" :locked="locked">
         <MarkdownBody :html="t.body_html" />
       </BodyEditor>
+      <Attachments :files="t.attachments ?? []" />
     </div>
     <div v-show="tab === 'history'" id="ticket-panel-history" role="tabpanel" aria-labelledby="ticket-tab-history" tabindex="0">
       <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>

@@ -145,10 +145,20 @@ export interface History {
   tickets: HistoryTicket[];
 }
 
+// Attachment is a file kept with a ticket that its body links to.
+export interface Attachment {
+  path: string; // in the tickets dir: files/<hash>/<name>
+  name: string;
+  size: number; // bytes, 0 when missing
+  image: boolean; // shown as an image, by its type and first bytes
+  missing: boolean; // linked, but not in the repo
+}
+
 // TicketPage is /api/tickets/{id}: the ticket with its body as HTML, and its
 // history, oldest first.
 export interface TicketPage extends Ticket {
   body_html: string;
+  attachments: Attachment[];
   history: HistoryEvent[];
   history_error?: string;
 }

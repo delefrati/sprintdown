@@ -255,6 +255,19 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown img { max-width: 100%; height: auto; }
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
+/* a ticket's attachments, below its body, and an image opened full size */
+.attachments h2 { margin: 16px 0 6px; font-size: 14px; }
+.attachments ul { margin: 0; padding: 0; list-style: none; }
+.attachments li { display: flex; align-items: center; gap: 8px; margin: 4px 0; min-height: 24px; }
+.attachments .name { overflow-wrap: anywhere; }
+.attachments .thumb { display: flex; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--pill); cursor: zoom-in; }
+.attachments .thumb img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: 3px; }
+.attachments li.missing .name { color: var(--muted); text-decoration: line-through; }
+.image-view { align-items: center; padding: 24px; }
+.image-view figure { display: flex; flex-direction: column; gap: 8px; max-width: 100%; max-height: 100%; margin: 0; }
+.image-view img { max-width: 100%; max-height: calc(100vh - 100px); object-fit: contain; background: var(--panel); border-radius: 4px; }
+.image-view figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.image-view figcaption span { color: #fff; overflow-wrap: anywhere; }
 
 /* moves: drag a card to another column or sprint */
 .card[draggable=true] { cursor: grab; }

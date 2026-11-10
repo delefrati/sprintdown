@@ -139,5 +139,61 @@ func (markFiles) Transform(doc *ast.Document, _ gmtext.Reader, _ parser.Context)
 	})
 }
 
+// attachmentJSON is a file a ticket's body links to, in GET /api/tickets/<ID>'s
+// attachments.
+type attachmentJSON struct {
+	// Path is the file's path in the tickets dir, files/<hash>/<name>.
+	Path string `json:"path"`
+	Name string `json:"name"`
+	// Size is in bytes, 0 when it's missing.
+	Size int64 `json:"size"`
+	// Image says the page shows it as one, by its extension and first bytes.
+	Image bool `json:"image"`
+	// Missing says it's linked but not in the tickets dir.
+	Missing bool `json:"missing"`
+}
+
+// attachments are the files kept with a ticket that body links to, from its
+// images and links alike, once each, in the order it first links them. dir is
+// the tickets dir. Links elsewhere aren't attachments.
+func attachments(dir, body string) []attachmentJSON {
+	doc := markdown.Parser().Parse(gmtext.NewReader([]byte(body)))
+	out := []attachmentJSON{}
+	seen := map[string]bool{}
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		// markFiles has marked each link and image to a ticket's file.
+		v, ok := n.AttributeString("data-file")
+		rel, _ := v.([]byte)
+		if !ok || seen[string(rel)] {
+			return ast.WalkContinue, nil
+		}
+		seen[string(rel)] = true
+		out = append(out, attachment(dir, string(rel)))
+		return ast.WalkContinue, nil
+	})
+	return out
+}
+
+// attachment is the file at rel in the tickets dir, as attachments lists it.
+func attachment(dir, rel string) attachmentJSON {
+	a := attachmentJSON{Path: rel, Name: path.Base(rel), Missing: true}
+	f, err := openTicketFile(dir, rel)
+	if err != nil {
+		return a
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return a
+	}
+	head := make([]byte, 12)
+	n, _ := io.ReadFull(f, head)
+	a.Size, a.Missing, a.Image = fi.Size(), false, shownImage(a.Name, head[:n]) != ""
+	return a
+}
+
 // fileTransformer runs after goldmark's own, so links are resolved.
 var fileTransformer = util.Prioritized(markFiles{}, 1000)

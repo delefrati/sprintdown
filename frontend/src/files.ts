@@ -25,6 +25,13 @@ export function fileURL(rel: string): string {
   return "/api/files/" + rel.split("/").map(encodeURIComponent).join("/");
 }
 
+// fileSize is a file's size for people to read, such as 512 B, 1.5 KB or 2.3 MB.
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 // MISSING is the class of an image or link whose file isn't there.
 export const MISSING = "missing-file";
 

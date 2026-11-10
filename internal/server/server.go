@@ -532,6 +532,8 @@ type ticketLocalJSON struct {
 type ticketPageJSON struct {
 	ticketJSON
 	BodyHTML string `json:"body_html"`
+	// Attachments are the files kept with the ticket that its body links to.
+	Attachments []attachmentJSON `json:"attachments"`
 	// History is the ticket's events from git log, oldest first.
 	// HistoryError says why there are none, such as a clone that isn't a git
 	// repo.
@@ -628,6 +630,7 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	// The body comes too, as markdown, for the page to edit.
 	out := ticketPageJSON{ticketJSON: t.json(), BodyHTML: html}
+	out.Attachments = attachments(filepath.Join(st.cfg.Repo, filepath.FromSlash(st.cfg.TicketsDir)), t.Body)
 	out.History, out.HistoryError = s.ticketHistory(st, t.Path)
 	writeJSON(w, http.StatusOK, out)
 }

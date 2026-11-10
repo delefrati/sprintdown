@@ -219,3 +219,52 @@ func TestSyncPushesAFileKeptWithATicket(t *testing.T) {
 		t.Errorf("status %d: %q", res.StatusCode, body)
 	}
 }
+
+func TestTheTicketListsItsAttachments(t *testing.T) {
+	shot, log := keptAt(pngData, "empty-column.png"), keptAt("line 1\n", "build.log")
+	fake, gone := keptAt("not a png", "fake.png"), keptAt("gone", "gone.txt")
+	r := testrepo.New(t).Sprints(sprintsYAML)
+	tk := ticket("SPD-1", "todo", "1")
+	// The log first, then the screenshot, the log again, and a file that isn't
+	// there, among links elsewhere that aren't attachments.
+	tk.Body = "See [the log](./" + log + ").\n\n![the empty column](" + shot + ")\n\n" +
+		"[again](" + log + ") ![fake](" + fake + ") [gone](" + gone + ")\n\n" +
+		"![diagram](../docs/diagram.png) [elsewhere](https://example.com/a.png) [other](other/3f9a1c2b7d4e/x.log)\n"
+	r.Ticket(tk)
+	r.WriteFile("tickets/"+shot, pngData)
+	r.WriteFile("tickets/"+log, "line 1\n")
+	r.WriteFile("tickets/"+fake, "not a png")
+	r.Ticket(ticket("SPD-2", "todo", "1"))
+	_, ts := start(t, r.Dir, "2026-11-10")
+
+	page := func(id string) ticketPageJSON {
+		t.Helper()
+		res, body := get(t, ts.URL+"/api/tickets/"+id)
+		var p ticketPageJSON
+		if err := json.Unmarshal(body, &p); err != nil || res.StatusCode != 200 {
+			t.Fatalf("%s: status %d, %v: %s", id, res.StatusCode, err, body)
+		}
+		return p
+	}
+	want := []attachmentJSON{
+		{Path: log, Name: "build.log", Size: 7},
+		{Path: shot, Name: "empty-column.png", Size: int64(len(pngData)), Image: true},
+		{Path: fake, Name: "fake.png", Size: 9},
+		{Path: gone, Name: "gone.txt", Missing: true},
+	}
+	got := page("SPD-1").Attachments
+	if len(got) != len(want) {
+		t.Fatalf("attachments %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("attachment %d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// None is an empty list, not null.
+	res, body := get(t, ts.URL+"/api/tickets/SPD-2")
+	if res.StatusCode != 200 || !strings.Contains(string(body), `"attachments":[]`) {
+		t.Errorf("no attachments: status %d: %s", res.StatusCode, body)
+	}
+}

@@ -3937,3 +3937,98 @@ describe("selecting several cards", () => {
     });
   });
 });
+
+describe("the ticket's attachments", () => {
+  const shot = "files/3f9a1c2b7d4e/shot.png";
+  const log = "files/9b04e7c1aa52/build.log";
+  const gone = "files/0123456789ab/gone.txt";
+  const attachments = [
+    { path: log, name: "build.log", size: 1536, image: false, missing: false },
+    { path: shot, name: "shot.png", size: 300, image: true, missing: false },
+    { path: gone, name: "gone.txt", size: 0, image: false, missing: true },
+  ];
+
+  // serve answers the ticket page with these attachments, and the files.
+  function serve(list = attachments) {
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304)
+        : path === "/api/files/" + shot ? new Response("png", { headers: { "Content-Type": "image/png" } })
+          : path === "/api/files/" + log ? new Response("line 1\n", { headers: { "Content-Type": "application/octet-stream" } })
+            : answer(200, ticketPage({ id: "SPD-1", attachments: list })));
+  }
+
+  let made: ReturnType<typeof vi.spyOn>, freed: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    let n = 0;
+    made = vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:" + ++n);
+    freed = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    made.mockRestore();
+    freed.mockRestore();
+  });
+
+  it("lists each with its size, a thumbnail for an image and none for other files", async () => {
+    serve();
+    const { wrapper } = await show("/ticket/SPD-1");
+    await flushPromises();
+    const rows = wrapper.findAll(".attachments li");
+    expect(rows.map((r) => r.find(".name").text())).toEqual(["build.log", "shot.png", "gone.txt"]);
+    expect(rows[0]!.text()).toContain("1.5 KB");
+    expect(rows[0]!.find("img").exists()).toBe(false);
+    expect(rows[0]!.find("a").attributes("data-file")).toBe(log);
+    expect(rows[1]!.text()).toContain("300 B");
+    expect(rows[1]!.find(".thumb img").attributes("src")).toMatch(/^blob:/);
+    expect(rows[2]!.find("img").exists()).toBe(false);
+    expect(rows[2]!.find("a").exists()).toBe(false);
+    expect(rows[2]!.text()).toContain("missing");
+  });
+
+  it("opens an image full size in the page, and closes it", async () => {
+    serve();
+    const { wrapper } = await show("/ticket/SPD-1", document.body);
+    await flushPromises();
+    const thumb = wrapper.find(".attachments .thumb");
+    const src = thumb.find("img").attributes("src");
+    await thumb.trigger("click");
+    await flushPromises();
+    const view = wrapper.find(".image-view");
+    expect(view.find("img").attributes("src")).toBe(src);
+    expect(view.find('[role="dialog"]').attributes("aria-label")).toBe("shot.png");
+    expect(document.activeElement).toBe(view.find("button").element);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(wrapper.find(".image-view").exists()).toBe(false);
+    expect(document.activeElement).toBe(thumb.element);
+
+    await thumb.trigger("click");
+    await flushPromises();
+    await wrapper.find(".image-view button").trigger("click");
+    expect(wrapper.find(".image-view").exists()).toBe(false);
+  });
+
+  it("downloads any other file when clicked, and doesn't open it", async () => {
+    serve();
+    const clicked: HTMLAnchorElement[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this); });
+    try {
+      const { wrapper } = await show("/ticket/SPD-1");
+      await flushPromises();
+      await wrapper.find(".attachments a").trigger("click");
+      await flushPromises();
+      expect(api).toHaveBeenCalledWith("/api/files/" + log);
+      expect(clicked.map((a) => a.download)).toEqual(["build.log"]);
+      expect(wrapper.find(".image-view").exists()).toBe(false);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it("shows no list when the body links no files", async () => {
+    serve([]);
+    const { wrapper } = await show("/ticket/SPD-1");
+    await flushPromises();
+    expect(wrapper.find(".attachments").exists()).toBe(false);
+  });
+});
