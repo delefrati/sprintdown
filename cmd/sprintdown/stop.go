@@ -174,7 +174,11 @@ func stopAll(token string, tokenErr error, force bool, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "stop: %v\n", err)
 		return 1
 	}
-	holders := worktree.Holders(cache)
+	holders, err := worktree.Holders(cache)
+	if err != nil {
+		fmt.Fprintf(stderr, "stop: %v\n", err)
+		return 1
+	}
 	if len(holders) == 0 {
 		fmt.Fprintln(stdout, "No serve is running. One that holds no lock, such as a second, read-only one, can't be found, so stop it with --port")
 		return 0

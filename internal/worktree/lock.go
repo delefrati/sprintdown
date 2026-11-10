@@ -3,13 +3,16 @@ package worktree
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Lock is held by the serve that uses a worktree. Two serves on one worktree
@@ -82,7 +85,9 @@ type Holder struct {
 	PID int
 	// Branch is the branch of its worktree.
 	Branch string
-	path   string
+	// Started is when its lock was written, which is when it started.
+	Started time.Time
+	path    string
 }
 
 // StillHeld says whether the lock is held still, by the same serve.
@@ -127,8 +132,15 @@ func HolderOf(repo, remote, branch, cacheDir string) (h Holder, ok bool) {
 }
 
 // Holders is every serve that holds a worktree's lock in cacheDir, whatever
-// project it shows, by repo and then branch.
-func Holders(cacheDir string) []Holder {
+// project it shows, by repo and then branch. A cacheDir that doesn't exist yet
+// has none; one that can't be read is an error.
+func Holders(cacheDir string) ([]Holder, error) {
+	if _, err := os.ReadDir(cacheDir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("worktree: can't read the cache folder: %w", err)
+	}
 	paths, _ := filepath.Glob(filepath.Join(cacheDir, "*", "*.lock"))
 	var hs []Holder
 	for _, path := range paths {
@@ -146,7 +158,7 @@ func Holders(cacheDir string) []Holder {
 		}
 		return hs[i].Branch < hs[j].Branch
 	})
-	return hs
+	return hs, nil
 }
 
 // holderAt is the serve that holds the lock file at path, for branch.
@@ -177,7 +189,11 @@ func readLock(path, branch string) Holder {
 	}
 	port, _ := strconv.Atoi(field(0))
 	pid, _ := strconv.Atoi(field(2))
-	return Holder{Port: port, Repo: field(1), PID: pid, Branch: branch, path: path}
+	h := Holder{Port: port, Repo: field(1), PID: pid, Branch: branch, path: path}
+	if info, err := os.Stat(path); err == nil {
+		h.Started = info.ModTime()
+	}
+	return h
 }
 
 // RealPath is path with its symlinks followed, or path when it can't be.

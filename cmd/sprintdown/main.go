@@ -32,6 +32,7 @@ Usage:
 Commands:
   serve     show the board in the browser, to move, create and edit tickets
   stop      stop this project's serve, or every one with --all; --force kills one that hangs
+  ps, list  list every serve running on the machine, and whether it answers
   check     validate every ticket and the sprints file
   import    turn another tracker's export, CSV or JSON, into tickets, in one commit
   token     print the saved token that serve uses
@@ -73,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return runServe(args[1:], stdout, stderr, getenv)
 	case "stop":
 		return runStop(args[1:], stdout, stderr, getenv)
+	case "ps", "list":
+		return runPs(args[1:], stdout, stderr)
 	case "token":
 		return runToken(args[1:], stdout, stderr)
 	case "version":
@@ -94,7 +97,7 @@ func runHelp(args []string, stdout, stderr io.Writer, getenv func(string) string
 		return 0
 	}
 	switch args[0] {
-	case "serve", "stop", "check", "import", "token":
+	case "serve", "stop", "ps", "list", "check", "import", "token":
 		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
 	case "version", "help":
 		fmt.Fprint(stdout, usage)

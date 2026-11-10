@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sprintdown/internal/testrepo"
 )
@@ -223,10 +224,21 @@ func TestEachProjectAndBranchHasItsOwnLog(t *testing.T) {
 	}
 }
 
+// holders is Holders, which must not fail.
+func holders(t *testing.T, cache string) []Holder {
+	t.Helper()
+	hs, err := Holders(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hs
+}
+
 func TestTheLockNamesItsHolder(t *testing.T) {
 	a, b := lockRepo(t), lockRepo(t)
 	cache := t.TempDir()
-	if hs := Holders(cache); len(hs) != 0 {
+	before := time.Now().Add(-2 * time.Second)
+	if hs := holders(t, cache); len(hs) != 0 {
 		t.Errorf("before any lock: %+v", hs)
 	}
 	la, err := TakeLock(a.Dir, "origin", "main", cache, 8801)
@@ -240,13 +252,13 @@ func TestTheLockNamesItsHolder(t *testing.T) {
 	}
 
 	h, ok := HolderOf(a.Dir, "origin", "main", cache)
-	if !ok || h.Port != 8801 || h.Repo != a.Dir || h.PID != os.Getpid() || h.Branch != "main" || !h.StillHeld() {
+	if !ok || h.Port != 8801 || h.Repo != a.Dir || h.PID != os.Getpid() || h.Branch != "main" || !h.StillHeld() || h.Started.Before(before) || h.Started.After(time.Now()) {
 		t.Errorf("HolderOf: %+v, %v", h, ok)
 	}
 	if !h.Shows(a.Dir) || h.Shows(b.Dir) {
 		t.Errorf("Shows: %+v", h)
 	}
-	hs := Holders(cache)
+	hs := holders(t, cache)
 	if len(hs) != 2 {
 		t.Fatalf("Holders: %+v", hs)
 	}
@@ -263,7 +275,7 @@ func TestTheLockNamesItsHolder(t *testing.T) {
 	if _, ok := HolderOf(b.Dir, "origin", "feat/x", cache); ok {
 		t.Error("HolderOf after the release")
 	}
-	if hs := Holders(cache); len(hs) != 1 || hs[0].Repo != a.Dir {
+	if hs := holders(t, cache); len(hs) != 1 || hs[0].Repo != a.Dir {
 		t.Errorf("Holders after the release: %+v", hs)
 	}
 	// Another serve on the same lock is another holder.
@@ -304,5 +316,18 @@ func TestALockFromAnOlderServe(t *testing.T) {
 		if port, same := HeldFor(r.Dir, "origin", "main", cache); port != 8801 || !same {
 			t.Errorf("%q: HeldFor %d %v", content, port, same)
 		}
+	}
+}
+
+func TestHoldersOfACacheFolderThatIsMissingOrUnreadable(t *testing.T) {
+	if hs, err := Holders(filepath.Join(t.TempDir(), "none yet")); err != nil || len(hs) != 0 {
+		t.Errorf("missing: %+v, %v", hs, err)
+	}
+	file := filepath.Join(t.TempDir(), "a file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if hs, err := Holders(file); err == nil {
+		t.Errorf("a file: %+v, no error", hs)
 	}
 }

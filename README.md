@@ -220,6 +220,13 @@ sprintdown, whose lock has no PID. `sprintdown stop --all` stops every `serve` o
 that holds a lock, whatever its project, with a line for each, and takes no settings flags. Add
 `--force` to kill the ones that hang.
 
+`sprintdown ps`, or `sprintdown list`, lists every `serve` on the machine that holds a lock, and
+never stops one. Each line has its repo, branch, port, PID, when it started and its URL with the
+token, so you can open it from there. One that doesn't answer is marked, with the
+`stop --force` that kills it. `--json` prints the same as a JSON array, for scripts. Like
+`stop --all`, it takes no settings flags, and a `serve` that holds no lock, such as a second,
+read-only one, isn't listed.
+
 ## When there's a conflict
 
 sprintdown never merges a conflict for you. It stops, says why, and leaves your clone as it was.
