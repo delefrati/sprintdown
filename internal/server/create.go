@@ -26,6 +26,8 @@ type createRequest struct {
 	Epic      string   `json:"epic"`
 	DependsOn []string `json:"depends_on"`
 	Body      string   `json:"body"`
+	// Files are attached with the body (see attach.go).
+	Files []attachFile `json:"files,omitempty"`
 }
 
 // createTries is how many IDs a create tries when others take them on the
@@ -40,9 +42,12 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createRequest
-	err := decode(w, r, 1<<20, &req)
+	err := tooBig(decode(w, r, withFilesLimit, &req))
 	if err == nil {
 		err = req.check()
+	}
+	if err == nil {
+		err = checkFiles(req.Files)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad ticket: " + err.Error()})
@@ -102,9 +107,16 @@ func (s *Server) create(wt *worktree.Worktree, req createRequest) (int, moveResp
 			code, res := fail(http.StatusUnprocessableEntity, "%v", err)
 			return nil, code, res
 		}
+		// The files' paths don't depend on the ID, so a try with the next one
+		// keeps them.
+		raw, err := attaching(st, req.Body, req.Files)
+		if err != nil {
+			code, res := fail(http.StatusInternalServerError, "can't attach the files: %v", err)
+			return nil, code, res
+		}
 		l := &landing{
-			id: ids[0], files: []newFile{{ids[0], data}}, done: http.StatusCreated, trouble: "the ticket has problems",
-			msg: fmt.Sprintf("%s: new ticket %s", ids[0], strconv.Quote(strings.TrimSpace(req.Title))),
+			id: ids[0], files: []newFile{{ids[0], data}}, raw: raw, done: http.StatusCreated, trouble: "the ticket has problems",
+			msg: fmt.Sprintf("%s: new ticket %s", ids[0], strconv.Quote(strings.TrimSpace(req.Title))) + attachedText(len(raw)),
 		}
 		if label := strings.TrimSpace(req.Epic); needsEpic(st, loc, label, "") {
 			if err := l.addEpic(st, ids[1], label); err != nil {
@@ -128,8 +140,10 @@ type landing struct {
 	id    string // the ticket the answer is about
 	files []newFile
 	edits []fileEdit
-	msg   string
-	done  int // the status when it works
+	// raw are files written whole, such as those kept with the ticket.
+	raw  []rawFile
+	msg  string
+	done int // the status when it works
 	// trouble says what's wrong when the checker stops it.
 	trouble string
 	// epicID and epicTitle are set when it makes an epic ticket.
@@ -202,7 +216,7 @@ func (s *Server) land(wt *worktree.Worktree, id string, pull func() error, plan 
 				return fail(http.StatusInternalServerError, "%v", err)
 			}
 		}
-		edited, editedRels, restore, code, res := editFiles(st, l.edits)
+		edited, editedRels, restore, code, res := editFiles(st, l.edits, l.raw...)
 		undo := func() {
 			removeNew()
 			restore()

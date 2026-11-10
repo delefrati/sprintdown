@@ -153,12 +153,22 @@ type attachmentJSON struct {
 	Missing bool `json:"missing"`
 }
 
-// attachments are the files kept with a ticket that body links to, from its
-// images and links alike, once each, in the order it first links them. dir is
-// the tickets dir. Links elsewhere aren't attachments.
+// attachments are the files kept with a ticket that body links to, as
+// linkedFiles lists them. dir is the tickets dir.
 func attachments(dir, body string) []attachmentJSON {
-	doc := markdown.Parser().Parse(gmtext.NewReader([]byte(body)))
 	out := []attachmentJSON{}
+	for _, rel := range linkedFiles(body) {
+		out = append(out, attachment(dir, rel))
+	}
+	return out
+}
+
+// linkedFiles are the paths, in the tickets dir, of the files kept with a ticket
+// that body links to, from its images and links alike, once each, in the order it
+// first links them. Links elsewhere aren't listed.
+func linkedFiles(body string) []string {
+	doc := markdown.Parser().Parse(gmtext.NewReader([]byte(body)))
+	var out []string
 	seen := map[string]bool{}
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -171,7 +181,7 @@ func attachments(dir, body string) []attachmentJSON {
 			return ast.WalkContinue, nil
 		}
 		seen[string(rel)] = true
-		out = append(out, attachment(dir, string(rel)))
+		out = append(out, string(rel))
 		return ast.WalkContinue, nil
 	})
 	return out

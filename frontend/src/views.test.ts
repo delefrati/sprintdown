@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import { defineComponent, h } from "vue";
@@ -2991,6 +2991,25 @@ describe("new ticket", () => {
     expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-11");
   });
 
+  it("sends the files the body links to with the new ticket", async () => {
+    vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, ticket: { ...board.value!.tickets[1]!, id: "SPD-11" } }));
+    vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-11" })));
+    const { wrapper } = await show("/new");
+    await fill(wrapper, { Title: "With a screenshot", Body: "See: " });
+    const area = wrapper.find(".new-ticket textarea");
+    const el = area.element as HTMLTextAreaElement;
+    el.setSelectionRange(5, 5);
+    pasteFiles(area, new File([PNG], "", { type: "image/png" }));
+    await vi.waitFor(() => expect(el.value).toMatch(/^See: !\[pasted\.png\]\(files\/[0-9a-f]{12}\/pasted\.png\)$/));
+    await flushPromises();
+    expect(wrapper.find(".new-ticket .attachments li .name").text()).toBe("pasted.png");
+    await wrapper.find(".new-ticket").trigger("submit");
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith("/api/tickets", expect.objectContaining({
+      body: el.value, files: [{ path: linkAt(el.value, "pasted.png"), data: b64(PNG) }],
+    }));
+  });
+
   it("says when the ID it first got was taken on the remote", async () => {
     vi.mocked(post).mockResolvedValue(answer(201, { pushed: true, id_taken: "SPD-11", ticket: { ...board.value!.tickets[1]!, id: "SPD-12" } }));
     vi.mocked(api).mockImplementation(async (path: string) => path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-12" })));
@@ -3096,6 +3115,35 @@ describe("new ticket", () => {
   });
 });
 
+// PNG is the start of a PNG file: enough for its first bytes to say so.
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+// pasteFiles pastes files in a textarea, as the clipboard holds them.
+function pasteFiles(area: DOMWrapper<Element>, ...files: File[]): Event {
+  const ev = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "clipboardData", { value: { files } });
+  area.element.dispatchEvent(ev);
+  return ev;
+}
+
+// dropFiles drops files on a textarea.
+function dropFiles(area: DOMWrapper<Element>, ...files: File[]): Event {
+  const ev = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "dataTransfer", { value: { files, types: ["Files"] } });
+  area.element.dispatchEvent(ev);
+  return ev;
+}
+
+// linkAt is the path a link to name in text points to, files/<hash>/<name>.
+function linkAt(text: string, name: string): string {
+  const m = text.match(new RegExp(`\\]\\((files/[0-9a-f]{12}/${name.replace(".", "\\.")})\\)`));
+  if (!m) throw new Error(`no link to ${name} in ${JSON.stringify(text)}`);
+  return m[1]!;
+}
+
+const b64 = (data: Uint8Array | string) =>
+  btoa(Array.from(typeof data === "string" ? new TextEncoder().encode(data) : data, (c) => String.fromCharCode(c)).join(""));
+
 describe("editing the body", () => {
   beforeEach(() => {
     board.value = boardWith("SPD-1", { body: "Old body.\n" }); // as the ticket page has it
@@ -3146,6 +3194,115 @@ describe("editing the body", () => {
       made.mockRestore();
       freed.mockRestore();
     }
+  });
+
+  describe("with files", () => {
+    let made: ReturnType<typeof vi.spyOn>;
+    let freed: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:new");
+      freed = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      made.mockRestore();
+      freed.mockRestore();
+    });
+
+    async function editing() {
+      const { wrapper } = await show("/ticket/SPD-1");
+      await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+      const area = wrapper.find('textarea[aria-label="body"]');
+      return { wrapper, area, el: area.element as HTMLTextAreaElement };
+    }
+
+    it("puts a pasted image's link at the cursor, and a dropped file's as a plain link", async () => {
+      const { area, el } = await editing();
+      el.setSelectionRange(4, 4); // "Old |body."
+      const ev = pasteFiles(area, new File([PNG], "my shot.png", { type: "image/png" }));
+      expect(ev.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(el.value).toMatch(/^Old !\[my-shot\.png\]\(files\/[0-9a-f]{12}\/my-shot\.png\)body\.\n$/));
+      expect(el.selectionStart).toBe(4 + `![my-shot.png](${linkAt(el.value, "my-shot.png")})`.length);
+
+      el.setSelectionRange(el.value.length, el.value.length);
+      expect(dropFiles(area, new File(["line 1\n"], "build.log")).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(el.value).toMatch(/\n\[build\.log\]\(files\/[0-9a-f]{12}\/build\.log\)$/));
+    });
+
+    it("leaves pasted text to the browser", async () => {
+      const { area } = await editing();
+      expect(pasteFiles(area).defaultPrevented).toBe(false);
+    });
+
+    it("doesn't add a file over 5 MB, and says so", async () => {
+      const { wrapper, area, el } = await editing();
+      pasteFiles(area, new File([new Uint8Array(5 * 1024 * 1024 + 1)], "huge.bin"));
+      await vi.waitFor(() => expect(wrapper.find(".body-editor .banner.error").text())
+        .toBe("huge.bin is over 5.0 MB, the most a file can be, as git keeps every version for good, so it isn't added."));
+      expect(el.value).toBe("Old body.\n");
+      expect(wrapper.find(".body-editor .attachments").exists()).toBe(false);
+    });
+
+    it("shows new files in the preview and the list from the page's copy, and saves only the linked ones", async () => {
+      const { wrapper, area, el } = await editing();
+      el.setSelectionRange(0, 0);
+      pasteFiles(area, new File([PNG], "shot.png", { type: "image/png" }), new File(["line 1\n"], "build.log"), new File(["x"], "gone.log"));
+      await vi.waitFor(() => expect(el.value).toContain("gone.log"));
+      const shot = linkAt(el.value, "shot.png"), log = linkAt(el.value, "build.log"), gone = linkAt(el.value, "gone.log");
+      await area.setValue(el.value.replace(`\n[gone.log](${gone})`, "")); // the link deleted: the file isn't sent
+      await flushPromises();
+
+      const list = wrapper.find(".body-editor .attachments");
+      expect(list.find("h2").text()).toBe("New files");
+      expect(list.findAll("li .name").map((n) => n.text())).toEqual(["shot.png", "build.log"]);
+      expect(list.findAll("li .muted").map((n) => n.text())).toEqual(["12 B · not saved yet", "7 B · not saved yet"]);
+
+      vi.mocked(post).mockImplementation(async (path: string) => path === "/api/preview"
+        ? answer(200, { html: `<p><img src="" alt="shot" data-file="${shot}"> <a href="${log}" data-file="${log}">build.log</a></p>` })
+        : answer(200, { pushed: true }));
+      await wrapper.findAll(".body-tabs button")[1]!.trigger("click");
+      await flushPromises();
+      const img = wrapper.find(".preview img");
+      expect(img.attributes("src")).toBe("blob:new");
+      expect(img.classes()).toContain("unsaved-file");
+      expect(wrapper.find(".preview a").classes()).toContain("unsaved-file");
+      expect(vi.mocked(api).mock.calls.map(([p]) => p).filter((p) => p.startsWith("/api/files/"))).toEqual([]);
+
+      await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenLastCalledWith("/api/tickets/SPD-1/edit", {
+        field: "body", from: "Old body.\n", to: el.value,
+        files: [{ path: shot, data: b64(PNG) }, { path: log, data: b64("line 1\n") }],
+      });
+      expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
+    });
+
+    it("keeps the new files when the body changed since, so saving again sends them", async () => {
+      const { wrapper, area, el } = await editing();
+      pasteFiles(area, new File(["line 1\n"], "build.log"));
+      await vi.waitFor(() => expect(el.value).toContain("build.log"));
+      const log = linkAt(el.value, "build.log");
+      vi.mocked(post).mockResolvedValueOnce(answer(409, {
+        error: "SPD-1 changed: its body was edited since the page read it",
+        ticket: { ...board.value!.tickets[1]!, body: "Their body.\n" },
+      })).mockResolvedValueOnce(answer(200, { pushed: true }));
+      await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.find(".body-editor .attachments li .name").text()).toBe("build.log");
+      await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenLastCalledWith("/api/tickets/SPD-1/edit", expect.objectContaining({
+        from: "Their body.\n", files: [{ path: log, data: b64("line 1\n") }],
+      }));
+    });
+
+    it("sends no files when there are none", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const { wrapper, area } = await editing();
+      await area.setValue("Plain.");
+      await wrapper.findAll(".body-actions button")[0]!.trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenLastCalledWith("/api/tickets/SPD-1/edit", { field: "body", from: "Old body.\n", to: "Plain." });
+    });
   });
 
   it("shows both versions when the file's body changed since", async () => {

@@ -4,18 +4,23 @@
 // image has a thumbnail, which opens it full size in the page, and any other
 // file is saved when clicked.
 import { nextTick, onBeforeUnmount, onUnmounted, ref, shallowRef, watch } from "vue";
-import { fileSize, MISSING, showFiles } from "../files";
+import { api } from "../api";
+import { fileSize, MISSING, showFiles, type LocalFile } from "../files";
 import type { Attachment } from "../types";
 
-const props = defineProps<{ files: Attachment[] }>();
+// local are the page's own copies of files not saved yet, by path, which the
+// list marks so. title is the list's heading.
+const props = withDefaults(defineProps<{ files: Attachment[]; local?: ReadonlyMap<string, LocalFile>; title?: string }>(), {
+  local: () => new Map(), title: "Attachments",
+});
 
 const list = ref<HTMLElement | null>(null);
 let undo = () => {};
 // After the DOM has the new list, so its files are the ones filled in.
-watch([() => props.files, list], () => {
+watch([() => props.files, () => props.local, list], () => {
   undo();
   shown.value = null;
-  undo = list.value ? showFiles(list.value) : () => {};
+  undo = list.value ? showFiles(list.value, api, URL, props.local) : () => {};
 }, { flush: "post" });
 onBeforeUnmount(() => undo());
 
@@ -50,7 +55,7 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
 
 <template>
   <section v-if="files.length" class="attachments">
-    <h2>Attachments</h2>
+    <h2>{{ title }}</h2>
     <ul ref="list">
       <li v-for="f in files" :key="f.path" :class="{ missing: f.missing }">
         <template v-if="f.missing">
@@ -62,11 +67,11 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
             <img src="" :alt="f.name" :data-file="f.path">
           </button>
           <span class="name">{{ f.name }}</span>
-          <span class="muted">{{ fileSize(f.size) }}</span>
+          <span class="muted">{{ fileSize(f.size) }}{{ local.has(f.path) ? " · not saved yet" : "" }}</span>
         </template>
         <template v-else>
           <a class="name" :href="'./' + f.path" :data-file="f.path">{{ f.name }}</a>
-          <span class="muted">{{ fileSize(f.size) }}</span>
+          <span class="muted">{{ fileSize(f.size) }}{{ local.has(f.path) ? " · not saved yet" : "" }}</span>
         </template>
       </li>
     </ul>

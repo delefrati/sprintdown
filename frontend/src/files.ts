@@ -35,10 +35,23 @@ export function fileSize(bytes: number): string {
 // MISSING is the class of an image or link whose file isn't there.
 export const MISSING = "missing-file";
 
+// UNSAVED is the class of an image or link to a file the page has and hasn't
+// saved yet, such as one just pasted in the body's editor.
+export const UNSAVED = "unsaved-file";
+
+// LocalFile is the page's own copy of a file not saved yet: its content, and
+// whether it shows as an image.
+export interface LocalFile {
+  blob: Blob;
+  image: boolean;
+}
+
 // showFiles fills in the files root's body links to, and returns what undoes
 // it: it frees the blob: URLs and stops handling clicks. Answers that come
-// after that are dropped.
-export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobURLs = URL): () => void {
+// after that are dropped. A file in local, by its path, comes from the page's
+// own copy, and is marked as not saved yet.
+export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobURLs = URL,
+  local: ReadonlyMap<string, LocalFile> = new Map()): () => void {
   let undone = false;
   const made: string[] = [];
   const blobURL = (blob: Blob) => {
@@ -49,6 +62,13 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
 
   for (const img of root.querySelectorAll<HTMLImageElement>("img[data-file]")) {
     const rel = img.dataset.file!;
+    const mine = local.get(rel);
+    if (mine) {
+      unsaved(img);
+      if (mine.image) img.src = blobURL(mine.blob);
+      else brokenImage(img, rel, "it isn't an image the page shows");
+      continue;
+    }
     fetcher(fileURL(rel))
       .then(async (res) => {
         if (!res.ok || !(res.headers.get("Content-Type") ?? "").startsWith("image/")) throw new Error(rel);
@@ -63,6 +83,10 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
   const links = [...root.querySelectorAll<HTMLAnchorElement>("a[data-file]")];
   for (const a of links) {
     const rel = a.dataset.file!;
+    if (local.has(rel)) {
+      unsaved(a);
+      continue;
+    }
     fetcher(fileURL(rel), { method: "HEAD" })
       .then((res) => {
         if (!undone && !res.ok) missingLink(a, rel);
@@ -75,6 +99,11 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
     if (!a || !root.contains(a)) return;
     e.preventDefault();
     const rel = a.dataset.file!;
+    const mine = local.get(rel);
+    if (mine) {
+      save(root.ownerDocument, blobURL(mine.blob), rel.split("/").pop()!);
+      return;
+    }
     try {
       const res = await fetcher(fileURL(rel));
       if (!res.ok) throw new Error(rel);
@@ -108,9 +137,9 @@ function save(doc: Document, url: string, name: string) {
 
 // brokenImage shows img as an image that didn't load, with its alt text: an
 // empty data: URL is one the CSP allows and that never loads.
-function brokenImage(img: HTMLImageElement, rel: string) {
+function brokenImage(img: HTMLImageElement, rel: string, why = "") {
   img.classList.add(MISSING);
-  img.title = `Missing: ${rel} isn't in the repo`;
+  img.title = why ? `Not shown: ${why}` : `Missing: ${rel} isn't in the repo`;
   img.src = "data:,";
 }
 
@@ -123,4 +152,10 @@ function missingLink(a: HTMLAnchorElement, rel: string) {
   note.className = "muted";
   note.textContent = " (missing)";
   a.after(note);
+}
+
+// unsaved marks an image or link to a file the page hasn't saved yet.
+function unsaved(el: HTMLElement) {
+  el.classList.add(UNSAVED);
+  el.title = "Not saved yet: it's committed with the body";
 }

@@ -3,8 +3,13 @@
 // edits the markdown in place, with a preview the server renders as the
 // ticket page does. The save carries the body as the page saw it: when the
 // file's body changed since, it's a conflict, and both versions show.
-import { nextTick, ref, shallowRef } from "vue";
+// Files pasted, dropped on the body or picked with Attach go with the save, in
+// the same commit (see attach.ts); until then the preview and the list show the
+// page's own copies, and a conflict keeps them.
+import { nextTick, ref, shallowRef, watch } from "vue";
 import { post } from "../api";
+import { useAttach } from "../attach";
+import Attachments from "./Attachments.vue";
 import MarkdownBody from "./MarkdownBody.vue";
 import { sendChange, type Notice } from "../moves";
 import { serverIndex } from "../store";
@@ -23,6 +28,11 @@ const notice = shallowRef<Notice | null>(null);
 let base = "";
 const theirs = ref<string | null>(null);
 
+const area = ref<HTMLTextAreaElement | null>(null);
+const picker = ref<HTMLInputElement | null>(null);
+const attach = useAttach(text, area);
+const { files: newFiles, listed, problem } = attach;
+
 function start() {
   // The server's latest, which a save's answer updates at once, so an edit
   // right after another starts from the body just saved.
@@ -32,6 +42,7 @@ function start() {
   theirs.value = null;
   notice.value = null;
   previewing.value = false;
+  attach.clear();
   editing.value = true;
 }
 
@@ -61,6 +72,11 @@ async function showPreview() {
   }
 }
 
+// A file attached while the preview shows goes in it at once.
+watch(text, () => {
+  if (previewing.value) void showPreview();
+});
+
 // same says whether two bodies read back the same from a ticket file.
 const same = (a: string, b: string) => a.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "") === b.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 
@@ -77,6 +93,7 @@ function cancel() {
   void stop();
   notice.value = null;
   theirs.value = null;
+  attach.clear();
 }
 
 async function save() {
@@ -84,12 +101,21 @@ async function save() {
     cancel(); // nothing to save
     return;
   }
+  let files;
+  try {
+    files = await attach.sending();
+  } catch (err) {
+    notice.value = { kind: "error", text: `Couldn't save the body: ${(err as Error).message}.` };
+    return;
+  }
   busy.value = true;
   try {
     const { notice: n, answer } = await sendChange("/api/tickets/" + encodeURIComponent(props.ticket.id) + "/edit",
-      { field: "body", from: base, to: text.value }, { failed: "Couldn't save the body", done: "Saved the body" });
+      { field: "body", from: base, to: text.value, ...(files.length ? { files } : {}) },
+      { failed: "Couldn't save the body", done: "Saved the body" });
     notice.value = n;
     if (!n || n.kind === "warn") {
+      attach.clear();
       void stop();
     } else if (answer?.ticket && (answer.ticket.body ?? "") !== base) {
       theirs.value = answer.ticket.body ?? ""; // no body is left out of the answer
@@ -107,9 +133,15 @@ async function save() {
       <div class="body-tabs">
         <button type="button" :class="{ on: !previewing }" @click="previewing = false">Write</button>
         <button type="button" :class="{ on: previewing }" @click="showPreview">Preview</button>
+        <button type="button" class="attach" :disabled="busy" title="Attach files: or paste them, or drop them on the body"
+          @click="picker?.click()">Attach…</button>
+        <input ref="picker" type="file" multiple hidden aria-label="Attach files" @change="attach.onPick">
       </div>
-      <textarea v-if="!previewing" v-model="text" aria-label="body" rows="14" :disabled="busy"></textarea>
-      <MarkdownBody v-else class="preview" :html="preview" />
+      <textarea v-if="!previewing" ref="area" v-model="text" aria-label="body" rows="14" :disabled="busy"
+        @paste="attach.onPaste" @dragover="attach.onDragOver" @drop="attach.onDrop"></textarea>
+      <MarkdownBody v-else class="preview" :html="preview" :local="newFiles" />
+      <p v-if="problem" class="banner error">{{ problem }}</p>
+      <Attachments :files="listed" :local="newFiles" title="New files" />
       <div v-if="theirs !== null" class="theirs">
         <p class="muted">The file's body now, which someone changed since you started. Saving again replaces it with yours.</p>
         <pre>{{ theirs }}</pre>

@@ -5,9 +5,12 @@
 // opens, with a notice when its first ID was taken or it isn't pushed yet.
 // Above the form, the project's own rules for a new ticket, from INSTRUCTIONS.md
 // in the tickets dir, when it has one; the fields in its required_fields
-// setting are marked as required.
-import { computed, ref } from "vue";
+// setting are marked as required. Files pasted, dropped on the body or picked
+// with Attach are committed with the ticket (see attach.ts).
+import { computed, ref, toRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import Attachments from "../components/Attachments.vue";
+import { useAttach } from "../attach";
 import { parseInput } from "../edits";
 import { notices, sendChange } from "../moves";
 import { loadedBoard as b } from "../store";
@@ -36,6 +39,11 @@ const form = ref({
 const busy = ref(false);
 const error = ref("");
 
+const area = ref<HTMLTextAreaElement | null>(null);
+const picker = ref<HTMLInputElement | null>(null);
+const attach = useAttach(toRef(form.value, "body"), area);
+const { files: newFiles, listed, problem } = attach;
+
 // The form's fields that required_fields lists, and the ones it lists that the
 // form has no box for, which go in the file by hand.
 const FORM_FIELDS = ["title", "status", "sprint", "owner", "points", "epic", "depends_on"];
@@ -57,11 +65,18 @@ async function submit() {
     error.value = (err as Error).message;
     return;
   }
+  let files;
+  try {
+    files = await attach.sending();
+  } catch (err) {
+    error.value = `Couldn't create the ticket: ${(err as Error).message}.`;
+    return;
+  }
   busy.value = true;
   try {
     const { notice, answer } = await sendChange("/api/tickets", {
       title: f.title, status: f.status, sprint: f.sprint, owner: f.owner, points, epic: f.epic,
-      depends_on: deps ?? [], body: f.body,
+      depends_on: deps ?? [], body: f.body, ...(files.length ? { files } : {}),
     }, { failed: "Couldn't create the ticket", done: "Created the ticket" });
     const id = answer?.ticket?.id;
     // A ticket committed but not pushed yet is made: its page says so.
@@ -116,7 +131,16 @@ async function submit() {
       This project needs {{ notOnForm.join(", ") }} on every ticket, and this form can't set
       {{ notOnForm.length === 1 ? "it" : "them" }}, so a ticket made here is stopped. Write its file by hand instead.
     </p>
-    <label>Body <textarea v-model="form.body" rows="8" :disabled="busy" placeholder="Markdown"></textarea></label>
+    <label>Body <textarea ref="area" v-model="form.body" rows="8" :disabled="busy" placeholder="Markdown"
+      @paste="attach.onPaste" @dragover="attach.onDragOver" @drop="attach.onDrop"></textarea></label>
+    <div class="attach-row">
+      <button type="button" class="attach" :disabled="busy" title="Attach files: or paste them, or drop them on the body"
+        @click="picker?.click()">Attach…</button>
+      <input ref="picker" type="file" multiple hidden aria-label="Attach files" @change="attach.onPick">
+      <span class="muted">or paste files, or drop them on the body</span>
+    </div>
+    <p v-if="problem" class="banner error">{{ problem }}</p>
+    <Attachments :files="listed" :local="newFiles" title="New files" />
     <p v-if="error" class="banner error">{{ error }}</p>
     <div><button type="submit" :disabled="busy || !form.title.trim()">{{ busy ? "Creating…" : "Create" }}</button></div>
   </form>

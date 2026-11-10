@@ -134,6 +134,8 @@ type editRequest struct {
 	Field string          `json:"field"`
 	From  json.RawMessage `json:"from"`
 	To    json.RawMessage `json:"to"`
+	// Files are attached with an edit of the body (see attach.go).
+	Files []attachFile `json:"files,omitempty"`
 }
 
 // change is a checked editRequest, with its values as Ticket.Fields has
@@ -143,6 +145,8 @@ type change struct {
 	field    string
 	from, to any
 	noun     string
+	// files are attached with an edit of the body, checked by checkFiles.
+	files []attachFile
 }
 
 // moves are the fields a move changes. The other editable fields are changed
@@ -262,10 +266,18 @@ func (s *Server) handleChange(w http.ResponseWriter, r *http.Request, noun strin
 		return
 	}
 	var req editRequest
-	err := decode(w, r, 1<<20, &req) // a body can be long, and comes twice
+	// A body can be long, and comes twice, and an edit of it can carry files.
+	err := tooBig(decode(w, r, withFilesLimit, &req))
 	var c change
 	if err == nil {
 		c, err = req.check(noun)
+	}
+	if err == nil {
+		err = noFilesUnless(c, req.Files)
+	}
+	if err == nil {
+		err = checkFiles(req.Files)
+		c.files = req.Files
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad " + noun + ": " + err.Error()})
@@ -367,10 +379,16 @@ func (s *Server) move(wt *worktree.Worktree, id string, c change) (int, moveResp
 
 	// Steps 3 to 6.
 	msg := fmt.Sprintf("%s: %s %s → %s", id, c.field, plain(c.from), plain(c.to))
+	var raw []rawFile
 	if c.field == "body" {
-		msg = id + ": edit the body"
+		body, _ := c.to.(string)
+		var err error
+		if raw, err = attaching(st, body, c.files); err != nil {
+			return fail(http.StatusInternalServerError, "can't attach the files: %v", err)
+		}
+		msg = id + ": edit the body" + attachedText(len(raw))
 	}
-	return s.apply(wt, st, id, c.noun, msg, []fileEdit{{t, []fieldChange{{c.field, c.to}}}})
+	return s.apply(wt, st, id, c.noun, msg, []fileEdit{{t, []fieldChange{{c.field, c.to}}}}, raw...)
 }
 
 // changeable finds the ticket a change is for, and checks the change can go ahead
@@ -475,7 +493,8 @@ func editFiles(st *state, edits []fileEdit, raw ...rawFile) (paths, rels []strin
 	undo = func() {
 		for i, before := range saved {
 			if before == nil {
-				_ = os.Remove(paths[i]) // it wasn't there
+				_ = os.Remove(paths[i])               // it wasn't there
+				_ = os.Remove(filepath.Dir(paths[i])) // nor its folder, if it's empty now
 			} else {
 				_ = replaceFile(paths[i], before)
 			}
@@ -491,7 +510,13 @@ func editFiles(st *state, edits []fileEdit, raw ...rawFile) (paths, rels []strin
 		}
 		write := replaceFile
 		if before == nil {
-			write = func(p string, b []byte) error { return os.WriteFile(p, b, 0o644) }
+			// A new file, such as one kept with a ticket, in a folder of its own.
+			write = func(p string, b []byte) error {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					return err
+				}
+				return os.WriteFile(p, b, 0o644)
+			}
 		}
 		if err := write(path, f.after); err != nil {
 			undo()

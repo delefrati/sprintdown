@@ -210,6 +210,10 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .body-editor textarea { width: 100%; box-sizing: border-box; font: 13px/1.5 ui-monospace, monospace; }
 .body-tabs, .body-actions { display: flex; gap: 6px; margin: 6px 0; }
 .body-tabs button.on { background: var(--pill); font-weight: 600; }
+/* attaching files to the body: the button, and files not saved yet */
+.body-tabs .attach { margin-left: auto; }
+.attach-row { display: flex; align-items: center; gap: 8px; }
+.markdown img.unsaved-file, .attachments .unsaved-file img { outline: 2px dashed var(--line); outline-offset: 2px; }
 .body-editor .theirs pre { white-space: pre-wrap; padding: 8px; border: 1px solid var(--warn-line); border-radius: 6px; }
 /* Text wraps around it, so it covers none, and it stays in view down a long body. */
 .body-editor > button.edit { float: right; position: sticky; top: 8px; z-index: 1; margin: 8px 8px 0 8px; padding: 0 8px; font-size: 12px; }
