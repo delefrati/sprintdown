@@ -7,6 +7,7 @@ import DepList from "../components/DepList.vue";
 import EpicColor from "../components/EpicColor.vue";
 import EpicPill from "../components/EpicPill.vue";
 import FieldEditor from "../components/FieldEditor.vue";
+import MarkdownBody from "../components/MarkdownBody.vue";
 import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
 import type { EditField } from "../edits";
@@ -185,8 +186,7 @@ function tabKey(e: KeyboardEvent, i: number) {
     </div>
     <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
       <BodyEditor :ticket="t" :locked="locked">
-        <!-- Rendered by the server from markdown, with raw HTML left out. -->
-        <div class="markdown" v-html="t.body_html"></div>
+        <MarkdownBody :html="t.body_html" />
       </BodyEditor>
     </div>
     <div v-show="tab === 'history'" id="ticket-panel-history" role="tabpanel" aria-labelledby="ticket-tab-history" tabindex="0">

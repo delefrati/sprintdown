@@ -1,0 +1,143 @@
+package server
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
+	gmtext "github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
+)
+
+// Files kept with a ticket are in <tickets_dir>/files/<hash>/<name>: the first 12
+// hex characters of the content's SHA-256, then the file's own name. A body
+// links to one relative to the ticket file, as files/<hash>/<name>.
+const filesDir = "files"
+
+// filePattern is the only path, relative to the tickets dir, that GET
+// /api/files/ serves and that a body's link is marked as a ticket's file for.
+var filePattern = regexp.MustCompile(`^files/[0-9a-f]{12}/[A-Za-z0-9._-]{1,100}$`)
+
+// ticketFile returns the path, relative to the tickets dir, of the file a
+// body's link points to, or "" when it isn't a ticket's file. A leading ./ is
+// allowed. A name that's only dots is a folder, not a file.
+func ticketFile(dest string) string {
+	p := strings.TrimPrefix(dest, "./")
+	if !filePattern.MatchString(p) || strings.Trim(path.Base(p), ".") == "" {
+		return ""
+	}
+	return p
+}
+
+// shownImage is the image type of a file the page shows in a body, or "" for any
+// other file, which is downloaded. Both its extension and its first bytes must
+// say so. SVG isn't one, since it can carry script.
+func shownImage(name string, head []byte) string {
+	ext := strings.ToLower(path.Ext(name))
+	switch {
+	case ext == ".png" && bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case (ext == ".jpg" || ext == ".jpeg") && bytes.HasPrefix(head, []byte("\xff\xd8\xff")):
+		return "image/jpeg"
+	case ext == ".gif" && (bytes.HasPrefix(head, []byte("GIF87a")) || bytes.HasPrefix(head, []byte("GIF89a"))):
+		return "image/gif"
+	case ext == ".webp" && len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		return "image/webp"
+	}
+	return ""
+}
+
+// handleFile is GET /api/files/{path...}: a file kept with a ticket, from the
+// tickets the board reads. Only files/<hash>/<name> in the tickets dir is
+// served, and anything else is a 404, as a file that isn't there is. A shown
+// image is sent as its type; any other file as a download, which the page saves
+// and never opens, since a blob: URL has the page's origin and the token.
+func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
+	rel := ticketFile(r.PathValue("path"))
+	if rel == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not a ticket's file"})
+		return
+	}
+	st, _, _ := s.current()
+	f, err := openTicketFile(filepath.Join(st.cfg.Repo, filepath.FromSlash(st.cfg.TicketsDir)), rel)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no file " + rel})
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no file " + rel})
+		return
+	}
+	head := make([]byte, 12)
+	n, _ := io.ReadFull(f, head)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	name := path.Base(rel)
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	if typ := shownImage(name, head[:n]); typ != "" {
+		h.Set("Content-Type", typ)
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	}
+	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// openTicketFile opens rel inside the tickets dir, where no symlink can lead it
+// out: a file kept with a ticket is only ever one in the repo.
+func openTicketFile(dir, rel string) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	fi, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	return root.Open(rel)
+}
+
+// markFiles marks the links and images in a body that point to a ticket's file
+// with data-file, the path in the tickets dir, for the page to fetch with the
+// token. An image's src is left empty, so the browser doesn't ask for it at the
+// page's own address first.
+type markFiles struct{}
+
+func (markFiles) Transform(doc *ast.Document, _ gmtext.Reader, _ parser.Context) {
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Image:
+			if rel := ticketFile(string(n.Destination)); rel != "" {
+				n.SetAttributeString("data-file", []byte(rel))
+				n.Destination = nil
+			}
+		case *ast.Link:
+			if rel := ticketFile(string(n.Destination)); rel != "" {
+				n.SetAttributeString("data-file", []byte(rel))
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+}
+
+// fileTransformer runs after goldmark's own, so links are resolved.
+var fileTransformer = util.Prioritized(markFiles{}, 1000)

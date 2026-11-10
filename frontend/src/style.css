@@ -252,6 +252,7 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 20px; }
 .markdown pre { background: var(--pill); padding: 10px; border-radius: 6px; overflow-x: auto; }
+.markdown img { max-width: 100%; height: auto; }
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
 

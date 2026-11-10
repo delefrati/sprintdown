@@ -3120,6 +3120,34 @@ describe("editing the body", () => {
     expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
   });
 
+  it("shows the images kept with the ticket in the body and in the preview", async () => {
+    const shot = "files/3f9a1c2b7d4e/shot.png";
+    const img = `<p><img src="" alt="shot" data-file="${shot}"></p>`;
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304)
+        : path === "/api/files/" + shot ? new Response("png", { headers: { "Content-Type": "image/png" } })
+          : answer(200, ticketPage({ id: "SPD-1", body: "Old body.\n", body_html: img })));
+    vi.mocked(post).mockResolvedValue(answer(200, { html: "<p>New</p>" + img }));
+    const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:shot");
+    const freed = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    try {
+      const { wrapper } = await show("/ticket/SPD-1");
+      await flushPromises();
+      expect(api).toHaveBeenCalledWith("/api/files/" + shot);
+      expect(wrapper.find(".markdown img").attributes("src")).toBe("blob:shot");
+
+      await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+      expect(freed).toHaveBeenCalledWith("blob:shot"); // the body's went with it
+      await wrapper.find('textarea[aria-label="body"]').setValue("New\n\n![shot](" + shot + ")");
+      await wrapper.findAll(".body-tabs button")[1]!.trigger("click");
+      await flushPromises();
+      expect(wrapper.find(".preview img").attributes("src")).toBe("blob:shot");
+    } finally {
+      made.mockRestore();
+      freed.mockRestore();
+    }
+  });
+
   it("shows both versions when the file's body changed since", async () => {
     vi.mocked(post).mockResolvedValueOnce(answer(409, {
       error: "SPD-1 changed: its body was edited since the page read it",

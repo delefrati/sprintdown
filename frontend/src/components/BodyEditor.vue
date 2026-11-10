@@ -5,6 +5,7 @@
 // file's body changed since, it's a conflict, and both versions show.
 import { nextTick, ref, shallowRef } from "vue";
 import { post } from "../api";
+import MarkdownBody from "./MarkdownBody.vue";
 import { sendChange, type Notice } from "../moves";
 import { serverIndex } from "../store";
 import type { TicketPage } from "../types";
@@ -108,8 +109,7 @@ async function save() {
         <button type="button" :class="{ on: previewing }" @click="showPreview">Preview</button>
       </div>
       <textarea v-if="!previewing" v-model="text" aria-label="body" rows="14" :disabled="busy"></textarea>
-      <!-- Rendered by the server from markdown, with raw HTML left out. -->
-      <div v-else class="markdown preview" v-html="preview"></div>
+      <MarkdownBody v-else class="preview" :html="preview" />
       <div v-if="theirs !== null" class="theirs">
         <p class="muted">The file's body now, which someone changed since you started. Saving again replaces it with yours.</p>
         <pre>{{ theirs }}</pre>

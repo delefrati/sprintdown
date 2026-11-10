@@ -30,6 +30,7 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 
 	"sprintdown/internal/check"
 	"sprintdown/internal/config"
@@ -342,6 +343,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
 	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("GET /api/collaborators", s.handleCollaborators)
+	mux.HandleFunc("GET /api/files/{path...}", s.handleFile)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets/{id}/place", s.handlePlace)
@@ -384,7 +386,7 @@ func cacheAssets(page fs.FS, h http.Handler) http.Handler {
 
 func headers(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src * data:; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src * data: blob:; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// The embedded files have no dates to revalidate against, and a new
@@ -657,8 +659,12 @@ func renderBody(body string) (string, error) {
 }
 
 // markdown renders ticket bodies. Raw HTML in a body is left out and unsafe
-// link targets such as javascript: are dropped, goldmark's defaults.
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
+// link targets such as javascript: are dropped, goldmark's defaults. Links to
+// files kept with a ticket are marked for the page (see markFiles).
+var markdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer)),
+)
 
 func toJSON(t tickets.Ticket) ticketJSON {
 	deps := t.DependsOn
