@@ -227,7 +227,20 @@ func TestBoardHasThePeople(t *testing.T) {
 	r := testrepo.New(t).Sprints(sprintsYAML).Board("people: [ana, bo]\n")
 	r.Ticket(ticket("SPD-1", "todo", "1"))
 	_, ts := start(t, r.Dir, "2026-11-10")
-	if got := board(t, ts).People; !reflect.DeepEqual(got, []string{"ana", "bo"}) {
-		t.Errorf("people %v", got)
+	b := board(t, ts)
+	if !reflect.DeepEqual(b.People, []string{"ana", "bo"}) || b.Names != nil {
+		t.Errorf("people %v, names %v", b.People, b.Names)
+	}
+}
+
+// The people setting's names come with the board, by handle, and its handles
+// keep their order.
+func TestBoardHasThePeoplesNames(t *testing.T) {
+	r := testrepo.New(t).Sprints(sprintsYAML).Board("people:\n  - zed\n  - ana: Ana Lee\n  - bo\n")
+	r.Ticket(ticket("SPD-1", "todo", "1"))
+	_, ts := start(t, r.Dir, "2026-11-10")
+	b := board(t, ts)
+	if !reflect.DeepEqual(b.People, []string{"zed", "ana", "bo"}) || !reflect.DeepEqual(b.Names, map[string]string{"ana": "Ana Lee"}) {
+		t.Errorf("people %v, names %v", b.People, b.Names)
 	}
 }

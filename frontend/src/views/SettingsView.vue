@@ -8,7 +8,7 @@ import SyncSwitch from "../components/SyncSwitch.vue";
 import { board } from "../store";
 import { applyTheme, readTheme, saveTheme, storageWorks, THEMES, type Theme } from "../theme";
 import { pullWhy, pushWhy } from "../tickets";
-import type { Settings } from "../types";
+import type { Person, Settings } from "../types";
 
 const storage = () => localStorage;
 const theme = ref<Theme>(readTheme(storage));
@@ -37,6 +37,8 @@ async function load() {
 watch(board, load, { immediate: true });
 
 const list = (v: string[] | null) => (v?.length ? v.join(", ") : "none");
+// people is the people setting as the file writes it: "alice: Alice Smith, bo".
+const people = (v: Person[] | null) => list(v?.map((p) => (p.name ? `${p.handle}: ${p.name}` : p.handle)) ?? null);
 const rows = computed<[string, string][]>(() => {
   const s = settings.value;
   if (!s) return [];
@@ -52,7 +54,7 @@ const rows = computed<[string, string][]>(() => {
     ["branch", s.branch],
     ["remote", s.remote],
     ["avatar_url", s.avatar_url || "none"],
-    ["people", list(s.people)],
+    ["people", people(s.people)],
     ["required_fields", list(s.required_fields)],
     ["required_text", list(s.required_text)],
     ["allowed_points", s.allowed_points?.length ? s.allowed_points.join(", ") : "any"],

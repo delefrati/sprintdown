@@ -9,6 +9,14 @@ describe("avatars", () => {
     expect(initials("élan")).toBe("É");
   });
 
+  it("takes them from a name too, a whole character at a time", () => {
+    expect(initials("Alice Smith")).toBe("AS");
+    expect(initials("Ana María Sousa")).toBe("AM");
+    expect(initials("Zoë")).toBe("Z");
+    expect(initials("𝒜da Lu")).toBe("𝒜L");
+    expect(initials("  ")).toBe("?");
+  });
+
   it("gives each handle the same colour every time, from a few", () => {
     expect(colour("delefrati")).toBe(colour("delefrati"));
     const seen = new Set(["ana", "bo", "cy", "dee", "ed", "flo", "gus", "hal"].map(colour));

@@ -159,6 +159,15 @@ The owner box on a ticket's page suggests handles as you type: those on the tick
 list from `sprintdown.yml` if it has one, and the repo's collaborators when the remote is on
 GitHub and your `gh` is logged in. Any other handle still works, and the page says it's new.
 
+`people` can give a handle the name the board shows for it, as `Alice Smith (@alice)`, and the
+owner box finds a handle by its name too. The ticket's `owner` stays the handle:
+
+```yaml
+people:
+  - alice: Alice Smith
+  - bo
+```
+
 The owners' avatars above the columns filter the board: pick one or more to show only their
 tickets, or Unassigned for those with no owner. The counts follow, and the pick stays in the
 URL, so a reload or a shared link keeps it.

@@ -7,7 +7,7 @@ import SelectionMenu from "../components/SelectionMenu.vue";
 import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, dropOnSprint, middles, onDragStart, placeTicket, placeTickets, slotForAll } from "../moves";
 import { openMenu, selectClick, selected, useSelection } from "../selection";
-import { inOrder, loadedBoard as b, pending, sortedTickets } from "../store";
+import { inOrder, loadedBoard as b, names, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import EpicPill from "../components/EpicPill.vue";
@@ -45,7 +45,7 @@ const options = computed((): Record<Select, [string, string][]> => {
     scope: [["open", "Open"], ["all", "All"], ...sprintChoices(b.value, shown)],
     status: [["", b.value.cancelled_statuses.length ? "Not cancelled" : "Any status"],
       ...uniq([...b.value.statuses, ...b.value.cancelled_statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s])],
-    owner: [["", "Anyone"], ["-", "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o)])],
+    owner: [["", "Anyone"], ["-", "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o, names.value)])],
     epic: [["", "Any epic"], ["-", "No epic"], ...uniq(ts.map((t) => t.epic)).map((e): [string, string] => [e, e])],
   };
 });
@@ -277,7 +277,7 @@ function dragEnd() {
             </td>
             <td>{{ t.title }}</td>
             <td><StatusTag :status="t.status" /></td>
-            <td><span v-if="t.owner" class="who"><Avatar :owner="t.owner" /> {{ ownerText(t.owner) }}</span></td>
+            <td><span v-if="t.owner" class="who"><Avatar :owner="t.owner" /> {{ ownerText(t.owner, names) }}</span></td>
             <td class="num">{{ t.points ?? "" }}</td>
             <td><EpicPill v-if="t.epic" :label="t.epic" /></td>
             <td>

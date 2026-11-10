@@ -13,7 +13,7 @@ import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
 import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
-import { board, loadedBoard as b, serverIndex, sortedTickets } from "../store";
+import { board, loadedBoard as b, names, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, ticketPath, timeAgo } from "../tickets";
 
@@ -84,7 +84,7 @@ const fields = computed((): { label: string; text: string; field?: EditField }[]
   if (!tk) return [];
   return [
     { label: "Sprint", text: sprintLabel(tk.sprint) },
-    { label: "Owner", text: fieldValue(ownerText(tk.owner)), field: "owner" },
+    { label: "Owner", text: fieldValue(ownerText(tk.owner, names.value)), field: "owner" },
     { label: "Points", text: fieldValue(tk.points), field: "points" },
     { label: "Epic", text: fieldValue(tk.epic), field: "epic" },
     ...(tk.rank != null ? [{ label: "Rank", text: fieldValue(tk.rank) }] : []),

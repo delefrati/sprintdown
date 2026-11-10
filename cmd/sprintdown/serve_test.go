@@ -357,23 +357,26 @@ func TestCheckTakesTheSettings(t *testing.T) {
 func TestSettingsShowTheFlagsThisServeWasGiven(t *testing.T) {
 	testrepo.IsolateGit(t)
 	r, _ := project(t)
-	p := startServe(t, r.Dir, t.TempDir(), "--pull-every", "7s", "--no-push", "--people", "ana,bo")
+	p := startServe(t, r.Dir, t.TempDir(), "--pull-every", "7s", "--no-push", "--people", "ana,bo=Bo Ng")
 
 	code, body := p.api(t, "GET", "/api/settings", "")
 	if code != http.StatusOK {
 		t.Fatalf("settings: %d: %s", code, body)
 	}
 	var got struct {
-		Repo      string   `json:"repo"`
-		Port      int      `json:"port"`
-		NoPush    bool     `json:"no_push"`
-		PullEvery string   `json:"pull_every"`
-		People    []string `json:"people"`
+		Repo      string `json:"repo"`
+		Port      int    `json:"port"`
+		NoPush    bool   `json:"no_push"`
+		PullEvery string `json:"pull_every"`
+		People    []struct {
+			Handle string `json:"handle"`
+			Name   string `json:"name"`
+		} `json:"people"`
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.PullEvery != "7s" || !got.NoPush || got.Port != p.port || got.Repo != r.Dir || strings.Join(got.People, ",") != "ana,bo" {
+	if got.PullEvery != "7s" || !got.NoPush || got.Port != p.port || got.Repo != r.Dir || fmt.Sprint(got.People) != "[{ana } {bo Bo Ng}]" {
 		t.Errorf("settings: %+v, port %d, repo %s", got, p.port, r.Dir)
 	}
 	if strings.Contains(body, p.token) {

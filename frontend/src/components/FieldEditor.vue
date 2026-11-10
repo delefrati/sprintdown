@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // FieldEditor shows a ticket's field, its slot, with an Edit button, and
 // edits it in place: Save or Enter saves it, Cancel or Escape puts it back. The
-// owner's box suggests handles and says when one is new, and the epic's box
+// owner's box suggests handles, with the people setting's names as their labels,
+// so typing part of a name finds its handle, and says when one is new; the epic's box
 // suggests open epics and says when a label is new or its epic is closed.
 import { computed, nextTick, ref, shallowRef } from "vue";
 import { inputText, saveInput, type EditField } from "../edits";
 import type { Notice } from "../moves";
-import { collaborators, loadCollaborators, loadedBoard, serverIndex } from "../store";
-import { epicHint, epicSuggestions, isEpic as isEpicTicket, ownerSuggestions, ticketCount } from "../tickets";
+import { collaborators, loadCollaborators, loadedBoard, names, serverIndex } from "../store";
+import { epicHint, epicSuggestions, isEpic as isEpicTicket, ownerName, ownerSuggestions, ticketCount } from "../tickets";
 import type { Ticket } from "../types";
 
 const props = defineProps<{
@@ -91,7 +92,7 @@ async function submit() {
     <form v-if="editing" class="field-edit" @submit.prevent="submit" @keydown.esc.prevent="cancel">
       <input ref="box" v-model="text" :aria-label="field" :disabled="busy" :list="listID">
       <datalist v-if="listID" :id="listID">
-        <option v-for="h in suggestions" :key="h" :value="h"></option>
+        <option v-for="h in suggestions" :key="h" :value="h" :label="isOwner ? ownerName(h, names) || undefined : undefined"></option>
       </datalist>
       <button type="submit" :disabled="busy">{{ busy ? "Saving…" : "Save" }}</button>
       <button type="button" :disabled="busy" @click="cancel">Cancel</button>

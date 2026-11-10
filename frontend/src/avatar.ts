@@ -4,11 +4,14 @@
 // COLOURS is how many avatar colours style.css has, .avatar.c0 to .c11.
 export const COLOURS = 12;
 
-// initials are one or two letters for a handle: the first letters of its
-// first two parts, such as "AL" for al-lee, or the first letter of one part.
+// initials are one or two letters for a name or a handle: the first letters
+// of its first two parts, such as "AS" for Alice Smith or "AL" for al-lee, or
+// the first letter of one part. A letter is a whole character, never half of
+// one, so a name that starts with an emoji keeps it.
 export function initials(owner: string): string {
   const parts = owner.split(/[-_.\s]+/).filter(Boolean);
-  const letters = parts.length > 1 ? parts[0]![0]! + parts[1]![0]! : (parts[0] ?? "?")[0]!;
+  const first = (part: string | undefined) => [...(part ?? "?")][0]!;
+  const letters = parts.length > 1 ? first(parts[0]) + first(parts[1]) : first(parts[0]);
   return letters.toUpperCase();
 }
 

@@ -10,7 +10,7 @@ import SprintActions from "../components/SprintActions.vue";
 import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
 import { useSelection } from "../selection";
-import { inOrder, loadedBoard as b, sortedTickets } from "../store";
+import { inOrder, loadedBoard as b, names, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import { boardPath, inNoList, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, ticketCount, uniq } from "../tickets";
 
@@ -159,7 +159,7 @@ function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
     </div>
     <div class="owner-filter" role="group" aria-label="Show the tickets of">
       <button v-for="o in owners" :key="o" type="button" class="owner-pick" :class="{ on: picked.has(o) }"
-        :aria-pressed="picked.has(o)" :aria-label="o === UNASSIGNED ? 'Unassigned' : ownerText(o)" @click="toggle(o)">
+        :aria-pressed="picked.has(o)" :aria-label="o === UNASSIGNED ? 'Unassigned' : ownerText(o, names)" @click="toggle(o)">
         <Avatar :owner="o === UNASSIGNED ? '' : o" />
       </button>
       <button v-if="picked.size" type="button" class="clear" @click="setPicked(new Set())">Clear</button>

@@ -8,7 +8,7 @@ import { notices, sendChange } from "../moves";
 import {
   candidates, closingEnd, firstPlanned, keepPickable, lastFinishedPoints, localDay, nextSprint, openTickets, sprintCounts, sprintPoints,
 } from "../sprintActions";
-import { inOrder, loadedBoard as b, sortedTickets } from "../store";
+import { inOrder, loadedBoard as b, names, sortedTickets } from "../store";
 import { boardPath, ownerText, points, sprintLabel, ticketCount } from "../tickets";
 import type { Sprint } from "../types";
 
@@ -140,7 +140,7 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
             </label>
             <span class="pick-meta muted">
               <template v-if="c.ticket.points != null">{{ c.ticket.points }} pts</template>
-              <span v-if="c.ticket.owner" class="who"><Avatar :owner="c.ticket.owner" /> {{ ownerText(c.ticket.owner) }}</span>
+              <span v-if="c.ticket.owner" class="who"><Avatar :owner="c.ticket.owner" /> {{ ownerText(c.ticket.owner, names) }}</span>
               <span v-if="c.waits.length" class="waits">waits on {{ c.waits.join(", ") }}</span>
             </span>
           </li>

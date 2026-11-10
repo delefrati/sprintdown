@@ -424,8 +424,10 @@ type boardJSON struct {
 	// AvatarURL is the avatar_url setting: a URL template for owners'
 	// pictures, with {owner} in it. Empty for initials only.
 	AvatarURL string `json:"avatar_url,omitempty"`
-	// People is the people setting: handles to suggest for a ticket's owner.
-	People []string `json:"people,omitempty"`
+	// People is the people setting's handles, to suggest for a ticket's owner,
+	// and Names the names it gives them, by handle, for the page to show.
+	People []string          `json:"people,omitempty"`
+	Names  map[string]string `json:"names,omitempty"`
 	// InstructionsHTML is the project's INSTRUCTIONS.md, for the New ticket
 	// form, and RequiredFields the required_fields setting, which the form marks.
 	InstructionsHTML string   `json:"instructions_html,omitempty"`
@@ -563,7 +565,8 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		DoneStatuses:      st.cfg.DoneStatuses,
 		CancelledStatuses: st.cfg.CancelledStatuses,
 		AvatarURL:         st.cfg.AvatarURL,
-		People:            st.cfg.People,
+		People:            st.cfg.Handles(),
+		Names:             st.cfg.Names(),
 		IDsByHand:         st.cfg.IDPattern != "",
 		InstructionsHTML:  st.instructions,
 		RequiredFields:    st.cfg.RequiredFields,

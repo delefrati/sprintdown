@@ -1640,6 +1640,13 @@ describe("sprint report page", () => {
     expect(rows(wrapper, 3)).toEqual([["@ana", "2", "1"]]);
   });
 
+  it("shows an owner's name in By owner, with the handle as its tooltip", async () => {
+    board.value = { ...board.value!, names: { ana: "Ana Lee" } };
+    const { wrapper } = await show("/reports/sprint/1");
+    expect(rows(wrapper, 3)).toEqual([["Ana Lee", "2", "1"]]);
+    expect(wrapper.findAll(".report section")[3]!.find("tbody td").attributes("title")).toBe("@ana");
+  });
+
   it("links a finished sprint to the ones around it", async () => {
     let { wrapper } = await show("/reports/sprint/1");
     expect(wrapper.findAll(".pager a").map((a) => [a.text(), a.attributes("href")])).toEqual([["Sprint 2 →", "/reports/sprint/2"]]);
@@ -2116,9 +2123,10 @@ describe("the owner box's suggestions", () => {
   const asked = () => vi.mocked(api).mock.calls.filter(([path]) => path === "/api/collaborators").length;
   // open shows the ticket page with collaborators answering as given, and opens
   // the owner box.
-  const open = async (collaborators: () => Promise<Response>) => {
+  const open = async (collaborators: () => Promise<Response>, names?: Record<string, string>) => {
     board.value = boardWith("SPD-1", { owner: "bob" });
     board.value.people = ["ana", "bob"];
+    if (names) board.value.names = names;
     board.value.problems = []; // the test board's own, so only a new banner would show
     const b = board.value;
     vi.mocked(api).mockImplementation(async (path: string) =>
@@ -2135,6 +2143,18 @@ describe("the owner box's suggestions", () => {
     const wrapper = await open(async () => answer(200, { collaborators: ["cy", "ana"] }));
     expect(box(wrapper).attributes("list")).toBe("owner-suggestions");
     expect(offered(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+  });
+
+  it("labels a handle with its name, so typing part of the name finds it, and saves the handle", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }), { ana: "Ana Lee", cy: "Cy Ode" });
+    const options = wrapper.findAll("#owner-suggestions option").map((o) => [o.attributes("value"), o.attributes("label")]);
+    expect(options).toEqual([["bo", undefined], ["bob", undefined], ["ana", "Ana Lee"], ["cy", "Cy Ode"]]);
+    vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true, ticket: ticket({ id: "SPD-1", owner: "ana" }) }));
+    await box(wrapper).setValue("ana"); // what picking "Ana Lee" puts in the box
+    expect(hint(wrapper).exists()).toBe(false);
+    await wrapper.find("form.field-edit").trigger("submit");
+    await flushPromises();
+    expect(vi.mocked(post).mock.calls[0]![1]).toMatchObject({ to: "ana" });
   });
 
   it("offers the rest while the collaborators are on their way", async () => {
@@ -2240,6 +2260,52 @@ describe("owners' avatars", () => {
     await img.trigger("error");
     expect(card(wrapper, "SPD-1").find("img.avatar").exists()).toBe(false);
     expect(card(wrapper, "SPD-1").find(".avatar").text()).toBe("A");
+  });
+});
+
+describe("owners' names", () => {
+  const named = () => ({ ...testBoard(), names: { ana: "Ana Lee" } });
+
+  it("shows the name with the handle on cards, initials from the name, and the handle's colour", async () => {
+    const plain = card((await show("/board")).wrapper, "SPD-1").find(".avatar").classes();
+    board.value = named();
+    const { wrapper } = await show("/board");
+    const avatar = card(wrapper, "SPD-1").find(".avatar");
+    expect(avatar.text()).toBe("AL");
+    expect(avatar.attributes("title")).toBe("Ana Lee (@ana)");
+    expect(avatar.attributes("aria-label")).toBe("Ana Lee (@ana)");
+    expect(avatar.classes()).toEqual(plain);
+    expect(wrapper.findAll(".owner-pick").map((b) => b.attributes("aria-label"))).toEqual(["Ana Lee (@ana)", "Unassigned"]);
+  });
+
+  it("shows the name with the picture from avatar_url too", async () => {
+    board.value = { ...named(), avatar_url: "https://github.com/{owner}.png" };
+    const img = card((await show("/board")).wrapper, "SPD-1").find("img.avatar");
+    expect([img.attributes("title"), img.attributes("alt")]).toEqual(["Ana Lee (@ana)", "Ana Lee (@ana)"]);
+  });
+
+  it("shows the name in the List and its owner filter, and the handle alone for an owner with no name", async () => {
+    board.value = named();
+    const { wrapper } = await show("/backlog?sprint=all");
+    expect(wrapper.findAll("tbody .who").map((w) => w.text())).toEqual(["AL Ana Lee (@ana)", "B @bo"]);
+    expect(wrapper.find('select[name="owner"]').findAll("option").map((o) => o.text()))
+      .toEqual(["Anyone", "Unassigned", "Ana Lee (@ana)", "@bo"]);
+  });
+
+  it("shows the name on the ticket page", async () => {
+    board.value = named();
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", owner: "ana" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    const owner = wrapper.findAll(".fields dd")[2]!.find(".value");
+    expect(owner.text()).toBe("AL Ana Lee (@ana)");
+  });
+
+  it("shows a name as text, never as HTML", async () => {
+    board.value = { ...testBoard(), names: { ana: "<b>Ana</b>" } };
+    const { wrapper } = await show("/backlog?sprint=all");
+    const who = wrapper.find("tbody .who");
+    expect(who.text()).toBe("< <b>Ana</b> (@ana)");
+    expect(who.find("b").exists()).toBe(false);
   });
 });
 
@@ -3574,6 +3640,13 @@ describe("the Settings page", () => {
     expect(row(wrapper, "rules_from")).toBe("every ticket");
     expect(row(wrapper, "port")).toBe("8801");
     expect(wrapper.text()).toContain("They change in the settings file, or when starting serve.");
+  });
+
+  it("shows the people setting with its names, as the file writes them", async () => {
+    board.value = syncBoard({});
+    answers(() => answer(304), { people: [{ handle: "ana", name: "Ana Lee" }, { handle: "bo" }] });
+    const { wrapper } = await show("/settings");
+    expect(row(wrapper, "people")).toBe("ana: Ana Lee, bo");
   });
 
   it("shows the project's rules for tickets", async () => {

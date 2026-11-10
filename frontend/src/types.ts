@@ -96,6 +96,12 @@ export interface SetAside {
 
 // Settings is what GET /api/settings answers: the settings in effect for this
 // serve. settings_file is empty when there's no settings file.
+// Person is an entry of the people setting: a handle, with a name if it has one.
+export interface Person {
+  handle: string;
+  name?: string;
+}
+
 export interface Settings {
   settings_file: string;
   repo: string;
@@ -109,7 +115,7 @@ export interface Settings {
   branch: string;
   remote: string;
   avatar_url: string;
-  people: string[] | null;
+  people: Person[] | null;
   required_fields: string[] | null;
   required_text: string[] | null;
   allowed_points: number[] | null;
@@ -195,8 +201,10 @@ export interface Board {
   // The avatar_url setting: a URL template for owners' pictures, with
   // {owner} in it. Missing for initials only.
   avatar_url?: string;
-  // The people setting: handles to suggest for a ticket's owner.
+  // The people setting: handles to suggest for a ticket's owner, and the
+  // names it gives them, by handle. Missing when it gives none.
   people?: string[];
+  names?: Record<string, string>;
   // instructions_html is the project's INSTRUCTIONS.md in the tickets dir, as
   // HTML, for the New ticket form; missing when there's none. required_fields
   // is the setting, the frontmatter fields every ticket must have.

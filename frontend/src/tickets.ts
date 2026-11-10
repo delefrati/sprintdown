@@ -33,8 +33,23 @@ export function sprintPath(sprint: string): string {
   return sprint === "backlog" ? "/list?scope=backlog" : boardPath(sprint);
 }
 
-export function ownerText(owner: string): string {
-  return owner ? "@" + owner : "";
+// Names maps a handle to the name the people setting gives it.
+export type Names = Readonly<Record<string, string>>;
+
+// ownerName is the name the people setting gives a handle, "" when it gives
+// none, or gives the handle itself. Only names[owner]'s own key counts, so a
+// handle such as "constructor" has no name.
+export function ownerName(owner: string, names?: Names): string {
+  const name = names && Object.hasOwn(names, owner) ? names[owner]!.trim() : "";
+  return name === owner ? "" : name;
+}
+
+// ownerText is how an owner shows: "Alice Smith (@alice)" with a name,
+// "@alice" without one, and "" for no owner.
+export function ownerText(owner: string, names?: Names): string {
+  if (!owner) return "";
+  const name = ownerName(owner, names);
+  return name ? `${name} (@${owner})` : "@" + owner;
 }
 
 export function sprintLabel(v: string | null | undefined): string {

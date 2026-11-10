@@ -222,8 +222,8 @@ func TestEverySettingLayers(t *testing.T) {
 		{"avatar_url", "--avatar-url", "SPRINTDOWN_AVATAR_URL", "https://a/{owner}", "https://b/{owner}", "https://c/{owner}",
 			[3]string{"https://a/{owner}", "https://b/{owner}", "https://c/{owner}"},
 			func(c *Config) string { return str(c.AvatarURL) }, ""},
-		{"people", "--people", "SPRINTDOWN_PEOPLE", "[ana]", "bo", "cy,di", [3]string{"ana", "bo", "cy di"},
-			func(c *Config) string { return list(c.People) }, ""},
+		{"people", "--people", "SPRINTDOWN_PEOPLE", "[ana, {al: Al Lee}]", "bo=Bo Ng", "cy,di=Di", [3]string{"ana al=Al Lee", "bo=Bo Ng", "cy di=Di"},
+			func(c *Config) string { return people(c.People) }, ""},
 		{"required_fields", "--required-fields", "SPRINTDOWN_REQUIRED_FIELDS", "[points]", "epic", "points, team", [3]string{"points", "epic", "points team"},
 			func(c *Config) string { return list(c.RequiredFields) }, ""},
 		{"required_text", "--required-text", "SPRINTDOWN_REQUIRED_TEXT", `["**Done when:**"]`, "Why:", "Why:,How:", [3]string{"**Done when:**", "Why:", "Why: How:"},
@@ -405,7 +405,7 @@ func TestErrors(t *testing.T) {
 		{"pull interval too short", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10ms"}, "at least 1s"},
 		{"port out of range in the file", "port: 70000\n", nil, "port 70000"},
 		{"bad pull_every in the file", "pull_every: often\n", nil, "often"},
-		{"an empty handle in people", "people: [ana, '']\n", nil, "people"},
+		{"an empty handle in people", "people: [ana, '']\n", nil, "people: empty handle"},
 		{"avatar_url without {owner}", "avatar_url: https://github.com/me.png\n", nil, "avatar_url"},
 		{"avatar_url that isn't a web URL", "avatar_url: 'javascript:{owner}'\n", nil, "avatar_url"},
 		{"avatar_url without a host", "avatar_url: 'https:///{owner}.png'\n", nil, "avatar_url"},
@@ -451,7 +451,7 @@ func TestPullEvery(t *testing.T) {
 }
 
 func TestBadFlagValues(t *testing.T) {
-	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}, {"--pull-every", "often"}, {"--allowed-points", "S,M"}, {"--rules-from", "x"}} {
+	for _, args := range [][]string{{"--port", "abc"}, {"--no-push=maybe"}, {"--pull-every", "often"}, {"--allowed-points", "S,M"}, {"--rules-from", "x"}, {"--people", "ana,bo="}} {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		AddFlags(fs)

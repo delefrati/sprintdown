@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { byID, fieldValue, localText, ownerSuggestions, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
+import { byID, fieldValue, localText, ownerName, ownerSuggestions, ownerText, points, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
 import { ticket, testBoard } from "./testdata";
+
+describe("ownerText", () => {
+  const names = { ana: "Ana Lee", bo: "bo", cy: "  ", di: " Di Lu " };
+
+  it("shows the name with the handle, or the handle alone", () => {
+    expect(ownerText("ana", names)).toBe("Ana Lee (@ana)");
+    expect(ownerText("ed", names)).toBe("@ed");
+    expect(ownerText("ana")).toBe("@ana");
+    expect(ownerText("", names)).toBe("");
+  });
+
+  it("leaves out a name that's the handle itself, or blank, and trims one", () => {
+    expect(ownerText("bo", names)).toBe("@bo");
+    expect(ownerText("cy", names)).toBe("@cy");
+    expect(ownerText("di", names)).toBe("Di Lu (@di)");
+  });
+
+  it("only counts a handle the names have, not one an object has", () => {
+    for (const h of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(ownerName(h, names)).toBe("");
+      expect(ownerText(h, names)).toBe("@" + h);
+    }
+  });
+});
 
 describe("ownerSuggestions", () => {
   const owners = (...names: string[]) => names.map((owner) => ticket({ owner }));

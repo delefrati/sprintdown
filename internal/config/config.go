@@ -61,8 +61,9 @@ type Config struct {
 	// initials only, so no owner's handle leaves the machine.
 	AvatarURL string
 	// People are handles to suggest for a ticket's owner, for a team that wants
-	// a fixed list. Owners stay free text, so it doesn't limit who can be one.
-	People []string
+	// a fixed list, each with the name the page shows for it, if it has one.
+	// Owners stay free text, so it doesn't limit who can be one.
+	People []Person
 
 	// The rules for tickets that the checker enforces, all off unless set
 	// (see the design's Checker). RequiredFields are frontmatter fields a ticket
@@ -132,7 +133,7 @@ type settings struct {
 	Branch            *string        `yaml:"branch"`
 	Remote            *string        `yaml:"remote"`
 	AvatarURL         *string        `yaml:"avatar_url"`
-	People            *[]string      `yaml:"people"`
+	People            *[]Person      `yaml:"people"`
 	RequiredFields    *[]string      `yaml:"required_fields"`
 	RequiredText      *[]string      `yaml:"required_text"`
 	AllowedPoints     *[]float64     `yaml:"allowed_points"`
@@ -203,12 +204,13 @@ func (c *Config) apply(l settings) error {
 type Flags struct {
 	config, repo, ticketsDir, sprintsFile, idPrefix, idPattern,
 	branch, remote, avatarURL optString
-	statuses, doneStatuses, cancelledStatuses, people optList
-	requiredFields, requiredText                      optList
-	allowedPoints                                     optPoints
-	port, rulesFrom                                   optInt
-	noPush                                            optBool
-	pullEvery                                         optDuration
+	statuses, doneStatuses, cancelledStatuses optList
+	requiredFields, requiredText              optList
+	people                                    optPeople
+	allowedPoints                             optPoints
+	port, rulesFrom                           optInt
+	noPush                                    optBool
+	pullEvery                                 optDuration
 }
 
 // AddFlags registers a flag for every setting on fs, and --config.
@@ -226,7 +228,7 @@ func AddFlags(fs *flag.FlagSet) *Flags {
 	fs.Var(&f.branch, "branch", "branch that moves are committed to (default main)")
 	fs.Var(&f.remote, "remote", "the git remote (default origin)")
 	fs.Var(&f.avatarURL, "avatar-url", "URL template with {owner} in it for owners' pictures (default: initials only)")
-	fs.Var(&f.people, "people", "handles to suggest for a ticket's owner, comma-separated (default: none)")
+	fs.Var(&f.people, "people", "handles to suggest for a ticket's owner, comma-separated, each with =name if it has one, such as alice=Alice Smith,bo (default: none)")
 	fs.Var(&f.requiredFields, "required-fields", "frontmatter fields every ticket must have, comma-separated (default: none)")
 	fs.Var(&f.requiredText, "required-text", "text every ticket's body must contain, comma-separated (default: none)")
 	fs.Var(&f.allowedPoints, "allowed-points", "the only values points can take, comma-separated, such as 1,2,3,5,8 (default: any)")
@@ -255,11 +257,14 @@ func (f *Flags) layer() settings {
 		Repo: str(f.repo), TicketsDir: str(f.ticketsDir), SprintsFile: str(f.sprintsFile),
 		IDPrefix: str(f.idPrefix), IDPattern: str(f.idPattern),
 		Statuses: list(f.statuses), DoneStatuses: list(f.doneStatuses), CancelledStatuses: list(f.cancelledStatuses),
-		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL), People: list(f.people),
+		Branch: str(f.branch), Remote: str(f.remote), AvatarURL: str(f.avatarURL),
 		RequiredFields: list(f.requiredFields), RequiredText: list(f.requiredText),
 	}
 	if f.allowedPoints.set {
 		l.AllowedPoints = &f.allowedPoints.v
+	}
+	if f.people.set {
+		l.People = &f.people.v
 	}
 	if f.port.set {
 		l.Port = &f.port.v
@@ -291,8 +296,8 @@ func envLayer(getenv func(string) string) (settings, error) {
 	}
 	for name, dst := range map[string]**[]string{
 		"SPRINTDOWN_STATUSES": &l.Statuses, "SPRINTDOWN_DONE_STATUSES": &l.DoneStatuses,
-		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses, "SPRINTDOWN_PEOPLE": &l.People,
-		"SPRINTDOWN_REQUIRED_FIELDS": &l.RequiredFields, "SPRINTDOWN_REQUIRED_TEXT": &l.RequiredText,
+		"SPRINTDOWN_CANCELLED_STATUSES": &l.CancelledStatuses,
+		"SPRINTDOWN_REQUIRED_FIELDS":    &l.RequiredFields, "SPRINTDOWN_REQUIRED_TEXT": &l.RequiredText,
 	} {
 		if v := getenv(name); v != "" {
 			list := splitList(v)
@@ -305,6 +310,13 @@ func envLayer(getenv func(string) string) (settings, error) {
 			return l, fmt.Errorf("SPRINTDOWN_PORT=%q: not a number", v)
 		}
 		l.Port = &p
+	}
+	if v := getenv("SPRINTDOWN_PEOPLE"); v != "" {
+		var o optPeople
+		if err := o.Set(v); err != nil {
+			return l, fmt.Errorf("SPRINTDOWN_PEOPLE=%q: %v", v, err)
+		}
+		l.People = &o.v
 	}
 	if v := getenv("SPRINTDOWN_ALLOWED_POINTS"); v != "" {
 		var o optPoints
@@ -469,10 +481,15 @@ func (c *Config) validate() error {
 		}
 	}
 
-	for _, h := range c.People {
-		if h == "" {
+	seen := map[string]bool{}
+	for _, p := range c.People {
+		if p.Handle == "" {
 			return fmt.Errorf("people: empty handle")
 		}
+		if seen[p.Handle] {
+			return fmt.Errorf("people: %q is listed twice", p.Handle)
+		}
+		seen[p.Handle] = true
 	}
 
 	for _, f := range c.RequiredFields {
@@ -577,6 +594,38 @@ func (o *optInt) Set(s string) error {
 }
 
 // optPoints is a comma-separated list of numbers, for allowed_points.
+type optPeople struct {
+	v   []Person
+	set bool
+}
+
+func (o *optPeople) String() string {
+	var out []string
+	for _, p := range o.v {
+		if p.Name != "" {
+			out = append(out, p.Handle+"="+p.Name)
+		} else {
+			out = append(out, p.Handle)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// Set reads alice=Alice Smith,bo: handles, each with =name if it has one.
+func (o *optPeople) Set(s string) error {
+	v := []Person{}
+	for _, item := range splitList(s) {
+		handle, name, named := strings.Cut(item, "=")
+		p := Person{Handle: strings.TrimSpace(handle), Name: strings.TrimSpace(name)}
+		if named && p.Name == "" {
+			return fmt.Errorf("%q has an empty name", p.Handle)
+		}
+		v = append(v, p)
+	}
+	o.v, o.set = v, true
+	return nil
+}
+
 type optPoints struct {
 	v   []float64
 	set bool

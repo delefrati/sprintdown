@@ -7,8 +7,8 @@ import SprintToolbar from "../components/SprintToolbar.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { sprintReport, type ReportTicket } from "../reports";
 import { useSprintHistory } from "../sprintPage";
-import { loadedBoard as b } from "../store";
-import { formatTime, ownerText, points, reportPath, sprintLabel, ticketCount, ticketPath } from "../tickets";
+import { loadedBoard as b, names } from "../store";
+import { formatTime, ownerName, ownerText, points, reportPath, sprintLabel, ticketCount, ticketPath } from "../tickets";
 
 const { history, sprint, sp, range, options, blocker } = useSprintHistory(reportPath);
 
@@ -88,7 +88,8 @@ const place = (v: string | null | undefined) => (v == null ? "deleted" : v === "
         <thead><tr><th>Owner</th><th>Points completed</th><th>Tickets</th></tr></thead>
         <tbody>
           <tr v-for="o in report.byOwner" :key="o.owner">
-            <td>{{ o.owner ? ownerText(o.owner) : "Unassigned" }}</td>
+            <td v-if="ownerName(o.owner, names)" :title="ownerText(o.owner)">{{ ownerName(o.owner, names) }}</td>
+            <td v-else>{{ o.owner ? ownerText(o.owner) : "Unassigned" }}</td>
             <td class="num">{{ o.points }}</td>
             <td class="num">{{ o.tickets }}</td>
           </tr>

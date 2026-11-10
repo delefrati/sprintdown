@@ -1,7 +1,7 @@
 import { computed, effectScope, onScopeDispose, onUnmounted, reactive, ref, shallowRef, watch, type EffectScope } from "vue";
 import { api, post } from "./api";
 import { epicColors } from "./epicColor";
-import { byID, byRank, ticketsByID } from "./tickets";
+import { byID, byRank, ticketsByID, type Names } from "./tickets";
 import type { Board, History, Place, Ticket } from "./types";
 
 // WAIT_S is how long, in seconds, the page asks the server to hold its
@@ -19,6 +19,10 @@ export const NO_TOKEN =
 // board is the last good /api/board response. Each response replaces it as a
 // whole, so it's a shallow ref: nothing inside it is changed in place.
 export const board = shallowRef<Board | null>(null);
+
+// names are the people setting's names, by handle, for the page to show next
+// to owners' handles (see ownerText). It's empty before the board loads.
+export const names = computed((): Names => board.value?.names ?? {});
 
 // offline says why the last /api/board request failed, "" when it didn't.
 export const offline = ref("");
