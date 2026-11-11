@@ -37,6 +37,15 @@ if the page has an inline script or style, which the server's CSP would block.
 If `sprintdown-docs` is checked out next to this repo, `test.sh` mounts it read-only, so the
 tests that run against it don't skip.
 
+**Modules** are optional features built into sprintdown: a Go package in `internal/modules/`,
+linked in by its `mod_<name>` build tag, and page code in `frontend/src/modules/`. A team
+switches one on with `modules: [<name>]` in `sprintdown.yml`. The scripts build every module
+but the ones for tests, named `test-<name>`. `SPRINTDOWN_BUILD_MODULES` names the ones to build
+instead, comma-separated, or none when it's empty, such as
+`SPRINTDOWN_BUILD_MODULES=test-echo ./serve.sh`. `./test.sh` runs the tests with every module
+and with none. How to add one is in
+[modules.md](https://github.com/delefrati/sprintdown-docs/blob/main/docs/modules.md#adding-a-module).
+
 If you already have Node and Go installed, build the page with `npm ci && npm run build` in
 `frontend/`, then `go build -o bin/sprintdown ./cmd/sprintdown` and `go test ./...` work too.
 A binary built without the page still serves the API, and its page says to build it.

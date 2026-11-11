@@ -1,7 +1,7 @@
 // Pages and the navigation. A page is one route, and its place in the
 // navigation, if it has one, is in the same route's meta.nav. So adding a
 // page takes one entry: in router.ts for the built-in pages, or a call to
-// addPage for a page added while the app runs, such as a plugin's (SPD-26).
+// addPage for a page added while the app runs, such as a module's (see moduleHost.ts).
 import { computed, ref, type Component, type ComputedRef } from "vue";
 import type { Router } from "vue-router";
 
@@ -21,6 +21,9 @@ export interface Nav {
   // box. On a narrow window a link with an icon shows only the icon, and one
   // without keeps its label.
   icon?: string;
+  // when, if set, says whether the link shows now, such as a module's while
+  // it's on. It's read in a computed, so it can read reactive state.
+  when?: () => boolean;
 }
 
 declare module "vue-router" {
@@ -61,7 +64,7 @@ export function navLinks(router: Router): ComputedRef<NavLink[]> {
   return computed(() => {
     void added.value;
     return router.getRoutes()
-      .filter((r) => r.meta.nav && !r.aliasOf)
+      .filter((r) => r.meta.nav && !r.aliasOf && (r.meta.nav.when?.() ?? true))
       .map((r) => ({ r, nav: r.meta.nav! }))
       .sort((a, b) => a.nav.order - b.nav.order)
       .map(({ r, nav }) => ({

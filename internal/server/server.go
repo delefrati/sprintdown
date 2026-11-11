@@ -129,6 +129,9 @@ type Server struct {
 	// autoPushRefused is the last push of the clone's commits that failed (see
 	// autopush.go). Under moveMu.
 	autoPushRefused autoPullRefusal
+	// committer is the module making the change in progress, so its commit
+	// says so (see commitMessage), "" for the page's own. Under moveMu.
+	committer string
 
 	mu sync.Mutex
 	// watch says which files to watch: the settings of the last load attempt
@@ -359,6 +362,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("POST /api/sprints/undo", s.handleSprintUndo)
 	mux.HandleFunc("POST /api/pull", s.handlePull)
 	mux.HandleFunc("POST /api/stop", s.handleStop)
+	s.mountModules(mux)
 	return headers(guard(addr, s.Token, mux))
 }
 
@@ -432,6 +436,11 @@ type boardJSON struct {
 	// form, and RequiredFields the required_fields setting, which the form marks.
 	InstructionsHTML string   `json:"instructions_html,omitempty"`
 	RequiredFields   []string `json:"required_fields,omitempty"`
+	// Modules are the built-in modules the setting switches on, whose pages
+	// and buttons show, and ModulesMessage names the ones it switches on that
+	// this binary doesn't have.
+	Modules        []string `json:"modules,omitempty"`
+	ModulesMessage string   `json:"modules_message,omitempty"`
 }
 
 // localJSON sums up the user's clone against the board's branch.
@@ -570,6 +579,8 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		IDsByHand:         st.cfg.IDPattern != "",
 		InstructionsHTML:  st.instructions,
 		RequiredFields:    st.cfg.RequiredFields,
+		Modules:           modulesIn(st.cfg.Modules),
+		ModulesMessage:    modulesMessage(st.cfg.Modules),
 		CurrentSprint:     tickets.CurrentSprint(st.board.Sprints, today),
 		Sprints:           []sprintJSON{},
 		Tickets:           []ticketJSON{},

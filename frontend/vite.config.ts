@@ -4,6 +4,8 @@
 // server's CSP, default-src 'self'. See design.md, Tech.
 import { defineConfig, type Plugin } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { devServer } from "./devproxy.ts";
 
 // noInline fails the build, before anything is written, if its HTML has
@@ -29,8 +31,33 @@ function noInline(): Plugin {
   };
 }
 
+// modules makes virtual:sprintdown-modules, which imports the page code of the
+// modules in SPRINTDOWN_BUILD_MODULES, a comma-separated list that build.sh and
+// test.sh set, from src/modules/<name>/index.ts. A module that isn't listed
+// isn't imported, so none of its code or text is in the build. See the design's
+// modules.md.
+function modules(): Plugin {
+  const id = "virtual:sprintdown-modules";
+  const names = (process.env.SPRINTDOWN_BUILD_MODULES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const n of names) {
+    if (!/^[a-z][a-z0-9-]*$/.test(n)) throw new Error(`SPRINTDOWN_BUILD_MODULES: bad module name ${JSON.stringify(n)}`);
+    if (!existsSync(fileURLToPath(new URL(`./src/modules/${n}/index.ts`, import.meta.url)))) {
+      throw new Error(`SPRINTDOWN_BUILD_MODULES: module ${n} has no src/modules/${n}/index.ts`);
+    }
+  }
+  return {
+    name: "sprintdown:modules",
+    resolveId: (source) => (source === id ? "\0" + id : undefined),
+    load(loaded) {
+      if (loaded !== "\0" + id) return;
+      const imports = names.map((n, i) => `import m${i} from "/src/modules/${n}/index.ts";`);
+      return imports.join("\n") + `\nexport default [${names.map((_, i) => "m" + i).join(", ")}];\n`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [vue(), noInline()],
+  plugins: [vue(), noInline(), modules()],
   // In the dev loop (dev.sh), /api goes to the sprintdown serve at SPRINTDOWN_API.
   server: process.env.SPRINTDOWN_API ? devServer(process.env.SPRINTDOWN_API) : {},
   build: {

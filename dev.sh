@@ -6,6 +6,7 @@
 #                                    # page's production build, then the dev server
 #   ./dev.sh --repo X --no-push      # any arguments go to serve.sh, so to sprintdown serve
 #   SPRINTDOWN_DEV_PORT=5174 ./dev.sh
+#   SPRINTDOWN_BUILD_MODULES=test-echo ./dev.sh   # with these modules, as build.sh takes it
 #   ./dev.sh stop                    # stop serve, as ./serve.sh stop does
 #
 # serve runs on this machine, as serve.sh starts it, since it needs your own git and its
@@ -29,6 +30,9 @@ fi
 
 port="${SPRINTDOWN_DEV_PORT:-5173}"
 
+# The dev page has the same modules as serve's binary (see scripts/modules.sh).
+mods="$(modules_list)"
+
 # The dev server needs the page's packages, which page_build would otherwise install.
 page_deps
 SPRINTDOWN_NO_PAGE_BUILD=1 ./serve.sh "$@"
@@ -49,5 +53,5 @@ echo
 echo "Dev page, with hot reload (Ctrl-C stops it; serve keeps running):"
 echo "Open http://127.0.0.1:$port/?$query"
 echo
-node_docker --init --network host -e SPRINTDOWN_API="$api" ${tty[@]+"${tty[@]}"} -- \
+node_docker --init --network host -e SPRINTDOWN_API="$api" -e SPRINTDOWN_BUILD_MODULES="$mods" ${tty[@]+"${tty[@]}"} -- \
   npm run --silent dev -- --host 127.0.0.1 --port "$port" --strictPort --clearScreen false

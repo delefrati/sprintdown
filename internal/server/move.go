@@ -465,7 +465,7 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 	}
 
 	// 5. Commit as the user.
-	if err := wt.CommitNew(paths, msg); err != nil {
+	if err := wt.CommitNew(paths, s.commitMessage(msg)); err != nil {
 		undo()
 		return fail(http.StatusBadGateway, "can't commit: %v", err)
 	}

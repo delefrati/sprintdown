@@ -64,6 +64,9 @@ type Config struct {
 	// a fixed list, each with the name the page shows for it, if it has one.
 	// Owners stay free text, so it doesn't limit who can be one.
 	People []Person
+	// Modules are the built-in modules to switch on, by name. Only a module
+	// built into this binary can be switched on (see the design's modules.md).
+	Modules []string
 
 	// The rules for tickets that the checker enforces, all off unless set
 	// (see the design's Checker). RequiredFields are frontmatter fields a ticket
@@ -134,6 +137,7 @@ type settings struct {
 	Remote            *string        `yaml:"remote"`
 	AvatarURL         *string        `yaml:"avatar_url"`
 	People            *[]Person      `yaml:"people"`
+	Modules           *[]string      `yaml:"modules"`
 	RequiredFields    *[]string      `yaml:"required_fields"`
 	RequiredText      *[]string      `yaml:"required_text"`
 	AllowedPoints     *[]float64     `yaml:"allowed_points"`
@@ -172,6 +176,9 @@ func (c *Config) apply(l settings) error {
 	}
 	if l.CancelledStatuses != nil {
 		c.CancelledStatuses = *l.CancelledStatuses
+	}
+	if l.Modules != nil {
+		c.Modules = slices.Clone(*l.Modules)
 	}
 	if l.RequiredFields != nil {
 		c.RequiredFields = *l.RequiredFields

@@ -238,7 +238,7 @@ func (s *Server) land(wt *worktree.Worktree, id string, pull func() error, plan 
 			res.Problems = added
 			return code, res
 		}
-		if err := wt.CommitNew(append(slices.Clone(news), edited...), l.msg); err != nil {
+		if err := wt.CommitNew(append(slices.Clone(news), edited...), s.commitMessage(l.msg)); err != nil {
 			undo()
 			return fail(http.StatusBadGateway, "can't commit: %v", err)
 		}

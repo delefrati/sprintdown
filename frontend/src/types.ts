@@ -116,6 +116,7 @@ export interface Settings {
   remote: string;
   avatar_url: string;
   people: Person[] | null;
+  modules: string[] | null;
   required_fields: string[] | null;
   required_text: string[] | null;
   allowed_points: number[] | null;
@@ -210,6 +211,11 @@ export interface Board {
   // is the setting, the frontmatter fields every ticket must have.
   instructions_html?: string;
   required_fields?: string[];
+  // modules are the built-in modules the modules setting switches on, whose
+  // pages and buttons show, and modules_message names the ones it switches on
+  // that this build doesn't have.
+  modules?: string[];
+  modules_message?: string;
 }
 
 // A drop can change a ticket's status or sprint, on the board's targets.

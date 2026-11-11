@@ -3,10 +3,12 @@
 #
 #   node_docker [docker run options...] -- <command> [args...]   # run a command in frontend/
 #   page_deps                         # install the page's packages, if the lockfile changed
-#   page_build [--check]              # build the page into internal/server/web/dist;
+#   page_build [--check]              # build the page into internal/server/web/dist, with
+#                                     # the modules modules_list says (modules.sh);
 #                                     # --check runs its type check and tests first
 
 source scripts/docker.sh
+source scripts/modules.sh
 
 NODE_IMAGE="node:26-alpine"
 
@@ -43,7 +45,9 @@ page_build() {
   if [ "${1:-}" = --check ]; then
     steps="npm run --silent typecheck && npm test --silent && $steps"
   fi
-  node_docker -- sh -c "$steps" || return
+  local mods
+  mods="$(modules_list)" || return
+  node_docker -e SPRINTDOWN_BUILD_MODULES="$mods" -- sh -c "$steps" || return
   if [ ! -f "$PAGE/index.html" ]; then
     echo "page_build: the build has no $PAGE/index.html, which the server embeds" >&2
     return 1

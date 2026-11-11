@@ -11,6 +11,7 @@ import FieldEditor from "../components/FieldEditor.vue";
 import MarkdownBody from "../components/MarkdownBody.vue";
 import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
+import { ticketActions, type TicketAction } from "../moduleHost";
 import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
 import { board, loadedBoard as b, names, serverIndex, sortedTickets } from "../store";
@@ -52,6 +53,17 @@ watch(board, async (_board, _old, onCleanup) => {
     if (!stale) error.value = (err as Error).message;
   }
 }, { immediate: true });
+
+// A module's button runs its action, and the page says if it failed.
+const actionError = shallowRef("");
+async function runAction(a: TicketAction, ticket: TicketPage) {
+  actionError.value = "";
+  try {
+    await a.run(ticket);
+  } catch (err) {
+    actionError.value = `${a.label} failed: ${(err as Error).message}`;
+  }
+}
 
 // The tab shows the ticket, or just its ID while it hasn't loaded.
 watchEffect(() => {
@@ -130,6 +142,10 @@ function tabKey(e: KeyboardEvent, i: number) {
   <p v-else-if="!t" class="muted">Loading {{ id }}…</p>
   <article v-else class="ticket">
     <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
+    <p v-if="ticketActions.length" class="module-actions">
+      <button v-for="a in ticketActions" :key="a.module + a.label" type="button" @click="runAction(a, t)">{{ a.label }}</button>
+    </p>
+    <p v-if="actionError" class="banner error">{{ actionError }}</p>
     <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
       <h1>{{ t.title || "(no title)" }}</h1>
     </FieldEditor>

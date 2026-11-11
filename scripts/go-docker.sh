@@ -2,9 +2,11 @@
 # be installed. Source this file from the repo root, then call go_docker.
 #
 #   go_docker [docker run options...] -- <command> [args...]
-#   go_binary <goos> <goarch> <version> <output>   # build sprintdown for that platform
+#   go_binary <goos> <goarch> <version> <output>   # build sprintdown for that platform,
+#                                                  # with the modules modules_list says
 
 source scripts/docker.sh
+source scripts/modules.sh
 
 GO_IMAGE="golang:1.27"
 
@@ -23,6 +25,8 @@ go_docker() {
 }
 
 go_binary() {
+  local mods
+  mods="$(modules_list)" || return
   go_docker -e GOOS="$1" -e GOARCH="$2" -e CGO_ENABLED=0 -- \
-    go build -trimpath -ldflags "-s -w -X main.version=$3" -o "$4" ./cmd/sprintdown
+    go build -trimpath -tags "$(module_tags "$mods")" -ldflags "-s -w -X main.version=$3" -o "$4" ./cmd/sprintdown
 }

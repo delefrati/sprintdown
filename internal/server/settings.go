@@ -25,6 +25,7 @@ type settingsJSON struct {
 	Remote            string          `json:"remote"`
 	AvatarURL         string          `json:"avatar_url"`
 	People            []config.Person `json:"people"`
+	Modules           []string        `json:"modules"`
 	RequiredFields    []string        `json:"required_fields"`
 	RequiredText      []string        `json:"required_text"`
 	AllowedPoints     []float64       `json:"allowed_points"`
@@ -50,7 +51,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		SettingsFile: file, Repo: s.repo, TicketsDir: c.TicketsDir, SprintsFile: c.SprintsFile,
 		IDPrefix: c.IDPrefix, IDPattern: c.IDPattern, Statuses: c.Statuses, DoneStatuses: c.DoneStatuses,
 		CancelledStatuses: c.CancelledStatuses, Branch: c.Branch, Remote: c.Remote, AvatarURL: c.AvatarURL,
-		People: c.People, RequiredFields: c.RequiredFields, RequiredText: c.RequiredText, AllowedPoints: c.AllowedPoints,
+		People: c.People, Modules: c.Modules, RequiredFields: c.RequiredFields, RequiredText: c.RequiredText, AllowedPoints: c.AllowedPoints,
 		RulesFrom: c.RulesFrom, Port: port, NoPush: c.NoPush, PullEvery: c.PullEvery.String(),
 	})
 }

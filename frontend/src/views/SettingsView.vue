@@ -55,6 +55,7 @@ const rows = computed<[string, string][]>(() => {
     ["remote", s.remote],
     ["avatar_url", s.avatar_url || "none"],
     ["people", people(s.people)],
+    ["modules", list(s.modules)],
     ["required_fields", list(s.required_fields)],
     ["required_text", list(s.required_text)],
     ["allowed_points", s.allowed_points?.length ? s.allowed_points.join(", ") : "any"],

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // ServerMessages are the messages about the server, shown on every page: it
 // can't be reached or the token is old, the files couldn't be reloaded, a pull
-// failed, what the user's clone has that isn't pushed, and the checker's
-// problems.
+// failed, a module the settings switch on that this build doesn't have, what
+// the user's clone has that isn't pushed, and the checker's problems.
 import { computed, ref, shallowRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { postChange, type Notice } from "../moves";
@@ -13,6 +13,7 @@ import { heldText, syncLabel, syncNote, ticketCount, ticketPath } from "../ticke
 // how many.
 const held = computed(() => board.value?.tickets.filter((t) => t.local) ?? []);
 const changed = computed(() => held.value.length);
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // The Sync button brings the clone level with the remote's branch, from the
 // commit the board showed, when that's safe (see design.md).
@@ -44,6 +45,7 @@ async function sync(commit: string) {
       <div v-if="board.error" class="banner error">
         The files changed but couldn't be reloaded: {{ board.error }}. Showing the last good load.
       </div>
+      <div v-if="board.modules_message" class="banner warn">{{ capitalize(board.modules_message) }}.</div>
       <div v-if="board.pull_error" class="banner warn">
         Can't pull the latest changes, so the board shows the branch as of the last pull that worked:
         {{ board.pull_error.replace(/\.$/, "") }}. Retrying…

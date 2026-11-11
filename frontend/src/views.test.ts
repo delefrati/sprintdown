@@ -3531,7 +3531,7 @@ describe("the Settings page", () => {
   const settings: Settings = {
     settings_file: "/work/shop/sprintdown.yml", repo: "/work/shop", tickets_dir: "tickets", sprints_file: "tickets/sprints.yml",
     id_prefix: "SPD", id_pattern: "", statuses: ["todo", "done"], done_statuses: ["done"], cancelled_statuses: ["cancelled"],
-    branch: "main", remote: "origin", avatar_url: "", people: null, required_fields: null, required_text: null,
+    branch: "main", remote: "origin", avatar_url: "", people: null, modules: null, required_fields: null, required_text: null,
     allowed_points: null, rules_from: 0, port: 8801, no_push: false, pull_every: "5s",
   };
   // answers has the page's calls answered: the settings, and what's asked of boards.
@@ -3629,12 +3629,13 @@ describe("the Settings page", () => {
     const { wrapper } = await show("/settings");
     expect(wrapper.findAll("table th").map((h) => h.text())).toEqual([
       "settings file", "repo", "tickets_dir", "sprints_file", "id_prefix", "statuses", "done_statuses", "cancelled_statuses",
-      "branch", "remote", "avatar_url", "people", "required_fields", "required_text", "allowed_points", "rules_from",
+      "branch", "remote", "avatar_url", "people", "modules", "required_fields", "required_text", "allowed_points", "rules_from",
       "port", "no_push", "pull_every",
     ]);
     expect(row(wrapper, "settings file")).toBe("/work/shop/sprintdown.yml");
     expect(row(wrapper, "statuses")).toBe("todo, done");
     expect(row(wrapper, "people")).toBe("none");
+    expect(row(wrapper, "modules")).toBe("none");
     expect(row(wrapper, "required_fields")).toBe("none");
     expect(row(wrapper, "allowed_points")).toBe("any");
     expect(row(wrapper, "rules_from")).toBe("every ticket");

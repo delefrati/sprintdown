@@ -3,6 +3,13 @@
 # installed. The page is built first, from frontend/, and embedded in the binary.
 # Output: bin/sprintdown (bin/sprintdown.exe on Windows hosts).
 #
+# The binary and the page have every module in internal/modules but the ones for tests,
+# whose names start with test-. SPRINTDOWN_BUILD_MODULES names the ones to build instead,
+# comma-separated, or none when it's empty (see scripts/modules.sh):
+#
+#   SPRINTDOWN_BUILD_MODULES= ./build.sh            # no modules
+#   SPRINTDOWN_BUILD_MODULES=test-echo ./build.sh   # only test-echo
+#
 # SPRINTDOWN_NO_PAGE_BUILD=1 skips the page build, as dev.sh does: the binary embeds the
 # last build in internal/server/web/dist, or no page, and its API works either way.
 set -euo pipefail
@@ -42,4 +49,5 @@ fi
 mkdir -p bin
 go_binary "$goos" "$goarch" "$version" "bin/sprintdown$ext"
 
-echo "built bin/sprintdown$ext ($goos/$goarch, $version)"
+mods="$(modules_list)"
+echo "built bin/sprintdown$ext ($goos/$goarch, $version, modules: ${mods:-none})"
