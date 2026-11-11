@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -55,8 +58,9 @@ func shownImage(name string, head []byte) string {
 }
 
 // handleFile is GET /api/files/{path...}: a file kept with a ticket, from the
-// tickets the board reads. Only files/<hash>/<name> in the tickets dir is
-// served, and anything else is a 404, as a file that isn't there is. A shown
+// tickets the board reads (see openFile). Only files/<hash>/<name> in the
+// tickets dir is served, and anything else is a 404, as a file that isn't there
+// is. A shown
 // image is sent as its type; any other file as a download, which the page saves
 // and never opens, since a blob: URL has the page's origin and the token.
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +70,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, _, _ := s.current()
-	f, err := openTicketFile(filepath.Join(st.cfg.Repo, filepath.FromSlash(st.cfg.TicketsDir)), rel)
+	f, err := s.openFile(st, rel)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no file " + rel})
 		return
@@ -93,6 +97,51 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	}
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// openFile opens the file kept with a ticket at rel, in the tickets dir, from the
+// tickets the board reads: serve's worktree first, so a file that's pushed is the
+// branch's copy, then the user's clone while it's on the board's branch, for a
+// file it has and hasn't pushed. A board that's read-only reads the clone itself.
+// The clone's file is opened only when its content matches its path's hash, as
+// nothing has checked it yet; one that doesn't is missing, as are the clone's
+// files while it's on another branch, where none of its changes show.
+func (s *Server) openFile(st *state, rel string) (*os.File, error) {
+	f, err := openTicketFile(filepath.Join(st.cfg.Repo, filepath.FromSlash(st.cfg.TicketsDir)), rel)
+	if !errors.Is(err, os.ErrNotExist) {
+		return f, err
+	}
+	s.mu.Lock()
+	wt := s.wt
+	s.mu.Unlock()
+	if wt == nil || !s.local(st.cfg).onBranch() {
+		return nil, err
+	}
+	f, err = openTicketFile(filepath.Join(wt.CloneDir(), filepath.FromSlash(st.cfg.TicketsDir)), rel)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := matchesPath(f, rel); !ok || err != nil {
+		f.Close()
+		if err == nil {
+			err = os.ErrNotExist
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// matchesPath says whether f's content is the one its path, files/<hash>/<name>,
+// says, and leaves f at its start.
+func matchesPath(f *os.File, rel string) (bool, error) {
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return false, err
+	}
+	return path.Base(path.Dir(rel)) == hex.EncodeToString(h.Sum(nil))[:12], nil
 }
 
 // openTicketFile opens rel inside the tickets dir, where no symlink can lead it
@@ -154,11 +203,11 @@ type attachmentJSON struct {
 }
 
 // attachments are the files kept with a ticket that body links to, as
-// linkedFiles lists them. dir is the tickets dir.
-func attachments(dir, body string) []attachmentJSON {
+// linkedFiles lists them, each as open finds it, as GET /api/files/ serves it.
+func attachments(open func(rel string) (*os.File, error), body string) []attachmentJSON {
 	out := []attachmentJSON{}
 	for _, rel := range linkedFiles(body) {
-		out = append(out, attachment(dir, rel))
+		out = append(out, attachment(open, rel))
 	}
 	return out
 }
@@ -188,9 +237,9 @@ func linkedFiles(body string) []string {
 }
 
 // attachment is the file at rel in the tickets dir, as attachments lists it.
-func attachment(dir, rel string) attachmentJSON {
+func attachment(open func(rel string) (*os.File, error), rel string) attachmentJSON {
 	a := attachmentJSON{Path: rel, Name: path.Base(rel), Missing: true}
-	f, err := openTicketFile(dir, rel)
+	f, err := open(rel)
 	if err != nil {
 		return a
 	}
