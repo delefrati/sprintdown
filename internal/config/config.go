@@ -158,6 +158,12 @@ func (c *Config) apply(l settings) error {
 	set(&c.Branch, l.Branch)
 	set(&c.Remote, l.Remote)
 	set(&c.AvatarURL, l.AvatarURL)
+	if l.People != nil {
+		c.People = slices.Clone(*l.People)
+		for i := range c.People {
+			c.People[i].line = 0 // kept by the layer, for its messages
+		}
+	}
 	if l.Statuses != nil {
 		c.Statuses = *l.Statuses
 	}
@@ -166,9 +172,6 @@ func (c *Config) apply(l settings) error {
 	}
 	if l.CancelledStatuses != nil {
 		c.CancelledStatuses = *l.CancelledStatuses
-	}
-	if l.People != nil {
-		c.People = *l.People
 	}
 	if l.RequiredFields != nil {
 		c.RequiredFields = *l.RequiredFields
@@ -396,19 +399,9 @@ func Load(f *Flags, getenv func(string) string) (*Config, error) {
 	}
 
 	c := Defaults()
-	path, required := getenv("SPRINTDOWN_CONFIG"), true
-	if f.config.set {
-		path = f.config.v
-	}
-	if path == "" {
-		folder := "."
-		if given != nil {
-			folder = *given
-		}
-		path, required = filepath.Join(folder, FileName), false
-	}
-	if c.File, err = filepath.Abs(path); err != nil {
-		return nil, fmt.Errorf("settings file %q: %w", path, err)
+	var required bool
+	if c.File, required, err = FilePath(f, getenv); err != nil {
+		return nil, err
 	}
 	file, err := readFile(c.File, required)
 	if err != nil {
@@ -431,9 +424,23 @@ func Load(f *Flags, getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("repo %q: %w", c.Repo, err)
 	}
 
-	for _, l := range []settings{file, env, flags} {
-		if err := c.apply(l); err != nil {
+	layers := []struct {
+		settings
+		from string
+	}{{file, ""}, {env, "SPRINTDOWN_PEOPLE"}, {flags, "--people"}}
+	for _, l := range layers {
+		if err := c.apply(l.settings); err != nil {
 			return nil, err
+		}
+	}
+	// The last layer that sets people sets all of it, so its mistakes are that
+	// layer's to fix.
+	for _, l := range slices.Backward(layers) {
+		if l.People != nil {
+			if err := checkPeople(*l.People, l.from); err != nil {
+				return nil, err
+			}
+			break
 		}
 	}
 	if c.PullEvery < MinPullEvery {
@@ -443,6 +450,33 @@ func Load(f *Flags, getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// FilePath is the absolute path of the settings file that Load reads for f and
+// getenv, and whether it must be there: one asked for by name must, while the
+// one Load looks for in the repo may be missing.
+func FilePath(f *Flags, getenv func(string) string) (path string, required bool, err error) {
+	if f == nil {
+		f = &Flags{}
+	}
+	path, required = getenv("SPRINTDOWN_CONFIG"), true
+	if f.config.set {
+		path = f.config.v
+	}
+	if path == "" {
+		folder := "."
+		if f.repo.set {
+			folder = f.repo.v
+		} else if v := getenv("SPRINTDOWN_REPO"); v != "" {
+			folder = v
+		}
+		path, required = filepath.Join(folder, FileName), false
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false, fmt.Errorf("settings file %q: %w", path, err)
+	}
+	return abs, required, nil
 }
 
 // readFile reads the settings file at path. A missing file is all defaults,
@@ -479,17 +513,6 @@ func (c *Config) validate() error {
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || !strings.Contains(c.AvatarURL, "{owner}") {
 			return fmt.Errorf("avatar_url %q: want an http or https URL with {owner} in it, such as https://github.com/{owner}.png", c.AvatarURL)
 		}
-	}
-
-	seen := map[string]bool{}
-	for _, p := range c.People {
-		if p.Handle == "" {
-			return fmt.Errorf("people: empty handle")
-		}
-		if seen[p.Handle] {
-			return fmt.Errorf("people: %q is listed twice", p.Handle)
-		}
-		seen[p.Handle] = true
 	}
 
 	for _, f := range c.RequiredFields {
@@ -617,8 +640,8 @@ func (o *optPeople) Set(s string) error {
 	for _, item := range splitList(s) {
 		handle, name, named := strings.Cut(item, "=")
 		p := Person{Handle: strings.TrimSpace(handle), Name: strings.TrimSpace(name)}
-		if named && p.Name == "" {
-			return fmt.Errorf("%q has an empty name", p.Handle)
+		if named && p.Name == "" && p.Handle != "" {
+			return fmt.Errorf("%q has an empty name: give it one, as in %s=Full Name, or leave out the =", p.Handle, p.Handle)
 		}
 		v = append(v, p)
 	}

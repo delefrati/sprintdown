@@ -405,7 +405,7 @@ func TestErrors(t *testing.T) {
 		{"pull interval too short", "", map[string]string{"SPRINTDOWN_PULL_EVERY": "10ms"}, "at least 1s"},
 		{"port out of range in the file", "port: 70000\n", nil, "port 70000"},
 		{"bad pull_every in the file", "pull_every: often\n", nil, "often"},
-		{"an empty handle in people", "people: [ana, '']\n", nil, "people: empty handle"},
+		{"an empty handle in people", "people: [ana, '']\n", nil, "people, line 1: an entry with no handle"},
 		{"avatar_url without {owner}", "avatar_url: https://github.com/me.png\n", nil, "avatar_url"},
 		{"avatar_url that isn't a web URL", "avatar_url: 'javascript:{owner}'\n", nil, "avatar_url"},
 		{"avatar_url without a host", "avatar_url: 'https:///{owner}.png'\n", nil, "avatar_url"},

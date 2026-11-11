@@ -331,6 +331,13 @@ Prints one line per problem (file, line when known, and the reason) and exits 1 
 any. It exits 2 if it can't run, for example with a bad `sprintdown.yml`. CI in a tickets repo can
 run it on every push.
 
+A mistake in `people`, such as a handle listed twice, says on which lines and how to fix it.
+`check --fix` fixes what it safely can there first: a handle listed twice becomes one entry,
+keeping its name, an empty name, as in `- alice:`, becomes the handle alone, and an entry with no
+handle is taken out. It shows the lines it changed and leaves the rest of the file as it is. A
+handle with two different names is left for you to choose. It never commits: look it over, then
+commit and push it. Nothing else changes `sprintdown.yml`, `serve` included.
+
 ### A project's rules for tickets
 
 A project says how to write a ticket in `INSTRUCTIONS.md` in its tickets folder. It's free

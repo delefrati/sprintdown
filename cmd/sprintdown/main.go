@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -311,9 +312,17 @@ func runToken(args []string, stdout, stderr io.Writer) int {
 // runCheck prints one line per problem and returns 1 if there are any.
 // Exit code 2 means check couldn't run at all, e.g. a bad settings file.
 func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	flags, code := parseFlags("check", "Validate every ticket and the sprints file.", args, stderr, serveOnlyFlags, nil)
+	var fix bool
+	flags, code := parseFlags("check", checkAbout, args, stderr, serveOnlyFlags, func(fs *flag.FlagSet) {
+		fs.BoolVar(&fix, "fix", false, "first fix what can be fixed in the settings file's people, and leave it for you to commit")
+	})
 	if flags == nil {
 		return code
+	}
+	if fix {
+		if code := fixSettings(flags, stdout, stderr, getenv); code != 0 {
+			return code
+		}
 	}
 
 	c, err := config.Load(flags, getenv)
@@ -336,5 +345,59 @@ func runCheck(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 1
 	}
 	fmt.Fprintf(stdout, "ok: %d tickets, %d sprints\n", len(b.Tickets), len(b.Sprints))
+	return 0
+}
+
+const checkAbout = `Validate every ticket and the sprints file.
+
+With --fix, it first fixes what it safely can in the people setting of the
+settings file: a handle listed twice becomes one entry, keeping its name, an
+empty name becomes the handle alone, and an entry with no handle is taken out.
+The rest of the file stays as it is. It shows what it changed, and never
+commits: look it over, then commit and push it. Only --fix changes the file.`
+
+// fixSettings is check's --fix: it fixes the settings file's people with
+// config.FixPeople, saves it, and says what changed and what it left. It
+// returns 2 when it couldn't, else 0 and check goes on.
+func fixSettings(flags *config.Flags, stdout, stderr io.Writer, getenv func(string) string) int {
+	path, _, err := config.FilePath(flags, getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "check --fix: %v\n", err)
+		return 2
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(stdout, "No settings file at %s, so nothing to fix.\n", path)
+		return 0
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "check --fix: %v\n", err)
+		return 2
+	}
+	f, err := config.FixPeople(data)
+	if err != nil {
+		fmt.Fprintf(stderr, "check --fix: %s: %v\n", path, err)
+		return 2
+	}
+	if len(f.Changes) == 0 {
+		fmt.Fprintf(stdout, "Nothing --fix can fix in the people setting of %s.\n", path)
+	} else {
+		if err := os.WriteFile(path, f.Data, info.Mode().Perm()); err != nil {
+			fmt.Fprintf(stderr, "check --fix: %v\n", err)
+			return 2
+		}
+		fmt.Fprintf(stdout, "Fixed the people setting in %s:\n", path)
+		for _, c := range f.Changes {
+			fmt.Fprintf(stdout, "@@ line %d @@\n-%s\n", c.Line, strings.TrimSuffix(c.Old, "\r"))
+			if c.New != nil {
+				fmt.Fprintf(stdout, "+%s\n", strings.TrimSuffix(*c.New, "\r"))
+			}
+		}
+		fmt.Fprintln(stdout, "It isn't committed: look it over, then commit and push it.")
+	}
+	for _, l := range f.Left {
+		fmt.Fprintf(stdout, "Left as it is: %s\n", l)
+	}
 	return 0
 }
