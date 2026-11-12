@@ -1,9 +1,12 @@
 package pdf
 
-// The fonts a PDF is set in: the Go fonts for Latin, Greek and Cyrillic, and
-// Droid Sans Fallback for Chinese and Japanese. Each character takes the
-// first of them that has it, so text in any of those scripts comes out right,
-// and the PDF embeds only the glyphs it uses. See fonts/README.md.
+// The fonts a PDF is set in: the Go fonts for Latin, Greek and Cyrillic,
+// Nanum Gothic for Korean, and Droid Sans Fallback for Chinese and Japanese.
+// Each character takes the first of them that has it, so text in any of those
+// scripts comes out right, and the PDF embeds only the fonts it uses, and of
+// them only the glyphs it uses. The fallback fonts are loaded the first time
+// a PDF needs them, so a PDF without such characters doesn't unzip or parse
+// them. See fonts/README.md.
 
 import (
 	"bytes"
@@ -12,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"unicode"
 
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gobolditalic"
@@ -22,8 +26,12 @@ import (
 	"github.com/signintech/gopdf/fontmaker/core"
 )
 
-//go:embed fonts/DroidSansFallbackFull.ttf.gz
-var fallbackGz []byte
+var (
+	//go:embed fonts/DroidSansFallbackFull.ttf.gz
+	droidGz []byte
+	//go:embed fonts/NanumGothic-Regular.ttf.gz
+	nanumGz []byte
+)
 
 // face is one font file, by the family name the PDF gives it.
 type face string
@@ -34,10 +42,16 @@ const (
 	italic     face = "go-italic"
 	boldItalic face = "go-bold-italic"
 	mono       face = "go-mono"
-	// fallback is for what the Go fonts don't have, such as Chinese and
-	// Japanese. It has one weight, so bold and italic text in it is upright.
+	// korean and fallback are for what the Go fonts don't have: Korean, and
+	// Chinese, Japanese and the rest. Each has one weight, so bold and italic
+	// text in them is upright.
+	korean   face = "nanum-gothic"
 	fallback face = "droid-sans-fallback"
 )
+
+// fallbacks are the faces for what the Go fonts don't have, in the order
+// they're tried.
+var fallbacks = []face{korean, fallback}
 
 // font is a parsed font file.
 type font struct {
@@ -45,50 +59,76 @@ type font struct {
 	ttf  *core.TTFParser
 }
 
-var (
-	fontsOnce sync.Once
-	fonts     map[face]font
-	fontsErr  error
-)
+// fontFile is a font, loaded the first time a PDF needs it, once.
+type fontFile struct {
+	load func() ([]byte, error)
+	// may says which characters a fallback may have, so it's loaded only for
+	// those. nil for any.
+	may func(r rune) bool
 
-// loadFonts parses every font, once.
-func loadFonts() (map[face]font, error) {
-	fontsOnce.Do(func() {
-		zr, err := gzip.NewReader(bytes.NewReader(fallbackGz))
+	once sync.Once
+	font font
+	err  error
+}
+
+// files are the fonts, by face.
+var files = map[face]*fontFile{
+	regular:    {load: raw(goregular.TTF)},
+	bold:       {load: raw(gobold.TTF)},
+	italic:     {load: raw(goitalic.TTF)},
+	boldItalic: {load: raw(gobolditalic.TTF)},
+	mono:       {load: raw(gomono.TTF)},
+	korean:     {load: gunzip(nanumGz), may: isHangul},
+	fallback:   {load: gunzip(droidGz)},
+}
+
+func raw(data []byte) func() ([]byte, error) {
+	return func() ([]byte, error) { return data, nil }
+}
+
+func gunzip(gz []byte) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		zr, err := gzip.NewReader(bytes.NewReader(gz))
 		if err != nil {
-			fontsErr = fmt.Errorf("the fallback font: %w", err)
+			return nil, err
+		}
+		return io.ReadAll(zr)
+	}
+}
+
+// isHangul says whether r is Korean: syllables and jamo.
+func isHangul(r rune) bool {
+	return unicode.Is(unicode.Hangul, r)
+}
+
+// loadFont is f's font, loaded and parsed the first time it's asked for.
+func loadFont(f face) (font, error) {
+	ff := files[f]
+	ff.once.Do(func() {
+		data, err := ff.load()
+		if err != nil {
+			ff.err = fmt.Errorf("font %s: %w", f, err)
 			return
 		}
-		fb, err := io.ReadAll(zr)
-		if err != nil {
-			fontsErr = fmt.Errorf("the fallback font: %w", err)
+		var p core.TTFParser
+		if err := p.ParseFontData(data); err != nil {
+			ff.err = fmt.Errorf("font %s: %w", f, err)
 			return
 		}
-		files := map[face][]byte{
-			regular: goregular.TTF, bold: gobold.TTF, italic: goitalic.TTF,
-			boldItalic: gobolditalic.TTF, mono: gomono.TTF, fallback: fb,
-		}
-		fonts = map[face]font{}
-		for name, data := range files {
-			var p core.TTFParser
-			if err := p.ParseFontData(data); err != nil {
-				fontsErr = fmt.Errorf("font %s: %w", name, err)
-				return
-			}
-			fonts[name] = font{data, &p}
-		}
+		ff.font = font{data, &p}
 	})
-	return fonts, fontsErr
+	return ff.font, ff.err
 }
 
-// coverage says which faces have which characters, remembering the answers.
+// coverage says which faces have which characters, remembering the answers,
+// and the first error loading a font.
 type coverage struct {
-	fonts map[face]font
 	known map[face]map[rune]bool
+	err   error
 }
 
-func newCoverage(fonts map[face]font) *coverage {
-	return &coverage{fonts: fonts, known: map[face]map[rune]bool{}}
+func newCoverage() *coverage {
+	return &coverage{known: map[face]map[rune]bool{}}
 }
 
 // has says whether f has a glyph for r.
@@ -101,7 +141,11 @@ func (c *coverage) has(f face, r rune) bool {
 	if v, ok := m[r]; ok {
 		return v
 	}
-	m[r] = hasGlyph(c.fonts[f].ttf, r)
+	fnt, err := loadFont(f)
+	if err != nil && c.err == nil {
+		c.err = err
+	}
+	m[r] = err == nil && hasGlyph(fnt.ttf, r)
 	return m[r]
 }
 
@@ -121,11 +165,16 @@ func hasGlyph(p *core.TTFParser, r rune) bool {
 }
 
 // faceFor is the face r is set in when the text asks for want: want if it
-// has r, else the fallback if that has it, else want, which shows the
-// character as a missing glyph. Spaces and controls stay in want.
+// has r, else the first fallback that may have it and does, else want, which
+// shows the character as a missing glyph. Spaces and controls stay in want.
 func (c *coverage) faceFor(want face, r rune) face {
-	if r <= ' ' || c.has(want, r) || !c.has(fallback, r) {
+	if r <= ' ' || c.has(want, r) {
 		return want
 	}
-	return fallback
+	for _, f := range fallbacks {
+		if may := files[f].may; (may == nil || may(r)) && c.has(f, r) {
+			return f
+		}
+	}
+	return want
 }

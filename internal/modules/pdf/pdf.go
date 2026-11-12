@@ -6,7 +6,8 @@
 //
 // Each ticket starts a page, with its ID, title and fields, then its body's
 // markdown laid out. The text is in fonts embedded in the PDF, in any script
-// they cover: Latin, Greek, Cyrillic, Chinese and Japanese (see fonts.go).
+// they cover: Latin, Greek, Cyrillic, Korean, Chinese and Japanese (see
+// fonts.go).
 package pdf
 
 import (

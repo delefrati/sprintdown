@@ -412,8 +412,8 @@ With the `pdf` module switched on, `modules: [pdf]` in `sprintdown.yml`, in the 
 
 It needs no `serve` and no browser, and reads the files as they are. The ticket page and the
 sprint and epic reports have a "Download PDF" button too. The fonts are in the PDF, so Greek,
-Cyrillic, Chinese and Japanese come out right. For one ticket in the browser, the page's "Print
-or save as PDF" does the same with no module. The details are in
+Cyrillic, Korean, Chinese and Japanese come out right. For one ticket in the browser, the page's
+"Print or save as PDF" does the same with no module. The details are in
 [modules.md](https://github.com/delefrati/sprintdown-docs/blob/main/docs/modules.md#the-pdf-export).
 
 ## Check for forbidden words
@@ -487,5 +487,5 @@ ln -s "$PWD/.claude/commands/whats-next.md" ~/.claude/commands/whats-next.md
 Not chosen yet. See [LICENSE](LICENSE).
 
 The `pdf` module embeds fonts under their own licenses: the Go fonts, from `golang.org/x/image`,
-and Droid Sans Fallback, under the Apache License 2.0
-([internal/modules/pdf/fonts](internal/modules/pdf/fonts/README.md)).
+Nanum Gothic, under the SIL Open Font License 1.1, and Droid Sans Fallback, under the Apache
+License 2.0 ([internal/modules/pdf/fonts](internal/modules/pdf/fonts/README.md)).

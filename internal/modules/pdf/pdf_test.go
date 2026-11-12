@@ -155,11 +155,82 @@ func TestThePDFEmbedsOnlyTheFontsItUses(t *testing.T) {
 			t.Errorf("%s: %d fonts, %d embedded", f.name, m, n)
 		}
 	}
-	if bytes.Contains(latin.data, []byte("/FontName /"+fallback)) || bytes.Contains(latin.data, []byte("/FontName /"+mono)) {
+	if bytes.Contains(latin.data, []byte("/FontName /"+fallback)) || bytes.Contains(latin.data, []byte("/FontName /"+korean)) ||
+		bytes.Contains(latin.data, []byte("/FontName /"+mono)) {
 		t.Error("the Latin-only PDF embeds fonts it doesn't use")
 	}
 	if len(latin.data) > 60_000 || len(jp.data) > 150_000 {
 		t.Errorf("sizes %d and %d: the fonts aren't subset", len(latin.data), len(jp.data))
+	}
+}
+
+// Korean comes out right, next to Japanese and Latin on one line, each in its
+// own font, and a long Korean paragraph breaks between its words, at spaces.
+func TestKorean(t *testing.T) {
+	words := strings.TrimSpace(strings.Repeat("한국어 문장은 띄어쓰기로 단어를 나눕니다 ", 20))
+	r := testrepo.New(t).Sprints(sprints)
+	r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "로그인 고치기", Status: "todo", Sprint: "1",
+		Body: "한국어와 日本語 and English\n\n" + words + "\n"})
+	f, err := ticketsPDF(load(t, r), []string{"SPD-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pdfText(t, f.data)[0]
+	contains(t, "the page", page, "SPD-1  로그인 고치기\n", "\n한국어와 日本語 and English\n")
+	for _, fc := range []face{regular, bold, korean, fallback} {
+		if !bytes.Contains(f.data, []byte("/FontName /"+fc+"\n")) {
+			t.Errorf("the PDF doesn't embed %s", fc)
+		}
+	}
+	var lines []string
+	for _, l := range strings.Split(page, "\n") {
+		if strings.HasPrefix(l, "한국어 ") || strings.HasPrefix(l, "문장은") || strings.HasPrefix(l, "띄어쓰기로") ||
+			strings.HasPrefix(l, "단어를") || strings.HasPrefix(l, "나눕니다") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) < 3 || strings.Join(lines, " ") != words {
+		t.Errorf("the paragraph doesn't break at spaces, in %d lines:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+}
+
+// The fallback fonts are loaded only for a PDF with a character only they
+// have, and once: the Korean one for Korean, the other for Japanese.
+func TestFallbackFontsLoadOnlyWhenNeeded(t *testing.T) {
+	loads := map[face]int{}
+	for _, fc := range fallbacks {
+		was := files[fc]
+		files[fc] = &fontFile{may: was.may, load: func() ([]byte, error) {
+			loads[fc]++
+			return was.load()
+		}}
+		t.Cleanup(func() { files[fc] = was })
+	}
+	pdfOf := func(body string) []byte {
+		t.Helper()
+		r := testrepo.New(t).Sprints(sprints)
+		r.Ticket(testrepo.Ticket{ID: "SPD-1", Title: "A", Status: "todo", Sprint: "1", Body: body})
+		f, err := ticketsPDF(load(t, r), []string{"SPD-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.data
+	}
+	pdfOf("Latin, Ελληνικά and кириллица.\n")
+	if loads[korean]+loads[fallback] != 0 {
+		t.Errorf("a PDF the Go fonts cover loaded %v", loads)
+	}
+	pdfOf("日本語\n")
+	if loads[korean] != 0 || loads[fallback] != 1 {
+		t.Errorf("a Japanese PDF loaded %v", loads)
+	}
+	data := pdfOf("한국어\n")
+	pdfOf("한국어\n")
+	if loads[korean] != 1 || loads[fallback] != 1 {
+		t.Errorf("two Korean PDFs loaded %v", loads)
+	}
+	if bytes.Contains(data, []byte("/FontName /"+fallback)) {
+		t.Error("the Korean PDF embeds the Japanese font")
 	}
 }
 

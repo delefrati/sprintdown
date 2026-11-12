@@ -104,7 +104,6 @@ type line struct {
 // doc is a PDF being laid out.
 type doc struct {
 	pdf    *gopdf.GoPdf
-	fonts  map[face]font
 	cov    *coverage
 	added  map[face]bool
 	footer string
@@ -117,14 +116,10 @@ type doc struct {
 
 // newDoc starts a PDF, titled title, whose pages' footer says footer.
 func newDoc(title, footer string) (*doc, error) {
-	fonts, err := loadFonts()
-	if err != nil {
-		return nil, err
-	}
 	p := &gopdf.GoPdf{}
 	p.Start(gopdf.Config{PageSize: gopdf.Rect{W: pageW, H: pageH}})
 	p.SetInfo(gopdf.PdfInfo{Title: title, Creator: "sprintdown"})
-	d := &doc{pdf: p, fonts: fonts, cov: newCoverage(fonts), added: map[face]bool{}, footer: footer}
+	d := &doc{pdf: p, cov: newCoverage(), added: map[face]bool{}, footer: footer}
 	return d, nil
 }
 
@@ -145,7 +140,11 @@ func (d *doc) bytes() ([]byte, error) {
 // PDF embeds only the fonts it uses, and of them only the glyphs it uses.
 func (d *doc) font(f face, size float64) error {
 	if !d.added[f] {
-		if err := d.pdf.AddTTFFontData(string(f), d.fonts[f].data); err != nil {
+		fnt, err := loadFont(f)
+		if err != nil {
+			return err
+		}
+		if err := d.pdf.AddTTFFontData(string(f), fnt.data); err != nil {
 			return fmt.Errorf("font %s: %w", f, err)
 		}
 		d.added[f] = true
@@ -284,6 +283,9 @@ func (d *doc) atoms(spans []span, pre bool) ([]atom, error) {
 		}
 	}
 	flush()
+	if d.cov.err != nil {
+		return nil, d.cov.err
+	}
 	for i := range out {
 		if err := d.measure(&out[i]); err != nil {
 			return nil, err
