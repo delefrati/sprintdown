@@ -5,12 +5,12 @@ import { defineComponent, h } from "vue";
 import modules from "virtual:sprintdown-modules";
 import App from "./App.vue";
 import { api } from "./api";
-import { forgetModules, setupModules, type PageModule } from "./moduleHost";
+import { forgetModules, setupModules, type PageModule, type Report } from "./moduleHost";
 import testEcho from "./modules/test-echo/index";
 import { echoed } from "./modules/test-echo/echo";
 import { createAppRouter } from "./router";
 import { board } from "./store";
-import { answer, testBoard, ticketPage } from "./testdata";
+import { answer, historyTicket, localTime as at, testBoard, ticketPage } from "./testdata";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
@@ -98,6 +98,63 @@ describe("modules", () => {
     await wrapper.find(".module-actions button").trigger("click");
     await flushPromises();
     expect(wrapper.find(".ticket .banner.error").text()).toBe("Break failed: no route");
+  });
+
+  it("show a module's report buttons on the sprint and epic reports only while it's on, and say when one fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(at(15));
+    try {
+      const history = {
+        head: "h1",
+        tickets: [historyTicket("SPD-1", [at(2, 9), { title: "One", status: "todo", sprint: "1", points: 2, epic: "filters" }])],
+      };
+      vi.mocked(api).mockImplementation(async (path) => (path === "/api/history" ? answer(200, history, { ETag: '"h1"' }) : answer(304)));
+      const asked: Report[] = [];
+      let fail = false;
+      const reporting: PageModule = {
+        name: "reporting",
+        setup: (ctx) => ctx.addReportAction({
+          label: "Report it",
+          run: async (r) => {
+            asked.push(r);
+            if (fail) throw new Error("nope");
+          },
+        }),
+      };
+      const reportButtons = (w: ReturnType<typeof mount>) => w.findAll(".toolbar .module-actions button").map((b) => b.text());
+
+      const { wrapper, router } = await show("/reports/sprint/1", [reporting]);
+      expect(wrapper.find(".toolbar .print-button").exists()).toBe(true);
+      expect(reportButtons(wrapper)).toEqual([]);
+      await switchOn("reporting");
+      expect(reportButtons(wrapper)).toEqual(["Report it"]);
+      await wrapper.find(".toolbar .module-actions button").trigger("click");
+      await flushPromises();
+      expect(asked).toEqual([{ kind: "sprint", sprint: "1" }]);
+
+      fail = true;
+      await wrapper.find(".toolbar .module-actions button").trigger("click");
+      await flushPromises();
+      expect(wrapper.find("main .banner.error").text()).toBe("Report it failed: nope");
+
+      // On the list of every epic, there's no epic to give it.
+      await router.push("/reports/epic");
+      await flushPromises();
+      expect(wrapper.find(".toolbar .print-button").exists()).toBe(true);
+      expect(reportButtons(wrapper)).toEqual([]);
+      fail = false;
+      await router.push("/reports/epic/filters");
+      await flushPromises();
+      await wrapper.find(".toolbar .module-actions button").trigger("click");
+      await flushPromises();
+      expect(asked.at(-1)).toEqual({ kind: "epic", epic: "filters" });
+      expect(wrapper.find("main .banner.error").exists()).toBe(false);
+
+      await switchOn();
+      expect(reportButtons(wrapper)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuse a page whose path isn't under the module's", () => {

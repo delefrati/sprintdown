@@ -18,6 +18,17 @@ export interface TicketAction {
   run(ticket: TicketPage): void | Promise<void>;
 }
 
+// Report is the report a report button is on: a sprint's, by its number, or
+// an epic's, by its label.
+export type Report = { kind: "sprint"; sprint: string } | { kind: "epic"; epic: string };
+
+// ReportAction is a button on the sprint and epic reports, next to "Print or
+// save as PDF".
+export interface ReportAction {
+  label: string;
+  run(report: Report): void | Promise<void>;
+}
+
 // ModulePage is a page a module adds. Its path is under /mod/<name>, such as
 // "" for /mod/<name> or "/:id" for /mod/<name>/:id, and its link, if it has
 // one, goes with the plugins' pages in the navigation. A page with a link has
@@ -34,6 +45,7 @@ export interface Context {
   name: string;
   addPage(page: ModulePage): void;
   addTicketAction(action: TicketAction): void;
+  addReportAction(action: ReportAction): void;
   // api calls the module's own routes, under /api/mod/<name>/, with the token.
   api(path: string, init?: Parameters<typeof api>[1]): Promise<Response>;
   // open goes to one of the module's pages, by its path, such as "".
@@ -60,10 +72,16 @@ const actions = shallowRef<(TicketAction & { module: string })[]>([]);
 // are on.
 export const ticketActions = computed(() => actions.value.filter((a) => on.value.has(a.module)));
 
+const reports = shallowRef<(ReportAction & { module: string })[]>([]);
+
+// reportActions are the buttons for the reports, from the modules that are on.
+export const reportActions = computed(() => reports.value.filter((a) => on.value.has(a.module)));
+
 // forgetModules drops every module's buttons, for tests that set modules up
 // again.
 export function forgetModules(): void {
   actions.value = [];
+  reports.value = [];
 }
 
 // shownWhileOn is component, shown only while the module is on. While it's
@@ -99,6 +117,9 @@ export function setupModules(router: Router, list: PageModule[] = modules): void
       },
       addTicketAction(a) {
         actions.value = [...actions.value, { ...a, module: m.name }];
+      },
+      addReportAction(a) {
+        reports.value = [...reports.value, { ...a, module: m.name }];
       },
       api: (path, init) => api(`/api/mod/${m.name}/${path.replace(/^\//, "")}`, init),
       open: (path) => router.push(`/mod/${m.name}${path}`),

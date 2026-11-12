@@ -372,6 +372,7 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
 .toolbar .print-button, .toolbar-end { margin-left: auto; }
 .toolbar-end { display: flex; align-items: center; gap: 12px; }
 .toolbar-end .pager, .toolbar-end .print-button { margin-left: 0; }
+.toolbar-end .module-actions { display: flex; gap: 8px; }
 
 /* Printing, and the browser's "Save as PDF": only the page's own content, in
    the light colors, whatever the theme. The Print or save as PDF button on the

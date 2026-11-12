@@ -3,10 +3,11 @@
 // the sprints it spans, or, for the epic in the URL, its burn-up, its open
 // tickets and the ones that are blocked. It's built from the tickets'
 // history, so it shows only what's pushed.
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import EpicPill from "../components/EpicPill.vue";
 import PrintButton from "../components/PrintButton.vue";
+import ReportActions from "../components/ReportActions.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StatusTag from "../components/StatusTag.vue";
 import StepChart from "../components/StepChart.vue";
@@ -66,6 +67,8 @@ const sections = computed(() => {
   ];
 });
 
+// actionError says when a module's button failed.
+const actionError = shallowRef("");
 const pointCount = (n: number) => n + (n === 1 ? " point" : " points");
 const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—";
 </script>
@@ -84,8 +87,12 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
         <StatusTag :status="shown.ticket.status" />
       </span>
     </template>
-    <PrintButton v-if="!waiting && (!epic || shown)" />
+    <div v-if="!waiting && (!epic || shown)" class="toolbar-end">
+      <ReportActions v-if="shown && epic" v-model:error="actionError" :report="{ kind: 'epic', epic }" />
+      <PrintButton />
+    </div>
   </SprintToolbar>
+  <p v-if="actionError" class="banner error">{{ actionError }}</p>
   <p v-if="waiting" :class="{ muted: waiting.muted }">{{ waiting.text }}</p>
 
   <div v-else-if="!epic" class="report">
