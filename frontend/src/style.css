@@ -167,6 +167,8 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .status.cancelled { color: var(--muted); text-decoration: line-through; }
 
 .ticket { max-width: 860px; overflow-wrap: break-word; }
+.ticket-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ticket-top .print-button { margin-left: auto; }
 .crumbs { margin: 0; color: var(--muted); }
 .ticket h1 { margin: 4px 0 12px; font-size: 22px; }
 .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
@@ -365,3 +367,50 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
 .report { max-width: 860px; }
 .report h2 { font-size: 14px; margin: 18px 0 6px; }
 .pager { display: flex; gap: 12px; margin-left: auto; }
+/* The print button ends a report's toolbar, at its right, after the pager when
+   there is one. They stay together, at the right, when the toolbar wraps. */
+.toolbar .print-button, .toolbar-end { margin-left: auto; }
+.toolbar-end { display: flex; align-items: center; gap: 12px; }
+.toolbar-end .pager, .toolbar-end .print-button { margin-left: 0; }
+
+/* Printing, and the browser's "Save as PDF": only the page's own content, in
+   the light colors, whatever the theme. The Print or save as PDF button on the
+   ticket page and the reports calls the browser's print. */
+.print-only { display: none; }
+@media print {
+  /* :root twice outweighs every theme's rule above. Keep these the light
+     colors of the first :root rule; theme.test.ts checks it. */
+  :root:root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --text: #1d2330;
+    --muted: #667085;
+    --line: #e2e5ea;
+    --accent: #2f6fde;
+    --pill: #eef1f5;
+    --done: #1f8a4c;
+    --warn-bg: #fff6e0;
+    --warn-line: #f0c75e;
+    --err-bg: #fdecec;
+    --err-line: #e5a0a0;
+  }
+  body { background: #fff; }
+  main { padding: 0; }
+  .print-only { display: block; }
+  .field-editor .print-only { display: inline; }
+  /* What's for working on the page, not its content. */
+  header, #banners, main .banner, .notices, .print-button, .module-actions,
+  .field-editor select, .field-editor .edit, .field-editor .edit-locked, .body-editor > .edit,
+  .ticket-tabs, #ticket-panel-history, .toolbar select, .toolbar .pager { display: none !important; }
+  /* The body prints even with the History tab open. */
+  #ticket-panel-body { display: block !important; }
+  /* Nothing scrolls on paper, so nothing is cut at a scroll box's edge. */
+  .markdown pre { overflow: visible; white-space: pre-wrap; }
+  .markdown table { display: table; overflow: visible; }
+  /* Long bodies break between blocks, not inside a line, a code block, a
+     table row or a picture, and a heading stays with what follows it. */
+  p, li { orphans: 3; widows: 3; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  pre, blockquote, tr, img, .attachments li { break-inside: avoid; }
+}

@@ -9,6 +9,7 @@ import EpicColor from "../components/EpicColor.vue";
 import EpicPill from "../components/EpicPill.vue";
 import FieldEditor from "../components/FieldEditor.vue";
 import MarkdownBody from "../components/MarkdownBody.vue";
+import PrintButton from "../components/PrintButton.vue";
 import StatusEditor from "../components/StatusEditor.vue";
 import { api } from "../api";
 import { ticketActions, type TicketAction } from "../moduleHost";
@@ -140,82 +141,88 @@ function tabKey(e: KeyboardEvent, i: number) {
     <p><RouterLink to="/list?scope=all">Back to the list</RouterLink></p>
   </template>
   <p v-else-if="!t" class="muted">Loading {{ id }}…</p>
-  <article v-else class="ticket">
-    <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
-    <p v-if="ticketActions.length" class="module-actions">
-      <button v-for="a in ticketActions" :key="a.module + a.label" type="button" @click="runAction(a, t)">{{ a.label }}</button>
-    </p>
-    <p v-if="actionError" class="banner error">{{ actionError }}</p>
-    <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
-      <h1>{{ t.title || "(no title)" }}</h1>
-    </FieldEditor>
-    <ul v-if="notice" class="notices">
-      <li :class="['banner', notice.kind]">
-        <span>{{ notice.text }}<template v-if="notice.link">{{ " " }}<RouterLink :to="ticketPath(notice.link)">{{ notice.link }}</RouterLink></template></span>
-        <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
-      </li>
-    </ul>
-    <div v-if="local" class="banner warn local">
-      Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
+  <template v-else>
+    <!-- Outside the article, so the button is at the page's right, as on the reports. -->
+    <div class="ticket-top">
+      <p class="crumbs"><RouterLink :to="sprintPath(t.sprint)">{{ sprintLabel(t.sprint) }}</RouterLink> / {{ t.id }}</p>
+      <PrintButton />
     </div>
-    <div v-if="problems.length" class="banner warn">
-      <ul>
-        <li v-for="(p, i) in problems" :key="i">{{ p.msg }}<span v-if="p.local" class="pill wait">not pushed</span></li>
-      </ul>
-    </div>
-    <dl class="fields">
-      <dt>Status</dt>
-      <dd><StatusEditor :ticket="t" :locked="locked" /></dd>
-      <template v-for="f in fields" :key="f.label">
-        <dt>{{ f.label }}</dt>
-        <dd>
-          <FieldEditor v-if="f.field" :ticket="t" :field="f.field" :locked="locked">
-            <span v-if="f.field === 'owner' && t.owner" class="who"><Avatar :owner="t.owner" /> {{ f.text }}</span>
-            <EpicPill v-else-if="f.field === 'epic' && t.epic" :label="t.epic" />
-            <template v-else>{{ f.text }}</template>
-          </FieldEditor>
-          <template v-else>{{ f.text }}</template>
-        </dd>
-      </template>
-      <dt>Depends on</dt>
-      <dd>
-        <FieldEditor :ticket="t" field="depends_on" :locked="locked">
-          <DepList :ids="t.depends_on" />
-        </FieldEditor>
-      </dd>
-      <dt>Blocks</dt>
-      <dd><DepList :ids="blocks" /></dd>
-      <template v-if="isEpic(t)">
-        <dt>Color</dt>
-        <dd><EpicColor :ticket="t" :locked="locked" /></dd>
-        <dt>Epic report</dt>
-        <dd><RouterLink class="epic-report" :to="epicPath(t.title)">{{ t.title }}</RouterLink></dd>
-      </template>
-      <dt>File</dt>
-      <dd><code>{{ t.path }}</code></dd>
-    </dl>
-    <div class="ticket-tabs" role="tablist" aria-label="Sections of the ticket">
-      <button v-for="(s, i) in tabs" :id="'ticket-tab-' + s.name" :key="s.name" ref="tabButtons" type="button" role="tab"
-        :class="{ on: tab === s.name }" :aria-selected="tab === s.name" :aria-controls="'ticket-panel-' + s.name"
-        :tabindex="tab === s.name ? 0 : -1" @click="pick(s.name)" @keydown="tabKey($event, i)">
-        {{ s.label }}
-      </button>
-    </div>
-    <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
-      <BodyEditor :ticket="t" :locked="locked">
-        <MarkdownBody :html="t.body_html" />
-      </BodyEditor>
-      <Attachments :files="t.attachments ?? []" />
-    </div>
-    <div v-show="tab === 'history'" id="ticket-panel-history" role="tabpanel" aria-labelledby="ticket-tab-history" tabindex="0">
-      <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>
-      <ul v-else-if="history.length" class="history">
-        <li v-for="e in history" :key="e.commit">
-          <span class="what">{{ e.what }}</span>
-          <span class="muted">{{ " by " + e.author + ", " }}<time :datetime="e.time" :title="e.when">{{ e.ago }}</time></span>
+    <article class="ticket">
+      <p v-if="ticketActions.length" class="module-actions">
+        <button v-for="a in ticketActions" :key="a.module + a.label" type="button" @click="runAction(a, t)">{{ a.label }}</button>
+      </p>
+      <p v-if="actionError" class="banner error">{{ actionError }}</p>
+      <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
+        <h1>{{ t.title || "(no title)" }}</h1>
+      </FieldEditor>
+      <ul v-if="notice" class="notices">
+        <li :class="['banner', notice.kind]">
+          <span>{{ notice.text }}<template v-if="notice.link">{{ " " }}<RouterLink :to="ticketPath(notice.link)">{{ notice.link }}</RouterLink></template></span>
+          <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
         </li>
       </ul>
-      <p v-else class="muted">Not committed yet.</p>
-    </div>
-  </article>
+      <div v-if="local" class="banner warn local">
+        Not pushed: {{ local }}. This is the ticket as your clone has it. Its history is what's pushed.
+      </div>
+      <div v-if="problems.length" class="banner warn">
+        <ul>
+          <li v-for="(p, i) in problems" :key="i">{{ p.msg }}<span v-if="p.local" class="pill wait">not pushed</span></li>
+        </ul>
+      </div>
+      <dl class="fields">
+        <dt>Status</dt>
+        <dd><StatusEditor :ticket="t" :locked="locked" /></dd>
+        <template v-for="f in fields" :key="f.label">
+          <dt>{{ f.label }}</dt>
+          <dd>
+            <FieldEditor v-if="f.field" :ticket="t" :field="f.field" :locked="locked">
+              <span v-if="f.field === 'owner' && t.owner" class="who"><Avatar :owner="t.owner" /> {{ f.text }}</span>
+              <EpicPill v-else-if="f.field === 'epic' && t.epic" :label="t.epic" />
+              <template v-else>{{ f.text }}</template>
+            </FieldEditor>
+            <template v-else>{{ f.text }}</template>
+          </dd>
+        </template>
+        <dt>Depends on</dt>
+        <dd>
+          <FieldEditor :ticket="t" field="depends_on" :locked="locked">
+            <DepList :ids="t.depends_on" />
+          </FieldEditor>
+        </dd>
+        <dt>Blocks</dt>
+        <dd><DepList :ids="blocks" /></dd>
+        <template v-if="isEpic(t)">
+          <dt>Color</dt>
+          <dd><EpicColor :ticket="t" :locked="locked" /></dd>
+          <dt>Epic report</dt>
+          <dd><RouterLink class="epic-report" :to="epicPath(t.title)">{{ t.title }}</RouterLink></dd>
+        </template>
+        <dt>File</dt>
+        <dd><code>{{ t.path }}</code></dd>
+      </dl>
+      <div class="ticket-tabs" role="tablist" aria-label="Sections of the ticket">
+        <button v-for="(s, i) in tabs" :id="'ticket-tab-' + s.name" :key="s.name" ref="tabButtons" type="button" role="tab"
+          :class="{ on: tab === s.name }" :aria-selected="tab === s.name" :aria-controls="'ticket-panel-' + s.name"
+          :tabindex="tab === s.name ? 0 : -1" @click="pick(s.name)" @keydown="tabKey($event, i)">
+          {{ s.label }}
+        </button>
+      </div>
+      <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
+        <BodyEditor :ticket="t" :locked="locked">
+          <MarkdownBody :html="t.body_html" />
+        </BodyEditor>
+        <Attachments :files="t.attachments ?? []" />
+      </div>
+      <div v-show="tab === 'history'" id="ticket-panel-history" role="tabpanel" aria-labelledby="ticket-tab-history" tabindex="0">
+        <p v-if="t.history_error" class="muted">No history: {{ t.history_error }}</p>
+        <ul v-else-if="history.length" class="history">
+          <li v-for="e in history" :key="e.commit">
+            <span class="what">{{ e.what }}</span>
+            <span class="muted">{{ " by " + e.author + ", " }}<time :datetime="e.time" :title="e.when">{{ e.ago }}</time></span>
+          </li>
+        </ul>
+        <p v-else class="muted">Not committed yet.</p>
+      </div>
+    </article>
+  </template>
 </template>

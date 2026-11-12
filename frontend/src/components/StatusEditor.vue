@@ -43,9 +43,12 @@ async function save() {
 <template>
   <div class="field-editor">
     <span v-if="locked" :title="locked"><StatusTag :status="ticket.status" /> <span class="edit-locked muted" tabindex="0">can't edit</span></span>
-    <select v-else v-model="chosen" aria-label="Status" :disabled="busy" @change="save">
-      <option v-for="s in options" :key="s" :value="s">{{ s }}</option>
-    </select>
+    <template v-else>
+      <select v-model="chosen" aria-label="Status" :disabled="busy" @change="save">
+        <option v-for="s in options" :key="s" :value="s">{{ s }}</option>
+      </select>
+      <StatusTag class="print-only" :status="ticket.status" />
+    </template>
     <span v-if="isCancelled(b, ticket.status)" class="muted"> Not on the board, in the charts or in the reports.</span>
     <p v-if="notice" :class="['banner', 'field-notice', notice.kind]">{{ notice.text }}</p>
   </div>

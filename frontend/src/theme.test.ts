@@ -99,4 +99,11 @@ describe("the stylesheet", () => {
     expect(chosen.length).toBeGreaterThan(10);
     expect(colors(':root:not([data-theme="light"])')).toEqual(chosen);
   });
+
+  it("prints in the light colors, whatever the theme", () => {
+    const light = colors(":root {");
+    expect(light.length).toBeGreaterThan(10);
+    expect(colors(":root:root {")).toEqual(light);
+    expect(css.indexOf(":root:root {")).toBeGreaterThan(css.indexOf("@media print"));
+  });
 });

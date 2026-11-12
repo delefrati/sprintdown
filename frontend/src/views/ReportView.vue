@@ -3,6 +3,7 @@
 // its scope changed, what it didn't finish, and points completed per owner.
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
+import PrintButton from "../components/PrintButton.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StatusTag from "../components/StatusTag.vue";
 import { sprintReport, type ReportTicket } from "../reports";
@@ -25,14 +26,20 @@ const neighbours = computed(() => {
 });
 
 const total = (ts: ReportTicket[]) => `${ticketCount(ts.length)}, ${points(ts)} points`;
+// printTitle heads the printed report, in place of the toolbar's sprint picker.
+const printTitle = computed(() => `${sprintLabel(sprint.value)} report`);
 const place = (v: string | null | undefined) => (v == null ? "deleted" : v === "" ? "no sprint" : sprintLabel(v));
 </script>
 
 <template>
+  <h1 class="print-only">{{ printTitle }}</h1>
   <SprintToolbar v-model="sprint" :options="options" :sp="sp">
-    <div v-if="neighbours" class="pager">
-      <RouterLink v-if="neighbours.previous" :to="reportPath(neighbours.previous)">← {{ sprintLabel(neighbours.previous) }}</RouterLink>
-      <RouterLink v-if="neighbours.next" :to="reportPath(neighbours.next)">{{ sprintLabel(neighbours.next) }} →</RouterLink>
+    <div v-if="neighbours || report" class="toolbar-end">
+      <div v-if="neighbours" class="pager">
+        <RouterLink v-if="neighbours.previous" :to="reportPath(neighbours.previous)">← {{ sprintLabel(neighbours.previous) }}</RouterLink>
+        <RouterLink v-if="neighbours.next" :to="reportPath(neighbours.next)">{{ sprintLabel(neighbours.next) }} →</RouterLink>
+      </div>
+      <PrintButton v-if="report" />
     </div>
   </SprintToolbar>
   <p v-if="blocker" :class="{ muted: blocker.muted }">{{ blocker.text }}</p>

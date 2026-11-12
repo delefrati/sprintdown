@@ -1347,7 +1347,7 @@ describe("ticket page", () => {
     expect(wrapper.find(".crumbs").text()).toBe("Sprint 1 / SPD-1");
     expect(wrapper.findAll(".fields dt").map((d) => d.text())).toEqual(["Status", "Sprint", "Owner", "Points", "Epic", "team", "meta", "Depends on", "Blocks", "File"]);
     expect(wrapper.findAll(".fields dd").map((d) => (d.find(".value").exists() ? d.find(".value") : d).text()))
-      .toEqual(["todoin-progressdonecancelled", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}',
+      .toEqual(["todoin-progressdonecancelledtodo", "Sprint 1", "A @ana", "2", "—", "web", '{"a":1}',
         "SPD-2 Ticket SPD-2 doneSPD-99doesn't exist", "SPD-4 Ticket SPD-4 todo", "tickets/SPD-1.md"]);
     expect(wrapper.find(".markdown").html()).toContain("<p>Body</p>");
     expect(document.title).toBe("SPD-1 Ticket SPD-1 · sprintdown");
@@ -1626,6 +1626,14 @@ describe("sprint report page", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("has a button that prints the report, headed by its sprint in place of the picker", async () => {
+    const print = stubPrint();
+    const { wrapper } = await show("/reports/sprint/1");
+    expect(wrapper.find("h1.print-only").text()).toBe("Sprint 1 report");
+    await wrapper.find(".toolbar .print-button").trigger("click");
+    expect(print).toHaveBeenCalledOnce();
+  });
+
   const rows = (w: VueWrapper, section: number) =>
     w.findAll(".report section")[section]!.findAll("tbody tr").map((r) => r.findAll("td").map((td) => td.text()));
 
@@ -1770,6 +1778,21 @@ describe("epic report page", () => {
       (path === "/api/history" ? answer(200, history(), { ETag: '"h1"' }) : answer(304)));
   });
   afterEach(() => vi.useRealTimers());
+
+  it("has a button that prints the report, for every epic and for one", async () => {
+    const print = stubPrint();
+    const { wrapper, router } = await show("/reports/epic");
+    expect(wrapper.find("h1.print-only").text()).toBe("Epic report");
+    await wrapper.find(".toolbar .print-button").trigger("click");
+    expect(print).toHaveBeenCalledOnce();
+    await router.push("/reports/epic/filters");
+    await flushPromises();
+    expect(wrapper.find("h1.print-only").text()).toBe("Epic report: filters");
+    expect(wrapper.find(".toolbar .print-button").exists()).toBe(true);
+    await router.push("/reports/epic/nothing");
+    await flushPromises();
+    expect(wrapper.find(".toolbar .print-button").exists()).toBe(false);
+  });
 
   const rows = (w: VueWrapper, sel: string) =>
     w.findAll(sel + " tbody tr").map((r) => r.findAll("td").map((td) => td.text()));
@@ -1938,6 +1961,44 @@ describe("the ticket page's tabs", () => {
 });
 
 // The rules are in the stylesheet, so these ask a real one what they do.
+// stubPrint stands in for the browser's print, which the test DOM doesn't have.
+function stubPrint() {
+  const print = vi.fn();
+  Object.defineProperty(window, "print", { value: print, configurable: true, writable: true });
+  return print;
+}
+
+describe("printing the ticket page", () => {
+  it("has a button that opens the browser's print, which saves a PDF too", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    const print = stubPrint();
+    const { wrapper } = await show("/ticket/SPD-1");
+    const button = wrapper.find(".ticket-top .print-button");
+    expect(button.text()).toBe("Print or save as PDF");
+    await button.trigger("click");
+    expect(print).toHaveBeenCalledOnce();
+  });
+
+  it("prints the status as text, where the page has its dropdown", async () => {
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1", status: "todo" })));
+    const { wrapper } = await show("/ticket/SPD-1");
+    const status = wrapper.find(".fields .field-editor");
+    expect(status.find("select").exists()).toBe(true);
+    expect(status.find(".print-only").text()).toBe("todo");
+  });
+
+  // The test DOM doesn't apply @media print, so these read the rules as
+  // written; printing in a browser is what shows them working.
+  it("leaves out what's for working on the page, and keeps the body with the History tab open", () => {
+    const print = styles.slice(styles.indexOf("@media print"));
+    for (const what of ["header", "#banners", ".print-button", ".ticket-tabs", "#ticket-panel-history", ".field-editor select",
+      ".field-editor .edit", ".body-editor > .edit", ".toolbar select", ".toolbar .pager"]) {
+      expect(print.slice(0, print.indexOf("{ display: none !important; }")), what).toContain(what);
+    }
+    expect(print).toContain("#ticket-panel-body { display: block !important; }");
+  });
+});
+
 describe("the ticket page's buttons", () => {
   let sheet: HTMLStyleElement;
   beforeEach(() => {

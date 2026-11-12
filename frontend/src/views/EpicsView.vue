@@ -6,6 +6,7 @@
 import { computed } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import EpicPill from "../components/EpicPill.vue";
+import PrintButton from "../components/PrintButton.vue";
 import SprintToolbar from "../components/SprintToolbar.vue";
 import StatusTag from "../components/StatusTag.vue";
 import StepChart from "../components/StepChart.vue";
@@ -70,6 +71,7 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
 </script>
 
 <template>
+  <h1 class="print-only">{{ epic ? "Epic report: " + epic : "Epic report" }}</h1>
   <SprintToolbar v-model="epic" :options="options" label="Epic">
     <template v-if="shown" #info>
       <EpicPill :label="shown.name" />
@@ -82,6 +84,7 @@ const spans = (sprints: string[]) => sprints.map(sprintLabel).join(", ") || "—
         <StatusTag :status="shown.ticket.status" />
       </span>
     </template>
+    <PrintButton v-if="!waiting && (!epic || shown)" />
   </SprintToolbar>
   <p v-if="waiting" :class="{ muted: waiting.muted }">{{ waiting.text }}</p>
 
