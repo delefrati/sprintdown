@@ -399,6 +399,23 @@ result must pass `sprintdown check` before anything is written. The tickets then
 commit, with nothing else in it, and aren't pushed. The details are in the
 [design](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#importing-tickets).
 
+## Make PDFs
+
+With the `pdf` module switched on, `modules: [pdf]` in `sprintdown.yml`, in the tickets repo:
+
+```sh
+./bin/sprintdown pdf SPD-1               # SPD-1.pdf
+./bin/sprintdown pdf --sprint 9          # sprint-9.pdf: the sprint's tickets, after a page that lists them
+./bin/sprintdown pdf --epic checkout     # epic-checkout.pdf
+./bin/sprintdown pdf SPD-1 SPD-2 -o two.pdf
+```
+
+It needs no `serve` and no browser, and reads the files as they are. The ticket page has a
+"Download PDF" button too. The fonts are in the PDF, so Greek, Cyrillic, Chinese and Japanese come
+out right. For one ticket in the browser, the page's "Print or save as PDF" does the same with
+no module. The details are in
+[modules.md](https://github.com/delefrati/sprintdown-docs/blob/main/docs/modules.md#the-pdf-export).
+
 ## Check for forbidden words
 
 Both repos are meant to be shareable, so on every push CI fails if a word on a forbidden list
@@ -468,3 +485,7 @@ ln -s "$PWD/.claude/commands/whats-next.md" ~/.claude/commands/whats-next.md
 ## License
 
 Not chosen yet. See [LICENSE](LICENSE).
+
+The `pdf` module embeds fonts under their own licenses: the Go fonts, from `golang.org/x/image`,
+and Droid Sans Fallback, under the Apache License 2.0
+([internal/modules/pdf/fonts](internal/modules/pdf/fonts/README.md)).

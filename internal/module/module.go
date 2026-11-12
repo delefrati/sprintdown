@@ -7,13 +7,16 @@
 //
 // A module gets its routes under /api/mod/<name>/, behind the server's token,
 // Host and Origin checks, and a Host to read the board and to write through
-// the same path as the page's edits. It imports this package, and may use the
+// the same path as the page's edits. It may also add a command of its own,
+// "sprintdown <name>", which reads the tickets repo without serve. It imports this package, and may use the
 // types in internal/tickets and internal/config, but never internal/server,
 // internal/worktree or another module (imports_test.go checks).
 package module
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -34,16 +37,46 @@ type Module struct {
 	// /api/mod/<name>, such as "GET /ticket/{id}". The server serves them for
 	// GET and POST. nil for a module with only page code.
 	Routes func(h Host, mux *http.ServeMux)
+	// Command is the module's own command, "sprintdown <name>", or nil for
+	// none.
+	Command *Command
 }
 
-// Host is what a module gets from sprintdown.
-type Host interface {
-	// Board is the latest good load: the project's name and statuses, and the
-	// sprints and tickets as the board shows them.
+// Command is a module's command of the sprintdown binary, named after the
+// module, for what it does without serve, such as for an agent. It has the
+// settings flags every command has, and reads the tickets repo as its files
+// are, through a Reader. It runs only while the modules setting switches the
+// module on, as its routes do.
+type Command struct {
+	// Args names its arguments in its usage, such as "ID...". "" for none.
+	Args string
+	// About is its help. Its first line is the one the binary's usage lists.
+	About string
+	// New adds the command's own flags to fs, and returns what runs it once
+	// they're parsed.
+	New func(fs *flag.FlagSet) Run
+}
+
+// Run is a command's run: r reads the board, args are the arguments after
+// the flags. It returns the exit code: 0 when it worked, 1 when it failed,
+// 2 for a bad argument.
+type Run func(r Reader, args []string, stdout, stderr io.Writer) int
+
+// Reader is what reads the board, for a module's routes and its command.
+type Reader interface {
+	// Board is the project's name and statuses, and the sprints and tickets
+	// as the board shows them: for routes, the latest good load; for a
+	// command, the files in the tickets repo.
 	Board() Board
 	// Ticket is one ticket with its body, as the ticket page shows it, and
 	// false when there's no such ticket.
 	Ticket(id string) (tickets.Ticket, bool)
+}
+
+// Host is what a module's routes get from sprintdown: the reads, and writes
+// through the page's path.
+type Host interface {
+	Reader
 	// Edit changes one field of a ticket, as the page's edit does: from is
 	// the value the module saw and to the new one, as JSON would decode them,
 	// such as a string, a number for points, a list of IDs for depends_on, or

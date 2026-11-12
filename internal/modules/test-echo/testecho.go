@@ -1,12 +1,16 @@
 // Package testecho is a module for sprintdown's own tests, and the smallest
 // example of one (see the design's modules.md). It echoes a ticket's title
-// back, and edits it through the Host. Its name starts with "test-", so
+// back, and edits it through the Host. Its command, "sprintdown test-echo ID",
+// prints a ticket's title from the files. Its name starts with "test-", so
 // build.sh leaves it out unless SPRINTDOWN_BUILD_MODULES names it, and
 // test.sh's run with every module has it.
 package testecho
 
 import (
 	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
 	"net/http"
 
 	"sprintdown/internal/module"
@@ -16,7 +20,33 @@ import (
 const Name = "test-echo"
 
 func init() {
-	module.Register(module.Module{Name: Name, Routes: routes})
+	module.Register(module.Module{Name: Name, Routes: routes, Command: &module.Command{
+		Args:  "ID",
+		About: "print a ticket's title, for sprintdown's own tests",
+		New:   command,
+	}})
+}
+
+// command prints the title of the ticket its one argument names, with the
+// board's name when --board is set.
+func command(fs *flag.FlagSet) module.Run {
+	board := fs.Bool("board", false, "print the board's name before the title")
+	return func(r module.Reader, args []string, stdout, stderr io.Writer) int {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "test-echo: name one ticket")
+			return 2
+		}
+		t, ok := r.Ticket(args[0])
+		if !ok {
+			fmt.Fprintf(stderr, "test-echo: no ticket %s\n", args[0])
+			return 1
+		}
+		if *board {
+			fmt.Fprint(stdout, r.Board().Name+": ")
+		}
+		fmt.Fprintln(stdout, t.Title)
+		return 0
+	}
 }
 
 // echo is what GET /ticket/{id} answers.

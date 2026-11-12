@@ -25,7 +25,9 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = `sprintdown - a sprint board for markdown tickets in git
+// usageHead is the usage up to the built-in commands. usage adds the modules'
+// commands after them.
+const usageHead = `sprintdown - a sprint board for markdown tickets in git
 
 Usage:
   sprintdown <command> [flags]
@@ -39,7 +41,10 @@ Commands:
   token     print the saved token that serve uses
   version   print the version
   help      show this help
+`
 
+// usageTail is the usage after the commands.
+const usageTail = `
 Run "sprintdown help <command>" for a command's flags.
 
 ` + settingsHelp
@@ -62,7 +67,7 @@ func main() {
 // run is main without the process: it returns the exit code.
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) < 1 {
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(stderr, usage())
 		return 2
 	}
 
@@ -84,7 +89,10 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	case "help", "-h", "--help":
 		return runHelp(args[1:], stdout, stderr, getenv)
 	default:
-		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
+		if m, ok := moduleCommand(args[0]); ok {
+			return runModule(m, args[1:], stdout, stderr, getenv)
+		}
+		fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage())
 		return 2
 	}
 	return 0
@@ -94,17 +102,20 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 // asked for.
 func runHelp(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) == 0 {
-		fmt.Fprint(stdout, usage)
+		fmt.Fprint(stdout, usage())
 		return 0
 	}
 	switch args[0] {
 	case "serve", "stop", "ps", "list", "check", "import", "token":
 		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
 	case "version", "help":
-		fmt.Fprint(stdout, usage)
+		fmt.Fprint(stdout, usage())
 		return 0
 	}
-	fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage)
+	if _, ok := moduleCommand(args[0]); ok {
+		return run([]string{args[0], "-h"}, stdout, stdout, getenv)
+	}
+	fmt.Fprintf(stderr, "unknown command %q\n\n%s", args[0], usage())
 	return 2
 }
 
