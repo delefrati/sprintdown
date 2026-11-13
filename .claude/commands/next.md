@@ -1,6 +1,7 @@
 ---
 description: Pick the next sprintdown ticket from the current sprint and start working on it
 argument-hint: "[ticket ID, e.g. SPD-5]"
+disable-model-invocation: true
 ---
 
 Pick the next ticket and start it. Arguments: $ARGUMENTS
@@ -117,6 +118,10 @@ count from there:
 - **Where things go:** code goes in the code repos from step 4, with tests. Ticket files stay
   in the tickets repo. If the work needs another code repo, say so and ask before changing it,
   and follow its `CLAUDE.md` too.
+- **Branches:** when a code repo's `CLAUDE.md` says to work on a branch, and the repo is on
+  its default branch, create the branch it names before changing anything, or one named after
+  the ticket in lower case, such as `spd-12`. A resumed ticket goes back to its branch when
+  there's one.
 - **Before calling it done:** run the checks listed in the `CLAUDE.md` of each code repo you
   changed. With just one code repo, run its checks whatever you changed. The ticket is done
   only when all of them pass. If one lists none, ask which checks to run.
@@ -125,29 +130,42 @@ count from there:
 
 When the ticket's "Done when" is met:
 1. Set its `status:` to `done`, again as a one-line edit.
-2. Show what changed in the tickets repo and in each code repo you changed, and propose commit
-   messages: `<ID>: <what>` for each code repo, `<ID>: done` for the ticket. In each of these
-   repos, also show what a commit and push would take along that isn't this ticket's work:
+2. **Commit on the ticket's branch without asking:** in each code repo where the work is on
+   a branch other than the default branch, commit it there now, with the message
+   `<ID>: <what>`. Don't push it or merge it yet. Commit only the files this ticket's work
+   changed, naming each one, never with `git add -A`, `git add .` or `git commit -a`. If a
+   commit fails, say so and stop.
+3. Show what changed in the tickets repo and in each code repo you changed, and propose commit
+   messages: `<ID>: <what>` for each code repo still to commit, `<ID>: done` for the ticket.
+   For a code repo committed on its branch in step 2, show that commit, and that landing it
+   merges the branch into the default branch, pushes that, and deletes the branch, unless
+   its `CLAUDE.md` says to land a branch another way. In each of these repos, also show what
+   landing would take along that isn't this ticket's work:
    - **Other uncommitted files:** list the changed or untracked files this ticket's work
      didn't touch. They stay out of the commit.
    - **Unpushed commits:** list the commits the push would send that are already there, the
-     ones ahead of the branch's upstream, or not on the remote when it has none, with their
-     diff. The push sends them too.
+     ones ahead of the upstream of the branch being pushed, or not on the remote when it has
+     none, with their diff. The push sends them too.
    With none of either, say nothing about them.
 
    **Landing order:** with more than one code repo to land, give the order they'll land in,
    with the diff. It's the order a rule in the tickets repo's `CLAUDE.md` sets, such as a
    server before the page that calls it, and without one, the order of the list of code repos
    from step 1. The ticket's `<ID>: done` comes last, whatever the order.
-3. **Wait for the user's go-ahead before these commits and pushes.** A go-ahead covers only
-   the diff that was shown, and the unpushed commits only when they were listed with it. When
-   there are some, ask about them by name: push them along, or leave that repo unpushed. The
-   user can change the landing order in their go-ahead.
-4. **Land the code first:** commits in different repos can't land together, so commit and push
-   each code repo in turn, in the landing order, and the ticket's `<ID>: done` last. Commit only the files this
-   ticket's work changed, naming each one, never with `git add -A`, `git add .` or
-   `git commit -a`. A repo has landed once its push succeeds. If a commit or push fails, or the
-   user leaves a repo unpushed, stop there, say which repos have landed and which haven't, and
+4. **Wait for the user's go-ahead before landing:** the merges, the pushes, and every commit
+   on a default branch. Ask once, for all of it. A go-ahead covers only the diff that was
+   shown, and the unpushed commits only when they were listed with it. When there are some,
+   ask about them by name: push them along, or leave that repo unpushed. The user can change
+   the landing order in their go-ahead.
+5. **Land the code first:** commits in different repos can't land together, so land each
+   code repo in turn, in the landing order, and the ticket's `<ID>: done` last.
+   - **On the default branch:** commit, with the same rules as in step 2, and push.
+   - **On a branch:** merge it into the default branch, fast-forward when it can, push the
+     default branch, then delete the branch locally and on the remote. If the merge has
+     conflicts, abort it.
+
+   A repo has landed once its push succeeds. If a commit, merge or push fails, or the user
+   leaves a repo unpushed, stop there, say which repos have landed and which haven't, and
    leave the ticket's `done` uncommitted. Say that `/next <ID>` picks up from there.
 
 ## 7. Pick up a stopped landing
@@ -157,13 +175,16 @@ without presenting the ticket or committing a start.
 
 1. **Where each repo stands:** fetch each code repo, then sort it by the ticket's commits,
    the ones whose message starts with `<ID>:` and that came after the ticket's start commit:
-   - **Landed:** its upstream has the ticket's commit, and none of the ticket's changes are
-     left uncommitted. Skip it.
-   - **Committed, not pushed:** the ticket's commit is there but not on the upstream. It only
-     needs its push.
+   - **Landed:** the upstream of its default branch has the ticket's commit, and none of the
+     ticket's changes are left uncommitted. Skip it.
+   - **Committed on its branch:** the ticket's commit is on a branch, not on the default
+     branch. It needs the merge, the push and the branch deleted, as in step 6.
+   - **Committed, not pushed:** the ticket's commit is on the default branch but not on its
+     upstream. It only needs its push.
    - **Not committed:** the ticket's changes are still uncommitted. It needs its commit,
-     `<ID>: <what>`, and its push. Its uncommitted files are the ones to propose for the
-     commit; the user's go-ahead confirms which are the ticket's.
+     `<ID>: <what>`, and the rest of its landing. Its uncommitted files are the ones to propose
+     for the commit; the user's go-ahead confirms which are the ticket's. On a branch, commit
+     them there without asking, as in step 6.
 2. **Show it:** where each repo stands and what's left to do in it, and the ticket's
    `<ID>: done` last. Show what step 6 shows for the repos with something left: the diff
    still to commit, other uncommitted files, unpushed commits, and the landing order.

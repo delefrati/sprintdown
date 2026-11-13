@@ -36,6 +36,12 @@ When a change touches the server or the page, run `./serve.sh` once it's done, s
 the user has open runs what was just built. The token is kept across restarts, so the page
 they have open keeps working; give them the URL it prints only if it says the token is new.
 
+## Branches
+
+Work on a branch named after the ticket in lower case, such as `spd-12`, made from `main`.
+Commit on it as you go without asking. Ask before landing it: merge it into `main`,
+fast-forward when it can, push `main`, then delete the branch locally and on the remote.
+
 ## Commands
 
 `.claude/commands/` holds Claude Code commands that work with any sprintdown tickets

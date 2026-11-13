@@ -1,6 +1,7 @@
 ---
 description: Plan the next sprintdown sprint or sprints - dates, goals and backlog tickets, without starting any
 argument-hint: "[how many sprints, default 1] [goal or theme]"
+disable-model-invocation: true
 ---
 
 Plan the next sprints. Arguments: $ARGUMENTS

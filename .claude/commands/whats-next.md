@@ -1,6 +1,8 @@
 ---
 description: Show the next candidate sprintdown tickets and next steps, without changing anything
 argument-hint: "[how many candidates, default 5]"
+model: sonnet
+effort: medium
 ---
 
 Show what's next on the board. Arguments: $ARGUMENTS

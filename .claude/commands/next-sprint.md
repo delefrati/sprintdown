@@ -1,6 +1,7 @@
 ---
 description: Start the next sprintdown sprint - a planned one, or a new one with dates, goal and tickets
 argument-hint: "[goal]"
+disable-model-invocation: true
 ---
 
 Start the next sprint. Arguments: $ARGUMENTS
