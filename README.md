@@ -200,6 +200,11 @@ it isn't selected, to send cards to the current sprint, the next sprint or the b
 them to the top or bottom of their list. Each of these is one commit, and if one card can't move,
 none do.
 
+Ctrl+Z, or Cmd+Z, undoes the last change the page made: a move, an action on several cards, a field
+edit or a sprint close or start, one at a time, newest first, until the page reloads. Each undo is a
+new commit that puts back the lines the change wrote, and if any of them changed since, nothing does.
+In a text box, Ctrl+Z only undoes the typing.
+
 New ticket creates a ticket, and a ticket's page edits its fields and its body, with a preview.
 An epic is a ticket with `type: epic` in its frontmatter, and its title is the label other tickets
 carry in `epic`. It isn't work in a sprint, so it stays off the board, the List, the charts and the
