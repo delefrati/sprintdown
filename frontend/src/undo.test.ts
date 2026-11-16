@@ -3,7 +3,7 @@ import { api, post } from "./api";
 import { notices, placeTicket, postChange, undoSprints } from "./moves";
 import { board, offline, pending, ticketIndex } from "./store";
 import { answer, boardWith, deferred, testBoard } from "./testdata";
-import { history, MAX_UNDO, onUndoKey, saving, undoNotice } from "./undo";
+import { history, MAX_UNDO, onUndoKey, redos, saving, undoNotice } from "./undo";
 
 vi.mock("./api", () => ({ api: vi.fn(), post: vi.fn() }));
 
@@ -39,6 +39,7 @@ beforeEach(() => {
   notices.clear();
   pending.clear();
   history.length = 0;
+  redos.length = 0;
   saving.value = 0;
   undoNotice.value = null;
   document.body.innerHTML = "";
@@ -85,7 +86,7 @@ describe("Ctrl+Z", () => {
       document.body.append(el);
       expect(press(ctrlZ, el)).toBe(false);
     }
-    expect(press({ ...ctrlZ, shiftKey: true })).toBe(false);
+    expect(press({ ...ctrlZ, altKey: true })).toBe(false);
     expect(press({ key: "z" })).toBe(false);
     await settle();
     expect(post).toHaveBeenCalledTimes(1);
@@ -197,5 +198,91 @@ describe("the sprint Undo", () => {
     await undoSprints("sprints");
     expect(post).toHaveBeenLastCalledWith("/api/undo", sprintUndo);
     expect(history).toEqual([]);
+  });
+});
+
+describe("redo", () => {
+  // redoInfo is what the server lists after undoing the move.
+  const redoInfo = { ...moveUndo, redo: true };
+  const ctrlShiftZ = { key: "Z", ctrlKey: true, shiftKey: true };
+
+  // moveAndUndo moves SPD-1 and undoes it with Ctrl+Z.
+  async function moveAndUndo() {
+    await move();
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { commit: "def", pushed: true, undo: redoInfo }));
+    press(ctrlZ);
+    await settle();
+  }
+
+  it("makes the change Ctrl+Z undid again, and it can be undone again", async () => {
+    await moveAndUndo();
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { commit: "ghi", pushed: true, undo: moveUndo }));
+    expect(press(ctrlShiftZ)).toBe(true);
+    await settle();
+    expect(post).toHaveBeenLastCalledWith("/api/undo", redoInfo);
+    expect(undoNotice.value).toEqual({ kind: "info", text: "Redid SPD-1: status todo → done." });
+    expect(redos).toEqual([]);
+    expect(history.map((h) => h.undo)).toEqual([moveUndo]);
+  });
+
+  it("takes Cmd+Shift+Z and Ctrl+Y too, but not Cmd+Y", async () => {
+    for (const keys of [{ key: "z", metaKey: true, shiftKey: true }, { key: "y", ctrlKey: true }]) {
+      redos.length = 0;
+      history.length = 0;
+      await moveAndUndo();
+      vi.mocked(post).mockResolvedValueOnce(answer(200, { pushed: true, undo: moveUndo }));
+      press(keys);
+      await settle();
+      expect(post).toHaveBeenLastCalledWith("/api/undo", redoInfo);
+    }
+    expect(press({ key: "y", metaKey: true })).toBe(false);
+  });
+
+  it("redoes the newest undone first, and a new change clears what's left", async () => {
+    const older = { ...moveUndo, subject: "SPD-1: status todo → in-progress" };
+    await move(older);
+    await move();
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { pushed: true, undo: redoInfo }));
+    press(ctrlZ);
+    await settle();
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { pushed: true, undo: { ...older, redo: true } }));
+    press(ctrlZ);
+    await settle();
+    expect(redos.map((r) => r.label)).toEqual(["SPD-1: status todo → done", "SPD-1: status todo → in-progress"]);
+    await move();
+    expect(redos).toEqual([]);
+    press(ctrlShiftZ);
+    await settle();
+    expect(undoNotice.value).toEqual({ kind: "info", text: "Nothing to redo." });
+  });
+
+  it("leaves the key to a box the user types in", async () => {
+    await moveAndUndo();
+    const el = document.createElement("input");
+    document.body.append(el);
+    expect(press(ctrlShiftZ, el)).toBe(false);
+    expect(press({ key: "y", ctrlKey: true }, el)).toBe(false);
+    expect(redos).toHaveLength(1);
+  });
+
+  it("on a conflict, says why and drops it", async () => {
+    await moveAndUndo();
+    vi.mocked(post).mockResolvedValueOnce(answer(409, { error: "can't redo: SPD-1's status has changed since, so nothing changed" }));
+    press(ctrlShiftZ);
+    await settle();
+    expect(undoNotice.value).toEqual({ kind: "error",
+      text: "Couldn't redo SPD-1: status todo → done: can't redo: SPD-1's status has changed since, so nothing changed." });
+    expect(redos).toEqual([]);
+    expect(history).toEqual([]);
+  });
+
+  it("follows the sprint notice's Undo button too", async () => {
+    const sprintUndo = { action: "start", number: 2, sprints: [], tickets: [] };
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { pushed: true, undo: sprintUndo }));
+    await postChange("/api/sprints/run", {}, { failed: "x", done: "y" });
+    notices.set("sprints", { kind: "info", text: "Sprint 2 started.", undo: history.at(-1)!.undo });
+    vi.mocked(post).mockResolvedValueOnce(answer(200, { pushed: true, undo: { ...sprintUndo, redo: true } }));
+    await undoSprints("sprints");
+    expect(redos.map((r) => r.label)).toEqual(["Sprint 2: start"]);
   });
 });

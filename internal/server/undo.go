@@ -45,7 +45,7 @@ func changeUndo(msg string, edits []fileEdit, raw []rawFile) *undoInfo {
 }
 
 // handleUndo is POST /api/undo, and POST /api/sprints/undo, with what an action's
-// answer listed.
+// answer listed, or for a redo, what an undo's answer listed.
 func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	wt := s.openWorktree(w, "can't undo")
 	if wt == nil {
@@ -65,12 +65,42 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	st, code, res := s.pullAndLoad(wt, "", wt.Pull)
 	if st != nil {
 		if u.Action == "change" {
-			code, res = s.undoChange(wt, st, u)
+			code, res = s.undoChange(wt, st, u.flipped())
 		} else {
-			code, res = s.undoSprints(wt, st, u)
+			code, res = s.undoSprints(wt, st, u.flipped())
 		}
 	}
+	if u.Redo {
+		res.Error = strings.Replace(res.Error, "can't undo:", "can't redo:", 1)
+	}
+	// Once it's committed, what it wrote is the same lines the other way: sent
+	// back, an undo's redoes the change, and a redo's undoes it again.
+	if res.Commit != "" || res.Pushed {
+		again := u
+		again.Redo = !u.Redo
+		res.Undo = &again
+	}
 	writeJSON(w, code, res)
+}
+
+// flipped is u with each From and To swapped for a redo, so the steps that put
+// back an undo's From make the change again. An undo comes back as it is.
+func (u undoInfo) flipped() undoInfo {
+	if !u.Redo {
+		return u
+	}
+	f := u
+	f.Tickets = make([]ticketFieldChange, len(u.Tickets))
+	for i, c := range u.Tickets {
+		c.From, c.To = c.To, c.From
+		f.Tickets[i] = c
+	}
+	f.Sprints = make([]sprintFieldChange, len(u.Sprints))
+	for i, c := range u.Sprints {
+		c.From, c.To = c.To, c.From
+		f.Sprints[i] = c
+	}
+	return f
 }
 
 // check checks an undo is one an action could have listed, and reads its ticket
@@ -160,8 +190,9 @@ func undoConflict(format string, args ...any) (int, moveResponse) {
 	return fail(http.StatusConflict, "can't undo: "+format+", so nothing changed", args...)
 }
 
-// undoChange puts back what a move, a placing or an edit wrote, in one commit
-// that names it, with each line it puts back.
+// undoChange puts back what a move, a placing or an edit wrote, or for a redo,
+// flipped, writes it again, in one commit that names the change, with each line it
+// writes.
 func (s *Server) undoChange(wt *worktree.Worktree, st *state, u undoInfo) (int, moveResponse) {
 	edits, code, res := s.undoEdits(st, u.Tickets)
 	if code != 0 {
@@ -171,6 +202,10 @@ func (s *Server) undoChange(wt *worktree.Worktree, st *state, u undoInfo) (int, 
 	for _, c := range u.Tickets {
 		lines = append(lines, fmt.Sprintf("%s: %s %s → %s", c.ID, c.Field, plain(c.To), plain(c.From)))
 	}
-	msg := "Undo " + u.Subject + "\n\n" + strings.Join(lines, "\n")
+	verb := "Undo"
+	if u.Redo {
+		verb = "Redo"
+	}
+	msg := verb + " " + u.Subject + "\n\n" + strings.Join(lines, "\n")
 	return s.apply(wt, st, u.Tickets[0].ID, "undo", msg, edits)
 }

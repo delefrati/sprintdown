@@ -7,7 +7,7 @@ import { selected, selectedTickets, sendTo, type Sent } from "./selection";
 import { board, inOrder, NO_TOKEN, offline, pending, refreshBoard, setTicket, sortedTickets } from "./store";
 import { heldText, inNoList, localText, ticketCount } from "./tickets";
 import type { Place, PlaceAll, Problem, Ticket } from "./types";
-import { forget, remember, saving, UNDO_PATH } from "./undo";
+import { forget, labelOf, remember, saving, undid, UNDO_PATH } from "./undo";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
 // made but isn't pushed yet.
@@ -259,7 +259,8 @@ export async function undoSprints(key: string): Promise<void> {
   const undo = notices.get(key)?.undo;
   if (!undo) return;
   forget(undo);
-  const { notice } = await sendChange(UNDO_PATH, undo, { failed: "Couldn't undo", done: "Undid it" });
+  const { notice, answer } = await sendChange(UNDO_PATH, undo, { failed: "Couldn't undo", done: "Undid it" });
+  undid(labelOf(undo), answer);
   if (notice) notices.set(key, notice);
   else notices.delete(key);
 }

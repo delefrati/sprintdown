@@ -203,7 +203,8 @@ none do.
 Ctrl+Z, or Cmd+Z, undoes the last change the page made: a move, an action on several cards, a field
 edit or a sprint close or start, one at a time, newest first, until the page reloads. Each undo is a
 new commit that puts back the lines the change wrote, and if any of them changed since, nothing does.
-In a text box, Ctrl+Z only undoes the typing.
+Ctrl+Shift+Z, Cmd+Shift+Z or Ctrl+Y redoes what Ctrl+Z undid, until you make
+another change. In a text box, these keys only undo or redo the typing.
 
 New ticket creates a ticket, and a ticket's page edits its fields and its body, with a preview.
 An epic is a ticket with `type: epic` in its frontmatter, and its title is the label other tickets

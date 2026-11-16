@@ -65,9 +65,9 @@ func TestUndoAMove(t *testing.T) {
 	if !strings.Contains(body, "SPD-1: status in-progress → todo") {
 		t.Errorf("the commit's body doesn't say what it put back:\n%s", body)
 	}
-	// An undo has nothing to undo itself: that would be a redo.
-	if undone.Undo != nil {
-		t.Errorf("the undo's answer lists %+v to undo", undone.Undo)
+	// What an undo wrote is the change the other way: sent back, it's a redo.
+	if r := undone.Undo; r == nil || !r.Redo || r.Subject != res.Undo.Subject || len(r.Tickets) != 1 || r.Tickets[0] != res.Undo.Tickets[0] {
+		t.Errorf("the undo's answer lists %+v, want the change's, to redo", undone.Undo)
 	}
 }
 
@@ -236,4 +236,93 @@ func TestBadUndos(t *testing.T) {
 			t.Errorf("%s: status %d: %+v; want 400 saying %q", tc.body, code, res, tc.want)
 		}
 	}
+}
+
+// redoAndBack undoes res, redoes it, and checks the redo made one commit, named
+// after the change, that left the tickets as the change did, then undoes it again.
+func (e *moveEnv) redoAndBack(t *testing.T, res moveResponse, before, subject string) {
+	t.Helper()
+	after := e.snapshot(t)
+	code, undone := e.undo(t, res)
+	if code != 200 {
+		t.Fatalf("undo: status %d: %+v", code, undone)
+	}
+	head := e.head(t)
+	code, redone := e.undo(t, undone)
+	if code != 200 {
+		t.Fatalf("redo: status %d: %+v", code, redone)
+	}
+	e.wantUndone(t, after, head, "Redo "+subject)
+	if redone.Undo == nil || redone.Undo.Redo {
+		t.Fatalf("the redo's answer lists %+v, want the change's, to undo again", redone.Undo)
+	}
+	if code, again := e.undo(t, redone); code != 200 || e.snapshot(t) != before {
+		t.Errorf("undo again: status %d: %+v", code, again)
+	}
+}
+
+func TestRedoAMove(t *testing.T) {
+	e := setupMove(t, nil)
+	before := e.snapshot(t)
+	_, res := e.move(t, "SPD-1", `{"field":"status","from":"todo","to":"in-progress"}`)
+	e.redoAndBack(t, res, before, "SPD-1: status todo → in-progress")
+}
+
+func TestRedoAPlacingThatRankedTheCardsAbove(t *testing.T) {
+	e := setupList(t, ticket("SPD-3", "todo", "1"), ticket("SPD-4", "todo", "1"), ticket("SPD-5", "todo", "1"), ticket("SPD-6", "todo", "1"))
+	before := e.snapshot(t)
+	_, res := e.place(t, "SPD-6", dropBody("null", "SPD-4", "SPD-5"))
+	e.redoAndBack(t, res, before, "SPD-6: rank none → 3, ranks SPD-3, SPD-4")
+}
+
+func TestRedoAnActionOnSeveralCards(t *testing.T) {
+	e := setupList(t, rankedTicket("SPD-3", "todo", "1", "1"), rankedTicket("SPD-4", "todo", "1", "2"), ticket("SPD-5", "done", "1"))
+	before := e.snapshot(t)
+	_, res := e.placeAll(t, allBody(`"list":"column","after":"SPD-5","before":null`,
+		card("SPD-3", "todo", "1", "1", "done", "1"), card("SPD-4", "todo", "1", "2", "done", "1")))
+	e.redoAndBack(t, res, before, "SPD-3, SPD-4: move together")
+}
+
+func TestRedoAFieldEdit(t *testing.T) {
+	e := setupEdit(t)
+	before := e.snapshot(t)
+	_, res := e.edit(t, "SPD-3", "depends_on", []string{"SPD-1"}, []string{"SPD-1", "SPD-2"})
+	e.redoAndBack(t, res, before, "SPD-3: depends_on [SPD-1] → [SPD-1, SPD-2]")
+}
+
+// A redo of a start that added its sprint adds it back, with its tickets.
+func TestRedoASprintStart(t *testing.T) {
+	e := sprintEnv(t, strings.Replace(twoSprints, "state: planned", "state: closed", 1), ticket("SPD-3", "todo", "1"))
+	before := e.snapshot(t)
+	_, res := e.sprintPost(t, "run", `{"close":{"number":1,"end":"2026-11-09"},"next":{"number":3,"planned":false,"start":"2026-11-10","end":"2026-11-23","goal":"New"},"open_to":"3"}`)
+	if res.Undo == nil || res.Undo.Added != 3 {
+		t.Fatalf("%+v", res)
+	}
+	after := e.snapshot(t)
+	_, undone := e.undo(t, res)
+	head := e.head(t)
+	code, redone := e.undo(t, undone)
+	if code != 200 {
+		t.Fatalf("redo: status %d: %+v", code, redone)
+	}
+	e.wantUndone(t, after, head, "Sprint 3: redo start - New")
+	if code, again := e.undo(t, redone); code != 200 || e.snapshot(t) != before {
+		t.Errorf("undo again: status %d: %+v", code, again)
+	}
+}
+
+func TestRedoIsAConflictWhenSomethingChanged(t *testing.T) {
+	e := setupMove(t, nil)
+	_, res := e.move(t, "SPD-1", `{"field":"status","from":"todo","to":"in-progress"}`)
+	_, undone := e.undo(t, res)
+	e.pushFromElsewhere(t, ticket("SPD-1", "done", "1"))
+	if _, err := e.s.Pull(); err != nil {
+		t.Fatal(err)
+	}
+	before := e.snapshot(t)
+	code, redone := e.undo(t, undone)
+	if code != 409 || !strings.Contains(redone.Error, "can't redo: SPD-1's status has changed since") {
+		t.Errorf("status %d: %+v", code, redone)
+	}
+	e.wantTree(t, before)
 }

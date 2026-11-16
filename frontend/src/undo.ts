@@ -1,6 +1,8 @@
-// Undo: Ctrl+Z, or Cmd+Z, undoes the last change the page made. Each change's
-// answer lists what it wrote, and POST /api/undo sends that back, so the server
-// checks it still holds and puts it back in one commit (see design.md).
+// Undo: Ctrl+Z, or Cmd+Z, undoes the last change the page made, and Ctrl+Shift+Z,
+// Cmd+Shift+Z or Ctrl+Y redoes the last one undone. Each change's answer lists what
+// it wrote, and POST /api/undo sends that back, so the server checks it still holds
+// and puts it back in one commit; an undo's answer lists the same the other way, to
+// redo it (see design.md).
 import { ref, shallowRef, toRaw } from "vue";
 import { notices, sendChange, type ChangeAnswer, type Notice } from "./moves";
 import { board, pending } from "./store";
@@ -20,6 +22,10 @@ export interface Undone {
 
 // history is the changes the page made since it loaded, across every view.
 export const history: Undone[] = [];
+
+// redos is the changes undone, newest last, which a redo makes again. A new change
+// clears it.
+export const redos: Undone[] = [];
 
 // saving counts the changes in flight. Ctrl+Z waits for them.
 export const saving = ref(0);
@@ -46,8 +52,25 @@ function label(info: UndoInfo | undefined, done: string): string {
 // every change sendChange posts that was committed, except an undo.
 export function remember(answer: ChangeAnswer | null, done: string): void {
   const info = answer?.undo as UndoInfo | undefined;
-  history.push({ label: label(info, done), undo: answer?.undo });
+  keep({ label: label(info, done), undo: answer?.undo });
+  redos.length = 0;
+}
+
+// keep puts a change on the history, the oldest falling off past MAX_UNDO.
+function keep(h: Undone): void {
+  history.push(h);
   if (history.length > MAX_UNDO) history.splice(0, history.length - MAX_UNDO);
+}
+
+// undid puts a change just undone on the redo list, with what the undo's answer
+// lists to make it again. The sprint notice's Undo button calls it too.
+export function undid(label: string, answer: ChangeAnswer | null): void {
+  if (answer?.undo) redos.push({ label, undo: answer.undo });
+}
+
+// labelOf names the change an undo is for, as the history does.
+export function labelOf(undo: unknown): string {
+  return label(undo as UndoInfo, "it");
 }
 
 // forget takes an undo out of the history once it's been sent another way, such
@@ -70,7 +93,7 @@ function dropNotices(undo: unknown): void {
 
 // undoLast undoes the newest change in the history. Whatever happens, it leaves
 // the history, unless the server couldn't be reached, and the notice says how it
-// went.
+// went. Once undone, it can be redone.
 export async function undoLast(): Promise<void> {
   const last = history.pop();
   if (!last) {
@@ -85,7 +108,23 @@ export async function undoLast(): Promise<void> {
   const { notice, answer } = await sendChange(UNDO_PATH, last.undo,
     { failed: `Couldn't undo ${last.label}`, done: `Undid ${last.label}` });
   if (notice && !answer) history.push(last); // not reached: it can be tried again
+  undid(last.label, answer);
   undoNotice.value = notice ?? { kind: "info", text: `Undid ${last.label}.` };
+}
+
+// redoLast makes the last change undone again, as undoLast undoes one, and puts
+// it back on the history, to undo again.
+export async function redoLast(): Promise<void> {
+  const last = redos.pop();
+  if (!last) {
+    undoNotice.value = { kind: "info", text: "Nothing to redo." };
+    return;
+  }
+  const { notice, answer } = await sendChange(UNDO_PATH, last.undo,
+    { failed: `Couldn't redo ${last.label}`, done: `Redid ${last.label}` });
+  if (notice && !answer) redos.push(last);
+  if (answer?.undo) keep({ label: last.label, undo: answer.undo });
+  undoNotice.value = notice ?? { kind: "info", text: `Redid ${last.label}.` };
 }
 
 // typing says whether the key goes to a box the user types in, where Ctrl+Z is
@@ -100,12 +139,20 @@ export function isUndoKey(e: KeyboardEvent): boolean {
   return (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z";
 }
 
-// onUndoKey is the page's keydown: Ctrl+Z undoes the last change, on a board that
-// isn't read-only, and not while a dialog or the right-click menu is open or a
-// change is being saved.
+// isRedoKey says whether e is Ctrl+Shift+Z, Cmd+Shift+Z or Ctrl+Y.
+export function isRedoKey(e: KeyboardEvent): boolean {
+  if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
+  const key = e.key.toLowerCase();
+  return (e.shiftKey && key === "z") || (e.ctrlKey && !e.shiftKey && key === "y");
+}
+
+// onUndoKey is the page's keydown: Ctrl+Z undoes the last change, and the redo
+// keys redo the last one undone, on a board that isn't read-only, and not while a
+// dialog or the right-click menu is open or a change is being saved.
 export function onUndoKey(e: KeyboardEvent): void {
-  if (!isUndoKey(e) || typing(e.target) || !board.value || board.value.read_only) return;
+  const redo = isRedoKey(e);
+  if (!(redo || isUndoKey(e)) || typing(e.target) || !board.value || board.value.read_only) return;
   e.preventDefault();
   if (saving.value || pending.size || document.querySelector('[role="dialog"], .selection-menu')) return;
-  void undoLast();
+  void (redo ? redoLast() : undoLast());
 }

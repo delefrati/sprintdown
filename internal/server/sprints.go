@@ -73,6 +73,9 @@ type undoInfo struct {
 	Subject string `json:"subject,omitempty"`
 	// Number is a sprint action's sprint.
 	Number int `json:"number,omitempty"`
+	// Redo is set on what an undo's answer lists: sending it back makes the
+	// change again, writing each To where it found From.
+	Redo bool `json:"redo,omitempty"`
 	// Added is the sprint the action added, 0 for none.
 	Added   int                 `json:"added,omitempty"`
 	Sprints []sprintFieldChange `json:"sprints"`
@@ -422,14 +425,20 @@ func (s *Server) reopenSprint(wt *worktree.Worktree, st *state, seen sprintSeen)
 }
 
 // undoSprints puts back the lines an action changed, if they still hold what it wrote.
+// u comes flipped for a redo (see undoInfo.flipped), so it writes each From where it
+// finds To either way, and a redo adds back the sprint the action added.
 func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u undoInfo) (int, moveResponse) {
 	conflict := undoConflict
-	sp := findSprint(st, u.Number)
-	if sp == nil {
-		return conflict("sprint %d isn't in the sprints file any more", u.Number)
+	verb := "undo"
+	if u.Redo {
+		verb = "redo"
 	}
-	goal := sp.Goal
+	added := map[string]string{} // a redo's fields of the sprint it adds back
 	for _, c := range u.Sprints {
+		if u.Redo && c.Number == u.Added {
+			added[c.Field] = c.From
+			continue
+		}
 		x := findSprint(st, c.Number)
 		if x == nil {
 			return conflict("sprint %d isn't in the sprints file any more", c.Number)
@@ -437,6 +446,17 @@ func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u undoInfo) (int,
 		if tickets.SprintField(*x, c.Field) != c.To {
 			return conflict("sprint %d's %s has changed since", c.Number, c.Field)
 		}
+	}
+	if u.Redo && u.Added != 0 && findSprint(st, u.Added) != nil {
+		return conflict("sprint %d is in the sprints file again", u.Added)
+	}
+	goal := ""
+	if sp := findSprint(st, u.Number); sp != nil {
+		goal = sp.Goal
+	} else if u.Redo && u.Number == u.Added {
+		goal = added["goal"]
+	} else {
+		return conflict("sprint %d isn't in the sprints file any more", u.Number)
 	}
 	edits, code, res := s.undoEdits(st, u.Tickets)
 	if code != 0 {
@@ -446,7 +466,7 @@ func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u undoInfo) (int,
 	for _, c := range u.Tickets {
 		moved[c.ID] = moved[c.ID] || c.Field == "sprint"
 	}
-	if u.Added != 0 {
+	if u.Added != 0 && !u.Redo {
 		number := strconv.Itoa(u.Added)
 		for i := range st.board.Tickets {
 			if t := &st.board.Tickets[i]; t.Sprint == number && !moved[t.ID] {
@@ -468,11 +488,22 @@ func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u undoInfo) (int,
 			return fail(http.StatusUnprocessableEntity, "%v", err)
 		}
 	}
-	if u.Added != 0 {
+	switch {
+	case u.Added != 0 && u.Redo:
+		start, err1 := time.Parse(time.DateOnly, added["start"])
+		end, err2 := time.Parse(time.DateOnly, added["end"])
+		if err1 != nil || err2 != nil {
+			return fail(http.StatusBadRequest, "bad redo: sprint %d's dates aren't listed", u.Added)
+		}
+		sp := tickets.Sprint{Number: u.Added, Start: start, End: end, State: added["state"], Goal: added["goal"]}
+		if data, err = tickets.AddSprint(data, sp); err != nil {
+			return fail(http.StatusUnprocessableEntity, "%v", err)
+		}
+	case u.Added != 0:
 		if data, err = tickets.RemoveSprint(data, u.Added); err != nil {
 			return fail(http.StatusUnprocessableEntity, "%v", err)
 		}
 	}
-	return s.apply(wt, st, fmt.Sprintf("Sprint %d", u.Number), "undo",
-		fmt.Sprintf("Sprint %d: undo %s%s", u.Number, u.Action, goalSuffix(goal)), edits, rawFile{st.cfg.SprintsFile, data})
+	return s.apply(wt, st, fmt.Sprintf("Sprint %d", u.Number), verb,
+		fmt.Sprintf("Sprint %d: %s %s%s", u.Number, verb, u.Action, goalSuffix(goal)), edits, rawFile{st.cfg.SprintsFile, data})
 }
