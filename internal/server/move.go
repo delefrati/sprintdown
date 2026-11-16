@@ -238,8 +238,8 @@ type moveResponse struct {
 	IDTaken string `json:"id_taken,omitempty"`
 	// NewEpic is the epic ticket the change made, if it made one.
 	NewEpic string `json:"new_epic,omitempty"`
-	// Undo is what a sprint action changed, for the page to send back.
-	Undo *sprintUndo `json:"undo,omitempty"`
+	// Undo is what the change wrote, for the page to send back to undo it.
+	Undo *undoInfo `json:"undo,omitempty"`
 }
 
 // fail is a move answer with only an error.
@@ -440,6 +440,10 @@ type fileEdit struct {
 // change the lines, run the checker, commit, push. If any step stops it,
 // every file goes back as it was. st is what the first steps loaded.
 func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, edits []fileEdit, raw ...rawFile) (int, moveResponse) {
+	// What it writes, for its answer to list so the page can undo it: worked out
+	// first, from the values the tickets have before.
+	wrote := changeUndo(msg, edits, raw)
+
 	// 3. Change exactly the lines asked for: each field's, or a new one.
 	paths, rels, undo, code, res := editFiles(st, edits, raw...)
 	if code != 0 {
@@ -473,9 +477,16 @@ func (s *Server) apply(wt *worktree.Worktree, st *state, id, noun, msg string, e
 	// 6. Push.
 	if st.cfg.NoPush {
 		head, _ := wt.Head()
-		return s.answer(id, http.StatusOK, moveResponse{Commit: head})
+		code, res = s.answer(id, http.StatusOK, moveResponse{Commit: head})
+	} else {
+		code, res = s.publish(wt, st, rels, id, noun, edits)
 	}
-	return s.publish(wt, st, rels, id, noun, edits)
+	// What it wrote, to undo it, once it's committed. A rename of an epic and an
+	// undo aren't undone this way, nor is a change set aside.
+	if (res.Commit != "" || res.Pushed) && noun != "rename" && noun != "undo" {
+		res.Undo = wrote
+	}
+	return code, res
 }
 
 // rawFile is a file a change writes whole, such as the sprints file. rel is relative

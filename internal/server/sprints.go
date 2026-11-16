@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -63,11 +62,17 @@ type ticketFieldChange struct {
 	To    any    `json:"to"`
 }
 
-// sprintUndo is what an action changed, which its answer lists and the page sends
-// back to undo it, so the server can check it all still holds what the action wrote.
-type sprintUndo struct {
-	Action string `json:"action"` // start or close
-	Number int    `json:"number"`
+// undoInfo is what a change wrote, which its answer lists and the page sends back
+// to undo it, so the server can check it all still holds what the change wrote
+// (see undo.go).
+type undoInfo struct {
+	// Action is start or close for a sprint action, and change for a change to
+	// tickets alone: a move, a placing or an edit.
+	Action string `json:"action"`
+	// Subject is a change's commit subject, which the undo's names.
+	Subject string `json:"subject,omitempty"`
+	// Number is a sprint action's sprint.
+	Number int `json:"number,omitempty"`
 	// Added is the sprint the action added, 0 for none.
 	Added   int                 `json:"added,omitempty"`
 	Sprints []sprintFieldChange `json:"sprints"`
@@ -225,7 +230,7 @@ func (s *Server) runSprints(wt *worktree.Worktree, st *state, req sprintRunReque
 	}
 
 	// The sprints file's lines.
-	undo := &sprintUndo{Tickets: []ticketFieldChange{}, Sprints: []sprintFieldChange{}}
+	undo := &undoInfo{Tickets: []ticketFieldChange{}, Sprints: []sprintFieldChange{}}
 	file := filepath.Join(st.cfg.Repo, filepath.FromSlash(st.cfg.SprintsFile))
 	data, err := os.ReadFile(file)
 	if err != nil && !os.IsNotExist(err) {
@@ -326,7 +331,7 @@ type movedTicket struct {
 // rank that wouldn't put it at the bottom of its new list, its rank too, as a drop
 // on a sprint does. A ticket with no rank already sorts below the ranked ones. Each
 // goes into undo.
-func moveTickets(st *state, moved []movedTicket, undo *sprintUndo) []fileEdit {
+func moveTickets(st *state, moved []movedTicket, undo *undoInfo) []fileEdit {
 	cards := make([]*tickets.Ticket, len(moved))
 	for i, m := range moved {
 		cards[i] = m.t
@@ -416,43 +421,9 @@ func (s *Server) reopenSprint(wt *worktree.Worktree, st *state, seen sprintSeen)
 		fmt.Sprintf("Sprint %d: reopen%s", sp.Number, goalSuffix(sp.Goal)), nil, rawFile{st.cfg.SprintsFile, data})
 }
 
-// handleSprintUndo is POST /api/sprints/undo with what the action's answer listed.
-func (s *Server) handleSprintUndo(w http.ResponseWriter, r *http.Request) {
-	wt := s.openWorktree(w, "sprints can't change")
-	if wt == nil {
-		return
-	}
-	var u sprintUndo
-	if err := decode(w, r, 1<<20, &u); err != nil || (u.Action != "start" && u.Action != "close") {
-		writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad undo: send what the action's answer listed"})
-		return
-	}
-	for _, c := range u.Sprints {
-		if !slices.Contains([]string{"state", "start", "end", "goal"}, c.Field) {
-			writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad undo: a sprint's " + c.Field + " isn't something an action changes"})
-			return
-		}
-	}
-	for _, c := range u.Tickets {
-		if c.Field != "sprint" && c.Field != "rank" {
-			writeJSON(w, http.StatusBadRequest, moveResponse{Error: "bad undo: a ticket's " + c.Field + " isn't something an action changes"})
-			return
-		}
-	}
-	s.moveMu.Lock()
-	defer s.moveMu.Unlock()
-	st, code, res := s.pullAndLoad(wt, "", wt.Pull)
-	if st != nil {
-		code, res = s.undoSprints(wt, st, u)
-	}
-	writeJSON(w, code, res)
-}
-
 // undoSprints puts back the lines an action changed, if they still hold what it wrote.
-func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u sprintUndo) (int, moveResponse) {
-	conflict := func(format string, args ...any) (int, moveResponse) {
-		return fail(http.StatusConflict, "can't undo: "+format+", so nothing changed", args...)
-	}
+func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u undoInfo) (int, moveResponse) {
+	conflict := undoConflict
 	sp := findSprint(st, u.Number)
 	if sp == nil {
 		return conflict("sprint %d isn't in the sprints file any more", u.Number)
@@ -467,28 +438,13 @@ func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u sprintUndo) (in
 			return conflict("sprint %d's %s has changed since", c.Number, c.Field)
 		}
 	}
-	loc := s.local(st.cfg)
+	edits, code, res := s.undoEdits(st, u.Tickets)
+	if code != 0 {
+		return code, res
+	}
 	moved := map[string]bool{}
-	changes := map[string][]fieldChange{}
-	var order []string
 	for _, c := range u.Tickets {
-		t, ok := st.byID[c.ID]
-		if !ok {
-			return conflict("%s isn't there any more", c.ID)
-		}
-		if !reflect.DeepEqual(t.Value(c.Field), c.To) {
-			return conflict("%s's %s has changed since", c.ID, c.Field)
-		}
-		if why := loc.differs(t); why != "" {
-			return conflict("%s", why)
-		}
-		if c.Field == "sprint" {
-			moved[c.ID] = true
-		}
-		if _, seen := changes[c.ID]; !seen {
-			order = append(order, c.ID)
-		}
-		changes[c.ID] = append(changes[c.ID], fieldChange{c.Field, c.From})
+		moved[c.ID] = moved[c.ID] || c.Field == "sprint"
 	}
 	if u.Added != 0 {
 		number := strconv.Itoa(u.Added)
@@ -516,10 +472,6 @@ func (s *Server) undoSprints(wt *worktree.Worktree, st *state, u sprintUndo) (in
 		if data, err = tickets.RemoveSprint(data, u.Added); err != nil {
 			return fail(http.StatusUnprocessableEntity, "%v", err)
 		}
-	}
-	var edits []fileEdit
-	for _, id := range order {
-		edits = append(edits, fileEdit{st.byID[id], changes[id]})
 	}
 	return s.apply(wt, st, fmt.Sprintf("Sprint %d", u.Number), "undo",
 		fmt.Sprintf("Sprint %d: undo %s%s", u.Number, u.Action, goalSuffix(goal)), edits, rawFile{st.cfg.SprintsFile, data})
