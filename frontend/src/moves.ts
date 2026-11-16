@@ -7,6 +7,7 @@ import { selected, selectedTickets, sendTo, type Sent } from "./selection";
 import { board, inOrder, NO_TOKEN, offline, pending, refreshBoard, setTicket, sortedTickets } from "./store";
 import { heldText, inNoList, localText, ticketCount } from "./tickets";
 import type { Place, PlaceAll, Problem, Ticket } from "./types";
+import { forget, remember, saving, UNDO_PATH } from "./undo";
 
 // Notice says how a ticket's move went wrong. A warning is a move that was
 // made but isn't pushed yet.
@@ -15,7 +16,8 @@ export interface Notice {
   text: string;
   // link is a ticket the notice points to, shown after the text.
   link?: string;
-  // undo is what a sprint action changed, for its Undo button to send back.
+  // undo is what a sprint action changed, for its Undo button to send back (see
+  // undo.ts).
   undo?: unknown;
 }
 
@@ -30,7 +32,7 @@ export interface ChangeAnswer {
   problems?: Problem[];
   id_taken?: string;
   new_epic?: string;
-  undo?: unknown; // what a sprint action changed, to send back to undo it
+  undo?: unknown; // what the change wrote, to send back to undo it (see undo.ts)
 }
 
 // Words say what a change is in its notices: failed, such as "Couldn't move
@@ -53,6 +55,22 @@ export async function postChange(path: string, body: unknown, words: Words): Pro
 // is one.
 export async function sendChange(path: string, body: unknown, words: Words):
   Promise<{ notice: Notice | null; answer: ChangeAnswer | null }> {
+  saving.value++;
+  try {
+    return await send(path, body, words);
+  } finally {
+    saving.value--;
+  }
+}
+
+// undoable says whether a change to path goes in the undo history: a change to
+// tickets or sprints, and not the undo itself, a sync or a setting.
+function undoable(path: string): boolean {
+  return path.startsWith("/api/tickets") || (path.startsWith("/api/sprints/") && path !== "/api/sprints/undo");
+}
+
+async function send(path: string, body: unknown, words: Words):
+  Promise<{ notice: Notice | null; answer: ChangeAnswer | null }> {
   let res: Response;
   try {
     res = await post(path, body);
@@ -65,6 +83,7 @@ export async function sendChange(path: string, body: unknown, words: Words):
   }
   const answer: ChangeAnswer | null = await res.json().catch(() => null);
   const notice = (n: Notice | null) => ({ answer, notice: n });
+  if ((res.ok || answer?.commit) && undoable(path)) remember(answer, words.done);
   try {
     if (answer?.ticket) setTicket(answer.ticket);
     await refreshBoard();
@@ -239,7 +258,8 @@ export function dropOnSprint(cards: Ticket[], sprint: string): void {
 export async function undoSprints(key: string): Promise<void> {
   const undo = notices.get(key)?.undo;
   if (!undo) return;
-  const { notice } = await sendChange("/api/sprints/undo", undo, { failed: "Couldn't undo", done: "Undid it" });
+  forget(undo);
+  const { notice } = await sendChange(UNDO_PATH, undo, { failed: "Couldn't undo", done: "Undid it" });
   if (notice) notices.set(key, notice);
   else notices.delete(key);
 }

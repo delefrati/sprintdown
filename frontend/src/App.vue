@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // App is the shell every page shows in: the header with the project and the
 // navigation, the server's messages, and the page.
-import { computed, watchEffect } from "vue";
+import { computed, onMounted, onUnmounted, watchEffect } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import NavItem from "./components/NavItem.vue";
 import ProjectName from "./components/ProjectName.vue";
 import ServerMessages from "./components/ServerMessages.vue";
+import UndoNotice from "./components/UndoNotice.vue";
 import { navLinks } from "./pages";
 import { board } from "./store";
+import { onUndoKey } from "./undo";
 
 const route = useRoute();
 const links = navLinks(useRouter());
@@ -19,6 +21,10 @@ const pluginLinks = computed(() => links.value.filter((l) => l.group === "plugin
 watchEffect(() => {
   if (board.value && route.name !== "ticket") document.title = board.value.name + " · sprintdown";
 });
+
+// Ctrl+Z, or Cmd+Z, undoes the last change made here, on any page.
+onMounted(() => document.addEventListener("keydown", onUndoKey));
+onUnmounted(() => document.removeEventListener("keydown", onUndoKey));
 </script>
 
 <template>
@@ -33,6 +39,7 @@ watchEffect(() => {
     </nav>
   </header>
   <ServerMessages />
+  <UndoNotice />
   <main>
     <!-- Views render only once the board has loaded, so they can rely on it.
          Keyed by path: a new sprint or ticket starts a fresh view, while the

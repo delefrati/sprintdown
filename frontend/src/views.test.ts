@@ -3076,7 +3076,7 @@ describe("closing, starting and reopening sprints", () => {
       vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
       await wrapper.find(".notices button.undo").trigger("click");
       await flushPromises();
-      expect(post).toHaveBeenLastCalledWith("/api/sprints/undo", undo);
+      expect(post).toHaveBeenLastCalledWith("/api/undo", undo);
       expect(wrapper.find(".notices button.undo").exists()).toBe(false);
     });
 
