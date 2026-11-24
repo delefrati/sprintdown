@@ -12,7 +12,7 @@ import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import EpicPill from "../components/EpicPill.vue";
 import ExportDialog from "../components/ExportDialog.vue";
-import { inNoList, isCancelled, isClosedSprint, isEpic, ownerText, pointCount, points, searchText, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
+import { epicChoices, inNoList, isCancelled, isClosedSprint, isEpic, matchesEpic, matchesSearch, ownerText, pointCount, points, searchWords, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -46,7 +46,7 @@ const options = computed((): Record<Select, [string, string][]> => {
     status: [["", b.value.cancelled_statuses.length ? "Not cancelled" : "Any status"],
       ...uniq([...b.value.statuses, ...b.value.cancelled_statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s])],
     owner: [["", "Anyone"], ["-", "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o, names.value)])],
-    epic: [["", "Any epic"], ["-", "No epic"], ...uniq(ts.map((t) => t.epic)).map((e): [string, string] => [e, e])],
+    epic: epicChoices(ts),
   };
 });
 
@@ -82,12 +82,11 @@ function matches(t: Ticket, words: string[]): boolean {
   // Cancelled tickets only show when their status is picked.
   if (status ? t.status !== status : isCancelled(b.value, t.status)) return false;
   if (owner === "-" ? t.owner : owner && t.owner !== owner) return false;
-  if (epic === "-" ? t.epic : epic && t.epic !== epic) return false;
-  return words.every((w) => searchText(t).includes(w));
+  return matchesEpic(t, epic) && matchesSearch(t, words);
 }
 
 const filtered = computed(() => {
-  const words = f.value.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(f.value.q);
   return sortedTickets.value.filter((t) => matches(t, words));
 });
 

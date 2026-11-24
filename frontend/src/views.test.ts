@@ -2455,10 +2455,10 @@ describe("the board's owner filter", () => {
     await pick(wrapper, "Unassigned");
     expect(router.currentRoute.value.query.owner).toBe("ana,-");
     expect(wrapper.findAll(".card").length).toBe(4);
-    await wrapper.find(".owner-filter .clear").trigger("click");
+    await wrapper.find(".board-filters .clear").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.query.owner).toBeUndefined();
-    expect(wrapper.find(".owner-filter .clear").exists()).toBe(false);
+    expect(wrapper.find(".board-filters .clear").exists()).toBe(false);
   });
 
   it("shows only unassigned tickets from a link, and keeps the pick when the sprint changes", async () => {
@@ -2470,6 +2470,75 @@ describe("the board's owner filter", () => {
     expect(router.currentRoute.value.fullPath).toBe("/board/backlog?owner=-");
     expect(wrapper.findAll(".card").length).toBe(0);
     expect(picks(wrapper)).toEqual(["@bo", "Unassigned*"]);
+  });
+});
+
+describe("the board's search and epic filter", () => {
+  const ids = (wrapper: VueWrapper) => wrapper.findAll(".card-id").map((c) => c.text());
+  const navTo = (wrapper: VueWrapper, label: string) =>
+    wrapper.findAll("nav a").find((a) => a.text() === label)!.attributes("href");
+
+  it("searches as the List does, counts only the cards shown, and keeps the search in the URL", async () => {
+    const { wrapper, router } = await show("/board/1");
+    await wrapper.find('.board-filters input[type="search"]').setValue("saved FILTERS");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?q=saved+FILTERS");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    expect(columnTitles(wrapper)[0]).toBe("todo1 · 2 pts: SPD-1");
+    expect(wrapper.find(".sprint-info .muted").text()).toBe("1 ticket · 0 of 2 points done");
+    expect(wrapper.findAll(".column")[1]!.text()).toContain("No tickets match these filters");
+  });
+
+  it("filters by epic, or by no epic, from a link", async () => {
+    const { wrapper } = await show("/board/1?epic=filters");
+    const select = wrapper.find('.board-filters select[aria-label="Epic"]');
+    expect(select.findAll("option").map((o) => o.text())).toEqual(["Any epic", "No epic", "filters"]);
+    expect((select.element as HTMLSelectElement).value).toBe("filters");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    await select.setValue("-");
+    await flushPromises();
+    expect(ids(wrapper).sort()).toEqual(["SPD-10", "SPD-2", "SPD-3 · blocked"]);
+  });
+
+  it("shows a card only when it passes every filter, and Clear clears them all", async () => {
+    const { wrapper, router } = await show("/board/1?owner=-&epic=filters&q=x");
+    expect(ids(wrapper)).toEqual([]);
+    await wrapper.find(".board-filters .clear").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/board/1");
+    expect(ids(wrapper)).toHaveLength(4);
+    expect(wrapper.find(".board-filters .clear").exists()).toBe(false);
+    expect(wrapper.findAll(".column")[1]!.text()).toContain("No tickets");
+    expect(wrapper.findAll(".column")[1]!.text()).not.toContain("match");
+  });
+
+  it("keeps the filters when the sprint changes, with the epic still a choice", async () => {
+    const { wrapper, router } = await show("/board/1?epic=filters&q=saved");
+    await wrapper.find('select[aria-label="Sprint"]').setValue("backlog");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/board/backlog?epic=filters&q=saved");
+    const options = wrapper.find('.board-filters select[aria-label="Epic"]').findAll("option").map((o) => o.text());
+    expect(options).toContain("filters");
+  });
+
+  it("keeps the search and the epic going to the List and back, but not the owner", async () => {
+    const { wrapper, router } = await show("/board/1?owner=ana&epic=filters&q=saved");
+    expect(navTo(wrapper, "List")).toBe("/list?q=saved&epic=filters");
+    expect(navTo(wrapper, "Charts")).not.toContain("?");
+    await router.push("/list?q=saved&epic=filters");
+    await flushPromises();
+    expect(wrapper.findAll(".tickets .row-id, .tickets td:first-child").map((c) => c.text())).toContain("SPD-1");
+    expect((wrapper.find('select[name="epic"]').element as HTMLSelectElement).value).toBe("filters");
+    expect((wrapper.find('input[name="q"]').element as HTMLInputElement).value).toBe("saved");
+    expect(navTo(wrapper, "Board")).toBe("/board?q=saved&epic=filters");
+  });
+
+  it("passes nothing on with no search or epic, or from another page", async () => {
+    let { wrapper } = await show("/board/1?owner=ana");
+    expect(navTo(wrapper, "List")).toBe("/list");
+    vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
+    ({ wrapper } = await show("/ticket/SPD-1?q=saved"));
+    expect(navTo(wrapper, "List")).toBe("/list");
   });
 });
 

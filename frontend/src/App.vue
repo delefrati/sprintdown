@@ -9,11 +9,19 @@ import ServerMessages from "./components/ServerMessages.vue";
 import UndoNotice from "./components/UndoNotice.vue";
 import { navLinks } from "./pages";
 import { board } from "./store";
+import { sharedFilters } from "./tickets";
 import { onUndoKey } from "./undo";
 
 const route = useRoute();
 const links = navLinks(useRouter());
-const mainLinks = computed(() => links.value.filter((l) => l.group === "main"));
+// FILTERED are the views with the shared filters: going from one to the other
+// keeps the search and the epic.
+const FILTERED = new Set(["board", "list"]);
+const mainLinks = computed(() => {
+  const shared = FILTERED.has(String(route.name)) ? new URLSearchParams(sharedFilters(route.query)).toString() : "";
+  return links.value.filter((l) => l.group === "main")
+    .map((l) => (shared && FILTERED.has(l.name) ? { ...l, to: l.to + "?" + shared } : l));
+});
 const pluginLinks = computed(() => links.value.filter((l) => l.group === "plugins"));
 
 // The page is named after the repo, except ticket pages, which use the

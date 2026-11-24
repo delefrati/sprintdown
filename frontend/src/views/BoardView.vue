@@ -13,7 +13,7 @@ import { useBoardScroll } from "../boardScroll";
 import { useSelection } from "../selection";
 import { inOrder, loadedBoard as b, names, sortedTickets } from "../store";
 import type { Ticket } from "../types";
-import { boardPath, inNoList, isClosedSprint, isDone, ownerText, points, reportPath, sprintChoices, ticketCount, uniq } from "../tickets";
+import { boardPath, epicChoices, inNoList, isClosedSprint, isDone, matchesEpic, matchesSearch, ownerText, points, reportPath, searchWords, sprintChoices, ticketCount, uniq } from "../tickets";
 
 const route = useRoute();
 const router = useRouter();
@@ -26,7 +26,7 @@ const sprint = computed({
     if (typeof arg === "string" && arg) return arg;
     return b.value.current_sprint != null ? String(b.value.current_sprint) : "backlog";
   },
-  // Another sprint keeps the owners picked.
+  // Another sprint keeps the filters.
   set: (v: string) => router.push({ path: boardPath(v), query: route.query }),
 });
 
@@ -45,6 +45,28 @@ function setPicked(owners: Set<string>) {
   router.replace({ query });
 }
 
+// q and epic are the search and the epic filter, from ?q= and ?epic=, with the
+// List's names, so going from one view to the other keeps them.
+const queryText = (k: string) => {
+  const v = route.query[k];
+  return typeof v === "string" ? v : "";
+};
+const q = computed(() => queryText("q"));
+const epic = computed(() => queryText("epic"));
+
+// setFilter changes one filter in the URL, replacing it, so typing a search
+// doesn't make one history entry per key.
+function setFilter(k: "q" | "epic", v: string) {
+  router.replace({ query: { ...route.query, [k]: v || undefined } });
+}
+
+const filtering = computed(() => !!(picked.value.size || q.value || epic.value));
+
+// clear clears every filter, and keeps anything else in the URL.
+function clear() {
+  router.replace({ query: { ...route.query, owner: undefined, q: undefined, epic: undefined } });
+}
+
 function toggle(owner: string) {
   const next = new Set(picked.value);
   if (!next.delete(owner)) next.add(owner);
@@ -61,11 +83,20 @@ const closed = computed(() => isClosedSprint(b.value, sprint.value));
 // never on one, even if it says it's in the sprint.
 const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !inNoList(b.value, t)));
 
-// tickets are the sprint's tickets the owner filter shows. The columns and the
-// counts are of these.
-const tickets = computed(() => picked.value.size
-  ? inSprint.value.filter((t) => picked.value.has(t.owner || UNASSIGNED))
-  : inSprint.value);
+// tickets are the sprint's tickets the filters show: the owners picked, the
+// epic and the search. The columns and the counts are of these.
+const tickets = computed(() => {
+  const words = searchWords(q.value);
+  return inSprint.value.filter((t) => (!picked.value.size || picked.value.has(t.owner || UNASSIGNED))
+    && matchesEpic(t, epic.value) && matchesSearch(t, words));
+});
+
+// epics are the epic filter's choices: the epics of the sprint's tickets, and
+// the one picked, so another sprint still shows it.
+const epics = computed(() => {
+  const choices = epicChoices(inSprint.value);
+  return choices.some(([v]) => v === epic.value) ? choices : [...choices, [epic.value, epic.value] as [string, string]];
+});
 
 // owners are the filter's choices: everyone with tickets in the sprint, and
 // anyone picked, so they can be unpicked, then Unassigned.
@@ -162,12 +193,19 @@ function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
       <span class="muted">{{ ticketCount(tickets.length) }} · {{ points(done) }} of {{ points(tickets) }} points done</span>
       <RouterLink v-if="sp && sp.state !== 'planned'" class="report-link" :to="reportPath(sprint)">Sprint report</RouterLink>
     </div>
-    <div class="owner-filter" role="group" aria-label="Show the tickets of">
-      <button v-for="o in owners" :key="o" type="button" class="owner-pick" :class="{ on: picked.has(o) }"
-        :aria-pressed="picked.has(o)" :aria-label="o === UNASSIGNED ? 'Unassigned' : ownerText(o, names)" @click="toggle(o)">
-        <Avatar :owner="o === UNASSIGNED ? '' : o" />
-      </button>
-      <button v-if="picked.size" type="button" class="clear" @click="setPicked(new Set())">Clear</button>
+    <div class="board-filters">
+      <input type="search" name="q" placeholder="Search ID, title, text…" aria-label="Search"
+        :value="q" @input="setFilter('q', ($event.target as HTMLInputElement).value)">
+      <select name="epic" aria-label="Epic" :value="epic" @change="setFilter('epic', ($event.target as HTMLSelectElement).value)">
+        <option v-for="[v, text] in epics" :key="v" :value="v">{{ text }}</option>
+      </select>
+      <div class="owner-filter" role="group" aria-label="Show the tickets of">
+        <button v-for="o in owners" :key="o" type="button" class="owner-pick" :class="{ on: picked.has(o) }"
+          :aria-pressed="picked.has(o)" :aria-label="o === UNASSIGNED ? 'Unassigned' : ownerText(o, names)" @click="toggle(o)">
+          <Avatar :owner="o === UNASSIGNED ? '' : o" />
+        </button>
+      </div>
+      <button v-if="filtering" type="button" class="clear" @click="clear">Clear</button>
     </div>
     <SyncReasons />
     <SprintActions :sprint="sprint" />
@@ -184,7 +222,7 @@ function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
         <TicketCard v-for="(t, i) in c.tickets" :key="t.path" :ticket="t" :list="c.tickets" :read-only="closed"
           :class="over === c.key ? dropClass(line, i, c.tickets.length) : undefined" />
       </template>
-      <p v-else class="empty">No tickets</p>
+      <p v-else class="empty">{{ filtering ? "No tickets match these filters" : "No tickets" }}</p>
     </section>
   </div>
   <SelectionMenu list="column" />

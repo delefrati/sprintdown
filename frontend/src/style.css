@@ -197,7 +197,8 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-filter { display: flex; align-items: center; gap: 4px; }
 .owner-pick { padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; line-height: 0; }
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
-.owner-filter .clear { padding: 0 8px; font-size: 12px; }
+.board-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.board-filters .clear { padding: 2px 8px; font-size: 12px; }
 .sync-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
 .settings { max-width: 760px; }
 .settings section { margin-top: 20px; }

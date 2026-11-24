@@ -227,6 +227,46 @@ export function searchText(t: Ticket): string {
   return text;
 }
 
+// searchWords is a search as the lowercased words a ticket must all have, in any
+// order, as the board and the List search.
+export function searchWords(q: string): string[] {
+  return q.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+// matchesSearch says whether t has every one of words in its searchable text.
+export function matchesSearch(t: Ticket, words: string[]): boolean {
+  return words.every((w) => searchText(t).includes(w));
+}
+
+// NO_EPIC stands for tickets with no epic in an epic filter.
+export const NO_EPIC = "-";
+
+// matchesEpic says whether t passes an epic filter: "" is any epic, NO_EPIC none.
+export function matchesEpic(t: Ticket, epic: string): boolean {
+  return epic === NO_EPIC ? !t.epic : !epic || t.epic === epic;
+}
+
+// epicChoices are an epic filter's choices, as [value, label]: any, none, then
+// each epic the tickets have.
+export function epicChoices(tickets: Ticket[]): [string, string][] {
+  return [["", "Any epic"], [NO_EPIC, "No epic"], ...uniq(tickets.map((t) => t.epic)).map((e): [string, string] => [e, e])];
+}
+
+// SHARED_FILTERS are the filters the board and the List both have, with the
+// same names in their URLs, so going from one to the other keeps them. The
+// owner isn't one: the board picks several, the List one.
+export const SHARED_FILTERS = ["q", "epic"] as const;
+
+// sharedFilters is the part of a URL's query a view passes on to the other.
+export function sharedFilters(query: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of SHARED_FILTERS) {
+    const v = query[k];
+    if (typeof v === "string" && v) out[k] = v;
+  }
+  return out;
+}
+
 // fieldValue shows a frontmatter value: "—" for none, a list of plain values
 // as its items, and other structured values as JSON.
 export function fieldValue(v: unknown): string {
