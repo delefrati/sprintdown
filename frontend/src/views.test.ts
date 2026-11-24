@@ -596,6 +596,72 @@ describe("moves", () => {
     expect(columnTitles(wrapper)[2]).toBe("done3 · 6 pts: SPD-2 SPD-1 SPD-5");
   });
 
+  describe("a column shorter than the others", () => {
+    let sheet: HTMLStyleElement;
+    beforeEach(() => {
+      sheet = document.createElement("style");
+      sheet.textContent = styles;
+      document.head.append(sheet);
+    });
+    afterEach(() => sheet.remove());
+
+    it("takes a drop below its cards, putting the card last", async () => {
+      vi.mocked(post).mockReturnValue(new Promise(() => {}));
+      const { wrapper } = await show("/board/1");
+      const done = wrapper.findAll(".column")[2]!;
+      layOut(done, ".card");
+      // Far below its one card, level with the bottom of a long column.
+      await drag(wrapper, "SPD-1", done, 900);
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/place", {
+        from: { status: "todo", sprint: "1", rank: null }, to: { status: "done", sprint: "1" },
+        list: "column", after: "SPD-2", before: null,
+      });
+      expect(columnTitles(wrapper)[2]).toBe("done2 · 5 pts: SPD-2 SPD-1");
+    });
+
+    it("is as tall as the longest, with its header kept in view", async () => {
+      const { wrapper } = await show("/board/1", document.body);
+      const columns = wrapper.find(".columns").element;
+      expect(getComputedStyle(columns).alignItems).toBe("stretch");
+      expect(getComputedStyle(columns).overflow).toBe("auto");
+      const h2 = wrapper.find(".column h2").element;
+      expect(getComputedStyle(h2).position).toBe("sticky");
+      expect(getComputedStyle(h2).top).toBe("0px");
+    });
+
+    it("scrolls in a box sized to the window, and not on paper", async () => {
+      const { wrapper } = await show("/board/1", document.body);
+      const columns = wrapper.find(".columns").element as HTMLElement;
+      expect(columns.style.getPropertyValue("--fit-height")).toMatch(/^\d+px$/);
+      const print = styles.slice(styles.indexOf("@media print"));
+      expect(print).toContain(".columns { max-height: none; overflow: visible; }");
+    });
+
+    it("scrolls the box while a card is held near its bottom edge, until the drag ends", async () => {
+      const frames: FrameRequestCallback[] = [];
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => frames.push(f));
+      const { wrapper } = await show("/board/1", document.body);
+      const columns = wrapper.find(".columns").element as HTMLElement;
+      vi.spyOn(columns, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 700, left: 0, right: 1000 } as DOMRect);
+      const scrollBy = vi.spyOn(columns, "scrollBy").mockImplementation(() => {});
+      await card(wrapper, "SPD-1").trigger("dragstart");
+      document.dispatchEvent(Object.assign(new Event("dragover"), { clientX: 500, clientY: 699 }));
+      frames.shift()!(0);
+      expect(scrollBy).toHaveBeenLastCalledWith(0, expect.any(Number));
+      expect(scrollBy.mock.lastCall![1]).toBeGreaterThan(0);
+
+      document.dispatchEvent(Object.assign(new Event("dragover"), { clientX: 500, clientY: 400 }));
+      scrollBy.mockClear();
+      frames.shift()!(0);
+      expect(scrollBy, "in the middle").not.toHaveBeenCalled();
+
+      dragging.value = null;
+      document.dispatchEvent(new Event("dragend"));
+      frames.splice(0).forEach((f) => f(0));
+      expect(frames, "no frame after the drag").toHaveLength(0);
+    });
+  });
+
   it("shows why a move failed on the board, until it's dismissed", async () => {
     vi.mocked(post).mockResolvedValue(answer(409, { error: 'SPD-1 changed: its status is "in-progress" now, not "todo"' }));
     vi.mocked(api).mockResolvedValue(answer(200, boardWith("SPD-1", { status: "in-progress" })));

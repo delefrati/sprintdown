@@ -116,19 +116,25 @@ select, input, button {
 input[type=search] { min-width: 240px; }
 button { cursor: pointer; }
 
+/* The columns scroll in a box that fills the window (boardScroll.ts sets
+   --fit-height), each as tall as the longest, so a drop anywhere down a short
+   column lands in it, and its header sticks to the box's top. */
 .columns {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(200px, 1fr);
   gap: 12px;
-  overflow-x: auto;
-  align-items: start;
+  overflow: auto;
+  max-height: var(--fit-height, none);
+  align-items: stretch;
 }
-.column { background: var(--pill); border-radius: 8px; padding: 8px; min-height: 120px; }
+.column { background: var(--pill); border-radius: 8px; padding: 0 8px 8px; min-height: 120px; }
 .column.other { outline: 2px dashed var(--warn-line); }
 .column h2 {
+  position: sticky; top: 0; z-index: 1;
   display: flex; justify-content: space-between; align-items: baseline;
-  margin: 2px 4px 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+  margin: 0 -4px 8px; padding: 10px 8px 4px; background: var(--pill); border-radius: 8px 8px 0 0;
+  font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
 }
 .count { font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
 .empty { color: var(--muted); text-align: center; margin: 16px 0; }
@@ -408,6 +414,7 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
   #ticket-panel-body { display: block !important; }
   /* Nothing scrolls on paper, so nothing is cut at a scroll box's edge. */
   .markdown pre { overflow: visible; white-space: pre-wrap; }
+  .columns { max-height: none; overflow: visible; }
   .markdown table { display: table; overflow: visible; }
   /* Long bodies break between blocks, not inside a line, a code block, a
      table row or a picture, and a heading stays with what follows it. */

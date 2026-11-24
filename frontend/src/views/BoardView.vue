@@ -9,6 +9,7 @@ import SelectionMenu from "../components/SelectionMenu.vue";
 import SprintActions from "../components/SprintActions.vue";
 import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
+import { useBoardScroll } from "../boardScroll";
 import { useSelection } from "../selection";
 import { inOrder, loadedBoard as b, names, sortedTickets } from "../store";
 import type { Ticket } from "../types";
@@ -97,6 +98,10 @@ const columns = computed(() => {
 
 useSelection(() => columns.value.map((c) => c.tickets));
 
+// box is the columns' scroll box, sized to the window (see boardScroll.ts).
+const box = ref<HTMLElement | null>(null);
+useBoardScroll(box);
+
 // over is the drop target under a drag, to highlight it, and line where in its
 // list the drop would land.
 const over = ref("");
@@ -169,7 +174,7 @@ function drop(e: DragEvent, target: Target | null, list: Ticket[]) {
   </div>
   <SprintStrip v-if="!closed" :except="sprint" />
   <MoveNotices />
-  <div class="columns">
+  <div ref="box" class="columns">
     <section v-for="c in columns" :key="c.key" class="column" :class="{ other: c.key === 'other', over: over === c.key }"
       @dragover="dragOver($event, c.target, c.tickets)" @dragleave="dragLeave($event, c.target)" @drop="drop($event, c.target, c.tickets)">
       <h2>
