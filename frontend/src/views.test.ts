@@ -76,6 +76,26 @@ function ranked(ranks: Record<string, number>) {
   return { ...b, tickets: b.tickets.map((t) => (t.id in ranks ? { ...t, rank: ranks[t.id] } : t)) };
 }
 
+// panel opens the Filter panel, if it's closed, and gives it.
+async function panel(wrapper: VueWrapper) {
+  if (!wrapper.find(".filter-panel").exists()) await wrapper.find(".filter-button").trigger("click");
+  return wrapper.find(".filter-panel");
+}
+
+// choices are the labels of a filter's checkboxes, with a * on those checked.
+async function choices(wrapper: VueWrapper, key: string) {
+  return (await panel(wrapper)).findAll(`fieldset.filter-${key} label`)
+    .map((l) => l.text() + ((l.find("input").element as HTMLInputElement).checked ? "*" : ""));
+}
+
+// check clicks the checkbox of a filter's value in the panel.
+async function check(wrapper: VueWrapper, key: string, value: string) {
+  await (await panel(wrapper)).find(`fieldset.filter-${key} input[value="${value}"]`).trigger("change");
+  await flushPromises();
+}
+
+const chips = (wrapper: VueWrapper) => wrapper.findAll(".chip").map((c) => c.text().replace(/×$/, ""));
+
 const columnTitles = (wrapper: VueWrapper) =>
   wrapper.findAll(".column").map((c) => c.find("h2").text() + ": " + c.findAll(".card-id").map((x) => x.text()).join(" "));
 
@@ -268,7 +288,8 @@ describe("cancelled tickets", () => {
     const rows = (w: VueWrapper) => w.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text());
     let { wrapper } = await show("/backlog?sprint=all");
     expect(rows(wrapper)).toEqual(["SPD-2", "SPD-3", "SPD-10", "SPD-4"]);
-    expect(wrapper.find('select[name="status"] option').text()).toBe("Not cancelled");
+    expect(wrapper.find("fieldset.filter-status legend").exists(), "the panel is closed").toBe(false);
+    expect(await choices(wrapper, "status")).not.toContainEqual(expect.stringContaining("*"));
     ({ wrapper } = await show("/backlog?sprint=all&status=cancelled"));
     expect(rows(wrapper)).toEqual(["SPD-1"]);
     expect(wrapper.find("tbody .status").classes()).toContain("cancelled");
@@ -276,7 +297,7 @@ describe("cancelled tickets", () => {
 
   it("offers their status in the backlog's filter before any ticket has it", async () => {
     const { wrapper } = await show("/backlog");
-    expect(wrapper.find('select[name="status"]').findAll("option").map((o) => o.text())).toContain("cancelled");
+    expect(await choices(wrapper, "status")).toContain("cancelled");
   });
 
   it("can't be dragged in the backlog", async () => {
@@ -824,7 +845,7 @@ describe("backlog", () => {
     const { wrapper } = await show("/backlog?sprint=all&owner=ana&epic=gone");
     expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text())).toEqual(["SPD-1"]);
     expect(wrapper.find("tbody.rows tr:not(.no-tickets) td:last-child").text()).toBe("SPD-2");
-    expect((wrapper.find('select[name="epic"]').element as HTMLSelectElement).value).toBe("");
+    expect(chips(wrapper)).toEqual(["Owner: @ana"]);
     expect(wrapper.find(".summary").text()).toBe("1 of 5 tickets · 2 points");
   });
 
@@ -846,7 +867,7 @@ describe("backlog", () => {
     expect(router.currentRoute.value.query).toEqual({ scope: "backlog", q: "saved FILTERS" });
     expect(wrapper.find("tbody.rows").text()).toBe("No tickets match these filters");
 
-    await wrapper.find("button").trigger("click");
+    await wrapper.find(".toolbar .clear").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/list");
     expect(wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text())).toEqual(["SPD-1", "SPD-2", "SPD-3", "SPD-10", "SPD-4"]);
@@ -1344,7 +1365,7 @@ describe("the List", () => {
       const { wrapper } = await show("/backlog?owner=ana");
       expect(names(wrapper)).toEqual(["Backlog"]);
       expect(ids(wrapper)).toEqual([["SPD-6"]]);
-      expect((wrapper.find('select[name="owner"]').element as HTMLSelectElement).value).toBe("ana");
+      expect(chips(wrapper)).toEqual(["Owner: @ana"]);
     });
   });
 });
@@ -1379,7 +1400,8 @@ describe("epic tickets", () => {
       expect(wrapper.find(".section-totals").text()).not.toContain("21");
       expect(wrapper.find(".summary").text()).toMatch(/ of 5 tickets/);
       for (const [name, value] of [["owner", "zed"], ["epic", "elsewhere"], ["status", "secret"]] as const) {
-        expect(wrapper.find(`select[name="${name}"]`).findAll("option").map((o) => o.attributes("value"))).not.toContain(value);
+        const offered = (await panel(wrapper)).findAll(`fieldset.filter-${name} input`).map((i) => i.attributes("value"));
+        expect(offered, name).not.toContain(value);
       }
     });
 
@@ -2415,8 +2437,7 @@ describe("owners' names", () => {
     board.value = named();
     const { wrapper } = await show("/backlog?sprint=all");
     expect(wrapper.findAll("tbody .who").map((w) => w.text())).toEqual(["AL Ana Lee (@ana)", "B @bo"]);
-    expect(wrapper.find('select[name="owner"]').findAll("option").map((o) => o.text()))
-      .toEqual(["Anyone", "Unassigned", "Ana Lee (@ana)", "@bo"]);
+    expect(await choices(wrapper, "owner")).toEqual(["Unassigned", "Ana Lee (@ana)", "@bo"]);
   });
 
   it("shows the name on the ticket page", async () => {
@@ -2473,12 +2494,13 @@ describe("the board's owner filter", () => {
   });
 });
 
-describe("the board's search and epic filter", () => {
+describe("the filters", () => {
   const ids = (wrapper: VueWrapper) => wrapper.findAll(".card-id").map((c) => c.text());
+  const rows = (wrapper: VueWrapper) => wrapper.findAll("tbody.rows tr:not(.no-tickets)").map((r) => r.find("td").text());
   const navTo = (wrapper: VueWrapper, label: string) =>
     wrapper.findAll("nav a").find((a) => a.text() === label)!.attributes("href");
 
-  it("searches as the List does, counts only the cards shown, and keeps the search in the URL", async () => {
+  it("search the board as the List does, count only the cards shown, and keep the search in the URL", async () => {
     const { wrapper, router } = await show("/board/1");
     await wrapper.find('.board-filters input[type="search"]').setValue("saved FILTERS");
     await flushPromises();
@@ -2489,18 +2511,54 @@ describe("the board's search and epic filter", () => {
     expect(wrapper.findAll(".column")[1]!.text()).toContain("No tickets match these filters");
   });
 
-  it("filters by epic, or by no epic, from a link", async () => {
-    const { wrapper } = await show("/board/1?epic=filters");
-    const select = wrapper.find('.board-filters select[aria-label="Epic"]');
-    expect(select.findAll("option").map((o) => o.text())).toEqual(["Any epic", "No epic", "filters"]);
-    expect((select.element as HTMLSelectElement).value).toBe("filters");
-    expect(ids(wrapper)).toEqual(["SPD-1"]);
-    await select.setValue("-");
+  it("open a panel from the Filter button, which counts the values checked, and close on Escape or a click outside", async () => {
+    const { wrapper } = await show("/board/1", document.body);
+    expect(wrapper.find(".filter-button").text()).toBe("Filter");
+    expect(wrapper.find(".filter-panel").exists()).toBe(false);
+    expect(await choices(wrapper, "owner")).toEqual(["@ana", "Unassigned"]);
+    expect(await choices(wrapper, "epic")).toEqual(["No epic", "filters"]);
+    expect(wrapper.find("fieldset.filter-status").exists(), "the board's columns are its statuses").toBe(false);
+    await check(wrapper, "epic", "filters");
+    await check(wrapper, "owner", "-");
+    expect(wrapper.find(".filter-button").text()).toBe("Filter · 2");
+    expect(wrapper.find(".filter-panel").exists(), "it stays open while checking").toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await flushPromises();
-    expect(ids(wrapper).sort()).toEqual(["SPD-10", "SPD-2", "SPD-3 · blocked"]);
+    expect(wrapper.find(".filter-panel").exists()).toBe(false);
+    await panel(wrapper);
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await flushPromises();
+    expect(wrapper.find(".filter-panel").exists()).toBe(false);
   });
 
-  it("shows a card only when it passes every filter, and Clear clears them all", async () => {
+  it("show the tickets with any of the values checked, and a chip for each, with a × that takes it out", async () => {
+    const { wrapper, router } = await show("/board/1");
+    await check(wrapper, "epic", "filters");
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?epic=filters");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    await check(wrapper, "epic", "-");
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?epic=filters&epic=-");
+    expect(ids(wrapper)).toHaveLength(4);
+    await check(wrapper, "owner", "ana");
+    expect(chips(wrapper)).toEqual(["Owner: @ana", "Epic: No epic", "Epic: filters"]);
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    await wrapper.findAll(".chip-remove")[0]!.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query.owner).toBeUndefined();
+    expect(chips(wrapper)).toEqual(["Epic: No epic", "Epic: filters"]);
+  });
+
+  it("pick the same owners with the avatars as with the panel", async () => {
+    const { wrapper, router } = await show("/board/1");
+    await wrapper.find('.owner-pick[aria-label="@ana"]').trigger("click");
+    await flushPromises();
+    expect(await choices(wrapper, "owner")).toEqual(["@ana*", "Unassigned"]);
+    await check(wrapper, "owner", "-");
+    expect(router.currentRoute.value.query.owner).toBe("ana,-");
+    expect(wrapper.find('.owner-pick[aria-label="Unassigned"]').classes()).toContain("on");
+  });
+
+  it("show a card only when it passes every filter, and Clear clears them all", async () => {
     const { wrapper, router } = await show("/board/1?owner=-&epic=filters&q=x");
     expect(ids(wrapper)).toEqual([]);
     await wrapper.find(".board-filters .clear").trigger("click");
@@ -2512,30 +2570,61 @@ describe("the board's search and epic filter", () => {
     expect(wrapper.findAll(".column")[1]!.text()).not.toContain("match");
   });
 
-  it("keeps the filters when the sprint changes, with the epic still a choice", async () => {
+  it("stay when the sprint changes, with the values picked still choices", async () => {
     const { wrapper, router } = await show("/board/1?epic=filters&q=saved");
     await wrapper.find('select[aria-label="Sprint"]').setValue("backlog");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/board/backlog?epic=filters&q=saved");
-    const options = wrapper.find('.board-filters select[aria-label="Epic"]').findAll("option").map((o) => o.text());
-    expect(options).toContain("filters");
+    expect(await choices(wrapper, "epic")).toContain("filters*");
+    expect(chips(wrapper)).toEqual(["Epic: filters"]);
   });
 
-  it("keeps the search and the epic going to the List and back, but not the owner", async () => {
-    const { wrapper, router } = await show("/board/1?owner=ana&epic=filters&q=saved");
-    expect(navTo(wrapper, "List")).toBe("/list?q=saved&epic=filters");
+  it("keep an epic with a comma whole", async () => {
+    board.value = boardWith("SPD-1", { epic: "a, b" });
+    const { wrapper, router } = await show("/board/1");
+    await check(wrapper, "epic", "a, b");
+    expect(router.currentRoute.value.query.epic).toBe("a, b");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+  });
+
+  it("pick several statuses and owners on the List, and keep them in the URL", async () => {
+    const { wrapper, router } = await show("/list?scope=all");
+    expect(await choices(wrapper, "status")).toEqual(["blocked", "cancelled", "done", "in-progress", "todo"]);
+    expect(wrapper.find("fieldset.filter-status legend").text()).toBe("Status · none checked: all but cancelled");
+    await check(wrapper, "status", "done");
+    await check(wrapper, "status", "blocked");
+    expect(router.currentRoute.value.fullPath).toBe("/list?scope=all&status=done&status=blocked");
+    expect(rows(wrapper)).toEqual(["SPD-2", "SPD-3"]);
+    await check(wrapper, "owner", "ana");
+    await check(wrapper, "owner", "bo");
+    expect(router.currentRoute.value.query.owner).toBe("ana,bo");
+    expect(rows(wrapper)).toEqual([]);
+    await check(wrapper, "status", "todo");
+    expect(rows(wrapper)).toEqual(["SPD-1", "SPD-4"]);
+    expect(wrapper.find(".filter-button").text()).toBe("Filter · 5");
+  });
+
+  it("open a List link made before, with one value each, the same as it did", async () => {
+    const { wrapper } = await show("/list?scope=all&status=todo&owner=ana&epic=filters");
+    expect(rows(wrapper)).toEqual(["SPD-1"]);
+    expect(chips(wrapper)).toEqual(["Status: todo", "Owner: @ana", "Epic: filters"]);
+  });
+
+  it("keep the search, the owners and the epics going to the List and back, but not the statuses", async () => {
+    const { wrapper, router } = await show("/board/1?owner=ana,-&epic=filters&epic=-&q=saved");
+    expect(navTo(wrapper, "List")).toBe("/list?q=saved&owner=ana%2C-&epic=filters&epic=-");
     expect(navTo(wrapper, "Charts")).not.toContain("?");
-    await router.push("/list?q=saved&epic=filters");
+    await router.push("/list?q=saved&owner=ana%2C-&epic=filters&epic=-&status=todo");
     await flushPromises();
-    expect(wrapper.findAll(".tickets .row-id, .tickets td:first-child").map((c) => c.text())).toContain("SPD-1");
-    expect((wrapper.find('select[name="epic"]').element as HTMLSelectElement).value).toBe("filters");
+    expect(rows(wrapper)).toEqual(["SPD-1"]);
+    expect(chips(wrapper)).toEqual(["Status: todo", "Owner: Unassigned", "Owner: @ana", "Epic: No epic", "Epic: filters"]);
     expect((wrapper.find('input[name="q"]').element as HTMLInputElement).value).toBe("saved");
-    expect(navTo(wrapper, "Board")).toBe("/board?q=saved&epic=filters");
+    expect(navTo(wrapper, "Board")).toBe("/board?q=saved&owner=ana%2C-&epic=filters&epic=-");
   });
 
-  it("passes nothing on with no search or epic, or from another page", async () => {
-    let { wrapper } = await show("/board/1?owner=ana");
-    expect(navTo(wrapper, "List")).toBe("/list");
+  it("pass nothing on with no filter, or from another page", async () => {
+    let { wrapper } = await show("/list?status=done");
+    expect(navTo(wrapper, "Board")).toBe("/board");
     vi.mocked(api).mockResolvedValue(answer(200, ticketPage({ id: "SPD-1" })));
     ({ wrapper } = await show("/ticket/SPD-1?q=saved"));
     expect(navTo(wrapper, "List")).toBe("/list");

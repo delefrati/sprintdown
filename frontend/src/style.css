@@ -199,6 +199,20 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .owner-pick.on { border-color: var(--accent, #3b5bb5); }
 .board-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .board-filters .clear { padding: 2px 8px; font-size: 12px; }
+.filter-control { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.filter-button.on { border-color: var(--accent); color: var(--accent); }
+.filter-panel {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
+  display: flex; flex-wrap: wrap; gap: 12px; max-width: min(640px, calc(100vw - 40px));
+  max-height: 60vh; overflow: auto; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
+}
+.filter-panel fieldset { margin: 0; padding: 0; border: 0; min-width: 140px; }
+.filter-panel legend { padding: 0 0 4px; font-weight: 600; font-size: 13px; }
+.filter-panel label { display: flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 12px; background: var(--pill); font-size: 12px; }
+.chip-remove { padding: 0 6px; border: 0; background: none; color: var(--muted); line-height: 1.4; }
+.chip-remove:hover { color: var(--text); }
 .sync-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
 .settings { max-width: 760px; }
 .settings section { margin-top: 20px; }
@@ -410,7 +424,8 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
   /* What's for working on the page, not its content. */
   header, #banners, main .banner, .notices, .print-button, .module-actions,
   .field-editor select, .field-editor .edit, .field-editor .edit-locked, .body-editor > .edit,
-  .ticket-tabs, #ticket-panel-history, .toolbar select, .toolbar .pager { display: none !important; }
+  .ticket-tabs, #ticket-panel-history, .toolbar select, .toolbar .pager,
+  .filter-button, .filter-panel, .chip-remove { display: none !important; }
   /* The body prints even with the History tab open. */
   #ticket-panel-body { display: block !important; }
   /* Nothing scrolls on paper, so nothing is cut at a scroll box's edge. */

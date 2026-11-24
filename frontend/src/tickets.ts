@@ -241,30 +241,10 @@ export function matchesSearch(t: Ticket, words: string[]): boolean {
 // NO_EPIC stands for tickets with no epic in an epic filter.
 export const NO_EPIC = "-";
 
-// matchesEpic says whether t passes an epic filter: "" is any epic, NO_EPIC none.
-export function matchesEpic(t: Ticket, epic: string): boolean {
-  return epic === NO_EPIC ? !t.epic : !epic || t.epic === epic;
-}
-
-// epicChoices are an epic filter's choices, as [value, label]: any, none, then
-// each epic the tickets have.
+// epicChoices are an epic filter's choices, as [value, label]: none, then each
+// epic the tickets have.
 export function epicChoices(tickets: Ticket[]): [string, string][] {
-  return [["", "Any epic"], [NO_EPIC, "No epic"], ...uniq(tickets.map((t) => t.epic)).map((e): [string, string] => [e, e])];
-}
-
-// SHARED_FILTERS are the filters the board and the List both have, with the
-// same names in their URLs, so going from one to the other keeps them. The
-// owner isn't one: the board picks several, the List one.
-export const SHARED_FILTERS = ["q", "epic"] as const;
-
-// sharedFilters is the part of a URL's query a view passes on to the other.
-export function sharedFilters(query: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const k of SHARED_FILTERS) {
-    const v = query[k];
-    if (typeof v === "string" && v) out[k] = v;
-  }
-  return out;
+  return [[NO_EPIC, "No epic"], ...uniq(tickets.map((t) => t.epic)).map((e): [string, string] => [e, e])];
 }
 
 // fieldValue shows a frontmatter value: "—" for none, a list of plain values

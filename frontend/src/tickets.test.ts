@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byID, epicChoices, fieldValue, localText, matchesEpic, matchesSearch, NO_EPIC, ownerName, ownerSuggestions, ownerText, points, searchWords, sharedFilters, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
+import { byID, epicChoices, fieldValue, localText, matchesSearch, ownerName, ownerSuggestions, ownerText, points, searchWords, sprintLabel, ticketsByID, timeAgo, uniq, waitingOn } from "./tickets";
 import { ticket, testBoard } from "./testdata";
 
 describe("ownerText", () => {
@@ -147,18 +147,7 @@ describe("the shared filters", () => {
     expect(matchesSearch(t, [])).toBe(true);
   });
 
-  it("matches any epic, no epic, or one epic", () => {
-    expect([matchesEpic(t, ""), matchesEpic(bare, "")]).toEqual([true, true]);
-    expect([matchesEpic(t, NO_EPIC), matchesEpic(bare, NO_EPIC)]).toEqual([false, true]);
-    expect([matchesEpic(t, "views"), matchesEpic(bare, "views")]).toEqual([true, false]);
-  });
-
-  it("offers any, none, then each epic once", () => {
-    expect(epicChoices([t, bare, { ...t, id: "SPD-9" }])).toEqual([["", "Any epic"], ["-", "No epic"], ["views", "views"]]);
-  });
-
-  it("passes on only a search and an epic that are set", () => {
-    expect(sharedFilters({ q: "saved", epic: "views", owner: "ana", scope: "all" })).toEqual({ q: "saved", epic: "views" });
-    expect(sharedFilters({ q: "", epic: ["a", "b"] })).toEqual({});
+  it("offers no epic, then each epic once", () => {
+    expect(epicChoices([t, bare, { ...t, id: "SPD-9" }])).toEqual([["-", "No epic"], ["views", "views"]]);
   });
 });

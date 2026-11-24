@@ -12,81 +12,101 @@ import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import EpicPill from "../components/EpicPill.vue";
 import ExportDialog from "../components/ExportDialog.vue";
-import { epicChoices, inNoList, isCancelled, isClosedSprint, isEpic, matchesEpic, matchesSearch, ownerText, pointCount, points, searchWords, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
+import { epicChoices, inNoList, isCancelled, isClosedSprint, isEpic, matchesSearch, ownerText, pointCount, points, searchWords, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
+import { passes, pickCount, readAll, toggled, UNASSIGNED, withPicks, type PickKey, type Picks } from "../filters";
+import FilterControl, { type Group } from "../components/FilterControl.vue";
 
 const route = useRoute();
 const router = useRouter();
 
 // The filters live in the URL's query, so a reload or a shared link keeps them.
-// The scope is what to look at: a preset, one sprint, or the backlog.
-const DEFAULTS = { scope: "open", status: "", owner: "", epic: "", q: "" };
-type Filter = keyof typeof DEFAULTS;
-type Select = Exclude<Filter, "q">;
-const SELECTS: [Select, string][] = [["scope", "Scope"], ["status", "Status"], ["owner", "Owner"], ["epic", "Epic"]];
+// The scope is what to look at: a preset, one sprint, or the backlog. The
+// statuses, owners and epics picked are in the Filter panel (see filters.ts).
+const DEFAULTS = { scope: "open", q: "" };
+type Field = keyof typeof DEFAULTS;
 const HEADERS = ["ID", "Title", "Status", "Owner", "Points", "Epic", "Depends on"];
 const PRESETS = new Set(["open", "all"]);
 
-function fromURL(k: Filter): string {
+function fromURL(k: Field): string {
   const v = route.query[k];
   const first = Array.isArray(v) ? v[0] : v;
   if (first === undefined) return DEFAULTS[k];
-  return first ?? ""; // a key with no value, as in ?status
+  return first ?? ""; // a key with no value, as in ?q
 }
 
 // work is every ticket but the epics, which aren't work in a sprint.
 const work = computed(() => b.value.tickets.filter((t) => !isEpic(t)));
 
-const options = computed((): Record<Select, [string, string][]> => {
-  const ts = work.value;
+// scopes are the scope's choices: the presets, then the board's.
+const scopes = computed((): [string, string][] => {
   // A sprint the sprints file doesn't have is a choice while its tickets are there.
   const scope = fromURL("scope");
-  const shown = ts.some((t) => t.sprint === scope) ? scope : "backlog";
-  return {
-    scope: [["open", "Open"], ["all", "All"], ...sprintChoices(b.value, shown)],
-    status: [["", b.value.cancelled_statuses.length ? "Not cancelled" : "Any status"],
-      ...uniq([...b.value.statuses, ...b.value.cancelled_statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s])],
-    owner: [["", "Anyone"], ["-", "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o, names.value)])],
-    epic: epicChoices(ts),
-  };
+  const shown = work.value.some((t) => t.sprint === scope) ? scope : "backlog";
+  return [["open", "Open"], ["all", "All"], ...sprintChoices(b.value, shown)];
 });
 
-// f is the filters in effect. A value from the URL that no longer exists
-// falls back to the select's first option.
-const f = computed((): Record<Filter, string> => {
-  const pick = (k: Select) => {
-    const v = fromURL(k);
-    const opts = options.value[k];
-    return opts.some(([o]) => o === v) ? v : opts[0]![0];
-  };
-  return { ...Object.fromEntries(SELECTS.map(([k]) => [k, pick(k)])), q: fromURL("q") } as Record<Filter, string>;
+// groups are the Filter panel's, with every value the tickets have, and every
+// status, so a cancelled one can be picked before any ticket has it.
+const groups = computed((): Group[] => {
+  const ts = work.value;
+  return [
+    {
+      key: "status",
+      options: uniq([...b.value.statuses, ...b.value.cancelled_statuses, ...ts.map((t) => t.status)]).map((s): [string, string] => [s, s]),
+      none: b.value.cancelled_statuses.length ? "all but cancelled" : undefined,
+    },
+    { key: "owner", options: [[UNASSIGNED, "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o, names.value)])] },
+    { key: "epic", options: epicChoices(ts) },
+  ];
 });
 
-// set changes one filter. It replaces the URL rather than adding to the
-// history, so typing a search doesn't make one entry per key.
-function set(k: Filter, v: string) {
-  const next = { ...f.value, [k]: v };
-  const query: LocationQueryRaw = {};
-  for (const key of Object.keys(DEFAULTS) as Filter[]) {
-    if (next[key] !== DEFAULTS[key]) query[key] = next[key];
-  }
+// scope is the scope in effect: one that no longer exists falls back to Open.
+const scope = computed(() => {
+  const v = fromURL("scope");
+  return scopes.value.some(([o]) => o === v) ? v : DEFAULTS.scope;
+});
+const q = computed(() => fromURL("q"));
+
+// picks are the values in the URL that the panel offers. One that no longer
+// exists is left out.
+const picks = computed((): Picks => {
+  const raw = readAll(route.query);
+  const offered = (k: PickKey) => {
+    const have = new Set(groups.value.find((g) => g.key === k)!.options.map(([v]) => v));
+    return raw[k].filter((v) => have.has(v));
+  };
+  return { status: offered("status"), owner: offered("owner"), epic: offered("epic") };
+});
+
+// go writes the filters to the URL. It replaces the URL rather than adding to
+// the history, so typing a search doesn't make one entry per key.
+function go(next: { scope?: string; q?: string; picks?: Picks }) {
+  const sc = next.scope ?? scope.value, text = next.q ?? q.value, p = next.picks ?? picks.value;
+  let query: LocationQueryRaw = {};
+  if (sc !== DEFAULTS.scope) query.scope = sc;
+  for (const k of ["status", "owner", "epic"] as const) query = withPicks(query, k, p[k]);
+  if (text) query.q = text;
+  for (const k of Object.keys(query)) if (query[k] === undefined) delete query[k];
   router.replace({ path: "/list", query });
+}
+
+function togglePick(key: PickKey, v: string) {
+  go({ picks: { ...picks.value, [key]: toggled(picks.value[key], v) } });
 }
 
 function value(e: Event): string {
   return (e.target as HTMLInputElement | HTMLSelectElement).value;
 }
 
+// Cancelled tickets only show when their status is picked.
 function matches(t: Ticket, words: string[]): boolean {
-  const { status, owner, epic } = f.value;
   if (isEpic(t)) return false;
-  // Cancelled tickets only show when their status is picked.
-  if (status ? t.status !== status : isCancelled(b.value, t.status)) return false;
-  if (owner === "-" ? t.owner : owner && t.owner !== owner) return false;
-  return matchesEpic(t, epic) && matchesSearch(t, words);
+  if (!picks.value.status.length && isCancelled(b.value, t.status)) return false;
+  return passes(t, picks.value) && matchesSearch(t, words);
 }
 
 const filtered = computed(() => {
-  const words = searchWords(f.value.q);
+  const words = searchWords(q.value);
   return sortedTickets.value.filter((t) => matches(t, words));
 });
 
@@ -104,10 +124,10 @@ interface Section {
 // keys are the scope's sections: the sprints in the file's order, then any sprint
 // a ticket has that the file doesn't, so it doesn't vanish, then the backlog.
 const keys = computed(() => {
-  const { scope } = f.value;
-  if (!PRESETS.has(scope)) return [scope];
+  const sc = scope.value;
+  if (!PRESETS.has(sc)) return [sc];
   const known = new Set(b.value.sprints.map((s) => String(s.number)));
-  const sprints = b.value.sprints.filter((s) => scope === "all" || s.state !== "closed").map((s) => String(s.number));
+  const sprints = b.value.sprints.filter((s) => sc === "all" || s.state !== "closed").map((s) => String(s.number));
   const others = [...new Set(filtered.value.map((t) => t.sprint))].filter((v) => !known.has(v) && v !== "backlog");
   return [...sprints, ...others, "backlog"];
 });
@@ -127,11 +147,11 @@ const results = computed(() => sections.value.flatMap((s) => s.rows));
 // scope, such as shop-sprint-4.csv.
 const exporting = ref(false);
 const exportName = computed(() => {
-  const { scope } = f.value;
-  const what = /^\d+$/.test(scope) ? `sprint-${scope}` : scope;
+  const sc = scope.value;
+  const what = /^\d+$/.test(sc) ? `sprint-${sc}` : sc;
   return `${b.value.name || "tickets"}-${what}`.replace(/[^\w.-]+/g, "-") + ".csv";
 });
-const filtering = computed(() => !!(f.value.status || f.value.owner || f.value.epic || f.value.q));
+const filtering = computed(() => !!(pickCount(picks.value) || q.value));
 
 // collapsed are the sections folded away, for as long as the page is open.
 const collapsed = reactive(new Set<string>());
@@ -237,13 +257,13 @@ function dragEnd() {
 <template>
   <div class="toolbar">
     <input type="search" name="q" placeholder="Search ID, title, text…" aria-label="Search"
-      :value="f.q" @input="set('q', value($event))">
-    <select v-for="[k, label] in SELECTS" :key="k" :name="k" :aria-label="label"
-      :value="f[k]" @change="set(k, value($event))">
-      <option v-for="[v, text] in options[k]" :key="v" :value="v">{{ text }}</option>
+      :value="q" @input="go({ q: value($event) })">
+    <select name="scope" aria-label="Scope" :value="scope" @change="go({ scope: value($event) })">
+      <option v-for="[v, text] in scopes" :key="v" :value="v">{{ text }}</option>
     </select>
+    <FilterControl :groups="groups" :picks="picks" @toggle="togglePick" />
     <!-- The plain list URL brings back the defaults. -->
-    <button type="button" @click="router.push('/list')">Clear</button>
+    <button type="button" class="clear" @click="router.push('/list')">Clear</button>
     <button type="button" class="export" :disabled="!results.length" @click="exporting = true">Export CSV…</button>
   </div>
   <SprintStrip />
