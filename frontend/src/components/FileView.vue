@@ -55,11 +55,11 @@ onUnmounted(() => {
 <template>
   <div class="dialog-back file-view" @click.self="hide">
     <section class="dialog" role="dialog" aria-modal="true" :aria-label="file.name">
-      <header>
+      <div class="file-head">
         <h2>{{ file.name }}</h2>
         <button type="button" class="download" @click="download">Download</button>
         <button ref="close" type="button" class="close" @click="hide">Close</button>
-      </header>
+      </div>
       <p v-if="error" class="banner error">{{ error }}</p>
       <!-- Rendered by the server from markdown, with raw HTML left out. -->
       <div class="markdown" @click="onClick" v-html="file.html"></div>
