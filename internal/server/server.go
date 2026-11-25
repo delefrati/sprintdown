@@ -342,6 +342,7 @@ func (s *Server) Handler(addr string) http.Handler {
 		})
 		mux.HandleFunc("GET /", http.NotFound)
 	}
+	mux.HandleFunc("GET /files/{path...}", handleFilePage)
 	mux.HandleFunc("GET /api/board", s.handleBoard)
 	mux.HandleFunc("GET /api/tickets/{id}", s.handleTicket)
 	mux.HandleFunc("GET /api/history", s.handleHistory)

@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -138,5 +140,44 @@ func TestRendersAMarkdownFileTheCloneHasntPushed(t *testing.T) {
 	e.user.WriteFile("tickets/"+changed, "changed since\n")
 	if code, body := rendered(t, e.ts.URL, changed); code != 404 {
 		t.Errorf("status %d, want a 404: %s", code, body)
+	}
+}
+
+// unfollowed gets url without following a redirect, and with no token, as a
+// browser opening it on its own would.
+func unfollowed(t *testing.T, url string) (*http.Response, []byte) {
+	t.Helper()
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, body
+}
+
+func TestAFilesOwnAddressLeadsToItsPage(t *testing.T) {
+	rel := keptAt(notes, "notes.md")
+	_, url := filesRepo(t, map[string]string{rel: notes})
+	res, body := unfollowed(t, url+"/"+rel)
+	if res.StatusCode != 302 || res.Header.Get("Location") != "/#/file/"+rel {
+		t.Errorf("status %d, Location %q: %s", res.StatusCode, res.Header.Get("Location"), body)
+	}
+	if strings.Contains(string(body), "Notes") {
+		t.Errorf("the redirect sends the file: %s", body)
+	}
+	// A file that isn't there has a page too, which says so.
+	gone := keptAt("gone", "gone.md")
+	if res, _ := unfollowed(t, url+"/"+gone); res.StatusCode != 302 || res.Header.Get("Location") != "/#/file/"+gone {
+		t.Errorf("a missing file: status %d, Location %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	for _, p := range []string{"files/3f9a1c2b7d4e", "files/3f9a1c2b7d4e/a/b.md", "files/nothex000000/x.md", "files/3f9a1c2b7d4e/%2E%2E", "other/3f9a1c2b7d4e/x.md"} {
+		if res, body := unfollowed(t, url+"/"+p); res.StatusCode != 404 {
+			t.Errorf("%s: status %d, Location %q: %s", p, res.StatusCode, res.Header.Get("Location"), body)
+		}
 	}
 }

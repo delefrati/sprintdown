@@ -4612,6 +4612,105 @@ describe("selecting several cards", () => {
   });
 });
 
+describe("a file's own page", () => {
+  const notes = "files/5c0ffee12345/notes.md";
+  const shot = "files/3f9a1c2b7d4e/shot.png";
+  const log = "files/9b04e7c1aa52/build.log";
+
+  // serve answers like the server: notes.md rendered, the image, the log as a
+  // download, and a 404 for any other file.
+  function serve() {
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path === "/api/board" ? answer(304)
+        : path === "/api/files/" + notes + "/rendered" ? answer(200, { html: `<h1>Notes</h1><p><a href="other.md">next to it</a></p>` })
+          : path === "/api/files/" + notes ? new Response("# Notes\n", { headers: { "Content-Type": "application/octet-stream" } })
+            : path === "/api/files/" + shot ? new Response("png", { headers: { "Content-Type": "image/png" } })
+              : path === "/api/files/" + log ? new Response("line 1\n", { headers: { "Content-Type": "application/octet-stream" } })
+                : path.startsWith("/api/files/") ? answer(404, { error: "no file" })
+                  : answer(200, ticketPage({
+                    id: "SPD-1",
+                    body_html: `<p><a href="${notes}" data-file="${notes}">notes.md</a></p>`,
+                    attachments: [{ path: notes, name: "notes.md", size: 8, image: false, missing: false }],
+                  })));
+  }
+
+  let made: ReturnType<typeof vi.spyOn>, freed: ReturnType<typeof vi.spyOn>;
+  let saved: string[], click: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    let n = 0;
+    made = vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:" + ++n);
+    freed = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    saved = [];
+    click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    serve();
+  });
+  afterEach(() => {
+    made.mockRestore();
+    freed.mockRestore();
+    click.mockRestore();
+  });
+
+  it("shows a markdown file rendered, named after it, and Download saves it", async () => {
+    const { wrapper } = await show("/file/" + notes);
+    await flushPromises();
+    const page = wrapper.find(".file-page");
+    expect(page.find("h1").text()).toBe("notes.md");
+    expect(document.title).toBe("notes.md · sprintdown");
+    expect(page.find(".markdown").html()).toContain("<h1>Notes</h1>");
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+    page.find(".markdown a").element.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true); // a relative link leads nowhere
+    await page.find("button.download").trigger("click");
+    await flushPromises();
+    expect(saved).toEqual(["notes.md"]);
+  });
+
+  it("shows an image", async () => {
+    const { wrapper } = await show("/file/" + shot);
+    await flushPromises();
+    expect(wrapper.find(".file-page img").attributes("src")).toMatch(/^blob:/);
+  });
+
+  it("offers any other file to download, without showing it", async () => {
+    const { wrapper } = await show("/file/" + log);
+    await flushPromises();
+    const page = wrapper.find(".file-page");
+    expect(page.text()).toContain("build.log isn't shown in the page");
+    expect(api).toHaveBeenCalledWith("/api/files/" + log, { method: "HEAD" });
+    expect(api).not.toHaveBeenCalledWith("/api/files/" + log);
+    await page.find("button.download").trigger("click");
+    await flushPromises();
+    expect(saved).toEqual(["build.log"]);
+  });
+
+  it("says a file is missing, with nothing to download", async () => {
+    const gone = "files/0123456789ab/gone.md";
+    const { wrapper } = await show("/file/" + gone);
+    await flushPromises();
+    expect(wrapper.find(".file-page").text()).toContain(`Missing: ${gone} isn't in the repo.`);
+    expect(wrapper.find(".file-page button.download").exists()).toBe(false);
+  });
+
+  it("asks for nothing at a path outside the pattern", async () => {
+    const { wrapper } = await show("/file/files/0123456789ab/../../board");
+    await flushPromises();
+    expect(wrapper.find(".file-page").text()).toContain("Missing");
+    expect(vi.mocked(api).mock.calls.map(([p]) => p).filter((p) => p.startsWith("/api/files/"))).toEqual([]);
+  });
+
+  it("is where the body's and the attachments' links point, and a Ctrl+click is the browser's", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await flushPromises();
+    const links = wrapper.findAll("a[data-file]");
+    expect(links.map((a) => a.attributes("href"))).toEqual(["#/file/" + notes, "#/file/" + notes]);
+    const ev = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    links[0]!.element.dispatchEvent(ev);
+    await flushPromises();
+    expect(ev.defaultPrevented).toBe(false);
+    expect(wrapper.find(".file-view").exists()).toBe(false);
+  });
+});
+
 describe("the ticket's attachments", () => {
   const shot = "files/3f9a1c2b7d4e/shot.png";
   const log = "files/9b04e7c1aa52/build.log";

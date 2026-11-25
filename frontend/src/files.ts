@@ -8,6 +8,9 @@
 //   - any other link saves the file when clicked, through a link with
 //     download, and never opens it: a blob: URL has the page's origin, so an
 //     HTML or SVG file opened there could read the token;
+//   - a link points to the file's own page, #/file/<path>, so opened on its own,
+//     such as in a new tab, it shows the file there (see FilePage.vue); a
+//     click with Ctrl, Shift or Cmd is left to the browser for that;
 //   - a link to a markdown file opens it rendered, when showFiles is given
 //     somewhere to open it: the server renders it, as it renders a body, and a
 //     file it won't render, such as a binary named notes.md, is saved instead;
@@ -26,6 +29,27 @@ export interface BlobURLs {
 // fileURL is the API path that serves the file at rel in the tickets dir.
 export function fileURL(rel: string): string {
   return "/api/files/" + rel.split("/").map(encodeURIComponent).join("/");
+}
+
+// filePage is the page's address for the file at rel, which shows it on its own.
+export function filePage(rel: string): string {
+  return "#/file/" + rel;
+}
+
+// isTicketFile says whether rel is a path the server serves a file kept with a
+// ticket at, files/<12 hex>/<name>, as the server checks it. Anything else isn't
+// asked for: a path with .. in it would reach another API route.
+export function isTicketFile(rel: string): boolean {
+  return /^files\/[0-9a-f]{12}\/[A-Za-z0-9._-]{1,100}$/.test(rel) && !/^\.+$/.test(fileName(rel));
+}
+
+// stayOnPage keeps a click on a relative link in a rendered markdown file from
+// leaving the page: the file's folder isn't the tickets dir, so it leads nowhere.
+// Links with a scheme or a host of their own are followed.
+export function stayOnPage(e: MouseEvent) {
+  const a = (e.target as Element | null)?.closest?.("a[href]");
+  const href = a?.getAttribute("href") ?? "";
+  if (a && !href.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) e.preventDefault();
 }
 
 // renderedURL is the API path that answers the markdown file at rel rendered.
@@ -153,9 +177,10 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
   for (const a of links) {
     const rel = a.dataset.file!;
     if (local.has(rel)) {
-      unsaved(a);
+      unsaved(a); // not on the server yet, so it has no page
       continue;
     }
+    a.setAttribute("href", filePage(rel));
     fetcher(fileURL(rel), { method: "HEAD" })
       .then((res) => {
         if (!undone && !res.ok) missingLink(a, rel);
@@ -166,10 +191,12 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
   async function onClick(e: MouseEvent) {
     const a = (e.target as Element | null)?.closest?.("a[data-file]") as HTMLAnchorElement | null;
     if (!a || !root.contains(a)) return;
-    e.preventDefault();
     const rel = a.dataset.file!;
-    const name = fileName(rel);
     const mine = local.get(rel);
+    // Opening the file's page in a new tab or window is the browser's.
+    if (!mine && (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) return;
+    e.preventDefault();
+    const name = fileName(rel);
     if (open && isMarkdown(name) && !a.classList.contains(MISSING)) {
       const html = await renderFile(rel, mine, fetcher, preview);
       if (undone) return;

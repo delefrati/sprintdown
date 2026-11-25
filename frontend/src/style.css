@@ -296,10 +296,14 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .image-view img { max-width: 100%; max-height: calc(100vh - 100px); object-fit: contain; background: var(--panel); border-radius: 4px; }
 .image-view figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .image-view figcaption span { color: #fff; overflow-wrap: anywhere; }
-/* a markdown file opened rendered, over the page */
+/* a markdown file opened rendered, over the page, and a file on its own page */
 .file-view .dialog { max-width: 860px; }
-.file-view .file-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.file-view .file-head h2 { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.file-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.file-head h1, .file-head h2 { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.file-head h1 { font-size: 22px; }
+.file-page { max-width: 860px; }
+.file-page .file-head { margin-bottom: 12px; }
+.file-image { display: block; max-width: 100%; height: auto; background: var(--panel); border-radius: 4px; }
 .file-view .banner { margin: 8px 0; }
 .file-view .markdown { border: 0; padding: 0; }
 

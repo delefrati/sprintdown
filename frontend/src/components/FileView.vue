@@ -4,7 +4,7 @@
 // click beside it, with a Download button that saves it as clicking it did
 // before. The server rendered it with raw HTML left out (see files.ts).
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
-import { fetchFile, save, type OpenedFile } from "../files";
+import { fetchFile, save, stayOnPage, type OpenedFile } from "../files";
 
 const props = defineProps<{ file: OpenedFile }>();
 const emit = defineEmits<{ close: [] }>();
@@ -28,14 +28,6 @@ async function download() {
   } catch {
     error.value = `Couldn't download ${props.file.name}: it isn't in the repo, or the server can't be reached.`;
   }
-}
-
-// A relative link leads nowhere, since the file's folder isn't the tickets dir,
-// and following it would leave the page: it does nothing.
-function onClick(e: MouseEvent) {
-  const a = (e.target as Element | null)?.closest?.("a[href]");
-  const href = a?.getAttribute("href") ?? "";
-  if (a && !href.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) e.preventDefault();
 }
 
 function onKey(e: KeyboardEvent) {
@@ -62,7 +54,7 @@ onUnmounted(() => {
       </div>
       <p v-if="error" class="banner error">{{ error }}</p>
       <!-- Rendered by the server from markdown, with raw HTML left out. -->
-      <div class="markdown" @click="onClick" v-html="file.html"></div>
+      <div class="markdown" @click="stayOnPage" v-html="file.html"></div>
     </section>
   </div>
 </template>

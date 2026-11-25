@@ -25,9 +25,9 @@ const mainLinks = computed(() => {
 const pluginLinks = computed(() => links.value.filter((l) => l.group === "plugins"));
 
 // The page is named after the repo, except ticket pages, which use the
-// ticket's title.
+// ticket's title, and a file's page, which uses its name.
 watchEffect(() => {
-  if (board.value && route.name !== "ticket") document.title = board.value.name + " · sprintdown";
+  if (board.value && route.name !== "ticket" && route.name !== "file") document.title = board.value.name + " · sprintdown";
 });
 
 // Ctrl+Z, or Cmd+Z, undoes the last change made here, on any page.

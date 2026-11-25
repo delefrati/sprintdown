@@ -107,6 +107,20 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
+// handleFilePage is GET /files/{path...}, the address a body's link to a ticket's
+// file leads to when it's opened on its own, such as in a new tab: it redirects
+// to the file's page, #/file/files/<hash>/<name>, which fetches it with the token
+// the page keeps. It sends nothing of the file, so it needs no token. Any other
+// path is a 404.
+func handleFilePage(w http.ResponseWriter, r *http.Request) {
+	rel := ticketFile("files/" + r.PathValue("path"))
+	if rel == "" {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/#/file/"+rel, http.StatusFound)
+}
+
 // renderedSuffix, after a file's path in GET /api/files/, asks for the file
 // rendered: GET /api/files/<path>/rendered.
 const renderedSuffix = "/rendered"

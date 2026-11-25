@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fileSize, fileURL, isMarkdown, MISSING, renderedURL, showFiles, type BlobURLs, type Fetcher, type OpenedFile } from "./files";
+import { filePage, fileSize, fileURL, isMarkdown, isTicketFile, MISSING, renderedURL, showFiles, type BlobURLs, type Fetcher, type OpenedFile } from "./files";
 
 const SHOT = "files/3f9a1c2b7d4e/empty-column.png";
 const LOG = "files/9b04e7c1aa52/build.log";
@@ -256,5 +256,40 @@ describe("a markdown file kept with a ticket", () => {
     expect(root.textContent).toContain("(missing)");
     await clicking(root);
     expect(opened).toEqual([]);
+  });
+});
+
+describe("a file's own page", () => {
+  it("is at #/file/<path>, for paths the server serves only", () => {
+    expect(filePage(LOG)).toBe("#/file/files/9b04e7c1aa52/build.log");
+    expect(isTicketFile(LOG)).toBe(true);
+    for (const p of ["files/9b04e7c1aa52/../../board", "files/9b04e7c1aa52/..", "files/9B04E7C1AA52/a.log",
+      "files/9b04e7c1aa5/a.log", "other/9b04e7c1aa52/a.log", "files/9b04e7c1aa52/a b.log", "files/9b04e7c1aa52/a/b"]) {
+      expect(isTicketFile(p), p).toBe(false);
+    }
+  });
+
+  it("is where a link to a file points, except one not saved yet, which has none", async () => {
+    const root = body(`<p><a href="${LOG}" data-file="${LOG}">build.log</a> <a href="${SHOT}" data-file="${SHOT}">new</a></p>`);
+    showFiles(root, files({ [LOG]: { data: "line 1\n", type: "application/octet-stream" } }), urls(),
+      new Map([[SHOT, { blob: new Blob(["png"]), image: true }]]));
+    const [saved, mine] = root.querySelectorAll("a");
+    expect(saved!.getAttribute("href")).toBe("#/file/" + LOG);
+    expect(mine!.getAttribute("href")).toBe(SHOT);
+  });
+
+  it("is opened by the browser on a click with Ctrl, Shift or Cmd", async () => {
+    const root = body(`<p><a href="${LOG}" data-file="${LOG}">build.log</a></p>`);
+    const fetcher = files({ [LOG]: { data: "line 1\n", type: "application/octet-stream" } });
+    showFiles(root, fetcher, urls());
+    await settle();
+    fetcher.mockClear();
+    for (const mod of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true, ...mod });
+      root.querySelector("a")!.dispatchEvent(ev);
+      expect(ev.defaultPrevented, JSON.stringify(mod)).toBe(false);
+    }
+    await settle();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
