@@ -1,7 +1,8 @@
 import { computed, effectScope, onScopeDispose, onUnmounted, reactive, ref, shallowRef, watch, type EffectScope } from "vue";
 import { api, post } from "./api";
 import { epicColors } from "./epicColor";
-import { byID, byRank, ticketsByID, type Names } from "./tickets";
+import { byID, byRank, isDone, isEpic, ticketsByID, waitingOn, type Names } from "./tickets";
+import { teamFields } from "./filters";
 import type { Board, History, Place, Ticket } from "./types";
 
 // WAIT_S is how long, in seconds, the page asks the server to hold its
@@ -79,6 +80,17 @@ export function inOrder(tickets: Ticket[]): Ticket[] {
 // ticketIndex maps each ID to its ticket as shown.
 export const ticketIndex = computed(() =>
   pending.size ? ticketsByID(shown(loadedBoard.value.tickets)) : serverIndex.value);
+
+// isWaiting says t waits on another ticket, as the "waits on" tag on its card
+// says: one it depends on isn't done or cancelled, and it isn't done itself.
+export function isWaiting(t: Ticket): boolean {
+  const b = loadedBoard.value;
+  return !isDone(b, t.status) && waitingOn(b, t.depends_on, (id) => ticketIndex.value.get(id)?.status).length > 0;
+}
+
+// filterFields are the fields the team added to its tickets that the board and
+// the List filter by (see filters.ts).
+export const filterFields = computed(() => teamFields((board.value?.tickets ?? []).filter((t) => !isEpic(t))));
 
 // setTicket puts one ticket the server sent, such as in a move's answer, on
 // the board, before the next poll brings the rest.

@@ -7,13 +7,13 @@ import SelectionMenu from "../components/SelectionMenu.vue";
 import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, dropOnSprint, middles, onDragStart, placeTicket, placeTickets, slotForAll } from "../moves";
 import { openMenu, selectClick, selected, useSelection } from "../selection";
-import { inOrder, loadedBoard as b, names, pending, sortedTickets } from "../store";
+import { filterFields, inOrder, isWaiting, loadedBoard as b, names, pending, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import Avatar from "../components/Avatar.vue";
 import EpicPill from "../components/EpicPill.vue";
 import ExportDialog from "../components/ExportDialog.vue";
 import { epicChoices, inNoList, isCancelled, isClosedSprint, isEpic, matchesSearch, ownerText, pointCount, points, searchWords, sprintChoices, ticketCount, ticketPath, uniq } from "../tickets";
-import { passes, pickCount, readAll, toggled, UNASSIGNED, withPicks, type PickKey, type Picks } from "../filters";
+import { choices, passes, pickCount, picksOf, readAll, toggled, UNASSIGNED, valueOf, WAITING_CHOICES, withPicks, type PickKey, type Picks } from "../filters";
 import FilterControl, { type Group } from "../components/FilterControl.vue";
 
 const route = useRoute();
@@ -21,7 +21,7 @@ const router = useRouter();
 
 // The filters live in the URL's query, so a reload or a shared link keeps them.
 // The scope is what to look at: a preset, one sprint, or the backlog. The
-// statuses, owners and epics picked are in the Filter panel (see filters.ts).
+// values picked of each filter are in the Filter panel (see filters.ts).
 const DEFAULTS = { scope: "open", q: "" };
 type Field = keyof typeof DEFAULTS;
 const HEADERS = ["ID", "Title", "Status", "Owner", "Points", "Epic", "Depends on"];
@@ -46,7 +46,8 @@ const scopes = computed((): [string, string][] => {
 });
 
 // groups are the Filter panel's, with every value the tickets have, and every
-// status, so a cancelled one can be picked before any ticket has it.
+// status, so a cancelled one can be picked before any ticket has it. The team's
+// own fields are under More.
 const groups = computed((): Group[] => {
   const ts = work.value;
   return [
@@ -57,6 +58,9 @@ const groups = computed((): Group[] => {
     },
     { key: "owner", options: [[UNASSIGNED, "Unassigned"], ...uniq(ts.map((t) => t.owner)).map((o): [string, string] => [o, ownerText(o, names.value)])] },
     { key: "epic", options: epicChoices(ts) },
+    { key: "points", options: choices(ts, "points", "No points") },
+    { key: "waiting", options: WAITING_CHOICES },
+    ...filterFields.value.map((k): Group => ({ key: k, more: true, options: choices(ts, k) })),
   ];
 });
 
@@ -70,12 +74,11 @@ const q = computed(() => fromURL("q"));
 // picks are the values in the URL that the panel offers. One that no longer
 // exists is left out.
 const picks = computed((): Picks => {
-  const raw = readAll(route.query);
-  const offered = (k: PickKey) => {
-    const have = new Set(groups.value.find((g) => g.key === k)!.options.map(([v]) => v));
-    return raw[k].filter((v) => have.has(v));
-  };
-  return { status: offered("status"), owner: offered("owner"), epic: offered("epic") };
+  const raw = readAll(route.query, groups.value.map((g) => g.key));
+  return Object.fromEntries(groups.value.map((g) => {
+    const have = new Set(g.options.map(([v]) => v));
+    return [g.key, picksOf(raw, g.key).filter((v) => have.has(v))];
+  }));
 });
 
 // go writes the filters to the URL. It replaces the URL rather than adding to
@@ -84,14 +87,14 @@ function go(next: { scope?: string; q?: string; picks?: Picks }) {
   const sc = next.scope ?? scope.value, text = next.q ?? q.value, p = next.picks ?? picks.value;
   let query: LocationQueryRaw = {};
   if (sc !== DEFAULTS.scope) query.scope = sc;
-  for (const k of ["status", "owner", "epic"] as const) query = withPicks(query, k, p[k]);
+  for (const g of groups.value) query = withPicks(query, g.key, picksOf(p, g.key));
   if (text) query.q = text;
   for (const k of Object.keys(query)) if (query[k] === undefined) delete query[k];
   router.replace({ path: "/list", query });
 }
 
 function togglePick(key: PickKey, v: string) {
-  go({ picks: { ...picks.value, [key]: toggled(picks.value[key], v) } });
+  go({ picks: { ...picks.value, [key]: toggled(picksOf(picks.value, key), v) } });
 }
 
 function value(e: Event): string {
@@ -101,8 +104,8 @@ function value(e: Event): string {
 // Cancelled tickets only show when their status is picked.
 function matches(t: Ticket, words: string[]): boolean {
   if (isEpic(t)) return false;
-  if (!picks.value.status.length && isCancelled(b.value, t.status)) return false;
-  return passes(t, picks.value) && matchesSearch(t, words);
+  if (!picksOf(picks.value, "status").length && isCancelled(b.value, t.status)) return false;
+  return passes(t, picks.value, valueOf(isWaiting)) && matchesSearch(t, words);
 }
 
 const filtered = computed(() => {

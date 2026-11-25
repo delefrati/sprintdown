@@ -2629,6 +2629,101 @@ describe("the filters", () => {
     ({ wrapper } = await show("/ticket/SPD-1?q=saved"));
     expect(navTo(wrapper, "List")).toBe("/list");
   });
+
+  // withFields is the test board with a team's fields: component, plain on
+  // every ticket, and tags, a list on one.
+  function withFields() {
+    const b = testBoard();
+    const extra: Record<string, Record<string, unknown>> = {
+      "SPD-1": { component: "api" }, "SPD-2": { component: "web" }, "SPD-3": { tags: ["x"] }, "SPD-4": { component: "api", tags: "y" },
+    };
+    b.tickets = b.tickets.map((t) => ({ ...t, extra: extra[t.id] ?? {} }));
+    return b;
+  }
+
+  it("pick points and waiting on the board, alone and with the others", async () => {
+    const { wrapper, router } = await show("/board/1");
+    expect(await choices(wrapper, "points")).toEqual(["1", "2", "3", "No points"]);
+    expect(await choices(wrapper, "waiting")).toEqual(["Waiting", "Ready"]);
+    await check(wrapper, "points", "1");
+    await check(wrapper, "points", "2");
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?points=1&points=2");
+    expect(ids(wrapper)).toEqual(["SPD-1", "SPD-10"]);
+    await check(wrapper, "waiting", "ready");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    expect(chips(wrapper)).toEqual(["Points: 1", "Points: 2", "Waiting: Ready"]);
+    await check(wrapper, "owner", "-");
+    expect(ids(wrapper)).toEqual([]);
+    expect(wrapper.find(".filter-button").text()).toBe("Filter · 4");
+  });
+
+  it("show waiting as a card's waits on tag does: a done ticket waits on nothing", async () => {
+    board.value = boardWith("SPD-2", { depends_on: ["SPD-99"] });
+    const { wrapper } = await show("/board/1?waiting=waiting");
+    expect(ids(wrapper)).toEqual(["SPD-10"]);
+    expect(wrapper.findAll(".card .wait")).toHaveLength(1);
+  });
+
+  it("offer a team's field under More, with its values and None, and not one with list values", async () => {
+    board.value = withFields();
+    const { wrapper, router } = await show("/board/1");
+    const p = await panel(wrapper);
+    expect(p.find("h3.filter-more").text()).toBe("More");
+    expect(p.findAll("legend").map((l) => l.text())).toEqual(["Owner", "Epic", "Points", "Waiting", "component"]);
+    expect(await choices(wrapper, "component")).toEqual(["api", "web", "None"]);
+    expect(p.find("fieldset.filter-tags").exists()).toBe(false);
+    await check(wrapper, "component", "api");
+    expect(router.currentRoute.value.fullPath).toBe("/board/1?component=api");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    await check(wrapper, "component", "-");
+    expect(ids(wrapper)).toEqual(["SPD-1", "SPD-10", "SPD-3 · blocked"]);
+    expect(chips(wrapper)).toEqual(["component: api", "component: None"]);
+  });
+
+  it("show no More when the sprint's tickets have no field of the team's", async () => {
+    const { wrapper } = await show("/board/1");
+    expect((await panel(wrapper)).find("h3.filter-more").exists()).toBe(false);
+  });
+
+  it("clear points, waiting and a team's field on the board, and keep them going to the List", async () => {
+    board.value = withFields();
+    const { wrapper, router } = await show("/board/1?points=2&waiting=ready&component=api");
+    expect(ids(wrapper)).toEqual(["SPD-1"]);
+    expect(navTo(wrapper, "List")).toBe("/list?points=2&waiting=ready&component=api");
+    await wrapper.find(".board-filters .clear").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/board/1");
+    expect(ids(wrapper)).toHaveLength(4);
+  });
+
+  it("pick points and waiting on the List, and keep them in the URL", async () => {
+    const { wrapper, router } = await show("/list?scope=all");
+    expect(await choices(wrapper, "points")).toEqual(["1", "2", "3", "No points"]);
+    await check(wrapper, "waiting", "waiting");
+    expect(rows(wrapper)).toEqual(["SPD-10", "SPD-4"]);
+    await check(wrapper, "waiting", "waiting");
+    await check(wrapper, "points", "1");
+    await check(wrapper, "points", "2");
+    await check(wrapper, "waiting", "ready");
+    expect(router.currentRoute.value.fullPath).toBe("/list?scope=all&points=1&points=2&waiting=ready");
+    expect(rows(wrapper)).toEqual(["SPD-1"]);
+    expect(wrapper.find(".summary").text()).toContain("1 of 5 tickets");
+  });
+
+  it("filter the List by a team's field, from a link too, and pass it on to the board", async () => {
+    board.value = withFields();
+    const { wrapper, router } = await show("/list?scope=all&component=api&points=-");
+    expect(rows(wrapper)).toEqual(["SPD-4"]);
+    expect(chips(wrapper)).toEqual(["Points: No points", "component: api"]);
+    expect(await choices(wrapper, "component")).toEqual(["api*", "web", "None"]);
+    expect(wrapper.find("fieldset.filter-tags").exists()).toBe(false);
+    await check(wrapper, "status", "done");
+    await check(wrapper, "points", "-");
+    await check(wrapper, "component", "web");
+    expect(router.currentRoute.value.fullPath).toBe("/list?scope=all&status=done&component=api&component=web");
+    expect(rows(wrapper)).toEqual(["SPD-2"]);
+    expect(navTo(wrapper, "Board")).toBe("/board?component=api&component=web");
+  });
 });
 
 describe("the epic box", () => {

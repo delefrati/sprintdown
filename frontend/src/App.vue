@@ -8,17 +8,17 @@ import ProjectName from "./components/ProjectName.vue";
 import ServerMessages from "./components/ServerMessages.vue";
 import UndoNotice from "./components/UndoNotice.vue";
 import { navLinks } from "./pages";
-import { board } from "./store";
+import { board, filterFields } from "./store";
 import { sharedQuery } from "./filters";
 import { onUndoKey } from "./undo";
 
 const route = useRoute();
 const links = navLinks(useRouter());
 // FILTERED are the views with the shared filters: going from one to the other
-// keeps the search, the owners and the epics.
+// keeps the search and every filter but the status.
 const FILTERED = new Set(["board", "list"]);
 const mainLinks = computed(() => {
-  const shared = FILTERED.has(String(route.name)) ? sharedQuery(route.query) : "";
+  const shared = FILTERED.has(String(route.name)) ? sharedQuery(route.query, filterFields.value) : "";
   return links.value.filter((l) => l.group === "main")
     .map((l) => (shared && FILTERED.has(l.name) ? { ...l, to: l.to + "?" + shared } : l));
 });

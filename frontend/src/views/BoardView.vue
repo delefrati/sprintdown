@@ -11,10 +11,10 @@ import SprintStrip from "../components/SprintStrip.vue";
 import { dragged, dragging, dropClass, middles, placeTicket, placeTickets, slotForAll } from "../moves";
 import { useBoardScroll } from "../boardScroll";
 import { useSelection } from "../selection";
-import { inOrder, loadedBoard as b, names, sortedTickets } from "../store";
+import { filterFields, inOrder, isWaiting, loadedBoard as b, names, sortedTickets } from "../store";
 import type { Ticket } from "../types";
 import { boardPath, epicChoices, inNoList, isClosedSprint, isDone, matchesSearch, ownerText, points, reportPath, searchWords, sprintChoices, ticketCount, uniq } from "../tickets";
-import { passes, pickCount, readAll, toggled, UNASSIGNED, withPicks, type PickKey, type Picks } from "../filters";
+import { BUILT_IN, choices, passes, pickCount, picksOf, readAll, toggled, UNASSIGNED, valueOf, WAITING_CHOICES, withPicks, type PickKey, type Picks } from "../filters";
 import FilterControl, { type Group } from "../components/FilterControl.vue";
 
 const route = useRoute();
@@ -32,12 +32,15 @@ const sprint = computed({
   set: (v: string) => router.push({ path: boardPath(v), query: route.query }),
 });
 
-// picks are the owners and epics the filters show, from ?owner=ana,-&epic=charts:
-// none picked shows every ticket. They're in the URL, so they stay after a
-// reload or in a link, with the List's names. The board has no status filter:
-// its columns are the statuses.
-const picks = computed((): Picks => ({ ...readAll(route.query), status: [] }));
-const picked = computed(() => new Set(picks.value.owner));
+// keys are the filters: sprintdown's, and the team's own fields.
+const keys = computed(() => [...BUILT_IN, ...filterFields.value]);
+
+// picks are the values the filters show, from ?owner=ana,-&epic=charts: none
+// picked shows every ticket. They're in the URL, so they stay after a reload or
+// in a link, with the List's names. The board has no status filter: its columns
+// are the statuses.
+const picks = computed((): Picks => ({ ...readAll(route.query, keys.value), status: [] }));
+const picked = computed(() => new Set(picksOf(picks.value, "owner")));
 
 // q is the search, from ?q=.
 const q = computed(() => (typeof route.query.q === "string" ? route.query.q : ""));
@@ -50,14 +53,15 @@ function setSearch(v: string) {
 
 // toggle checks or unchecks a value of a filter, from the panel, a chip or an avatar.
 function toggle(key: PickKey, v: string) {
-  router.replace({ query: withPicks(route.query, key, toggled(picks.value[key], v)) });
+  router.replace({ query: withPicks(route.query, key, toggled(picksOf(picks.value, key), v)) });
 }
 
 const filtering = computed(() => !!(pickCount(picks.value) || q.value));
 
 // clear clears every filter, and keeps anything else in the URL.
 function clear() {
-  router.replace({ query: { ...route.query, owner: undefined, q: undefined, epic: undefined } });
+  const none = Object.fromEntries(keys.value.map((k) => [k, undefined]));
+  router.replace({ query: { ...route.query, ...none, q: undefined } });
 }
 
 const options = computed(() => sprintChoices(b.value, sprint.value));
@@ -70,11 +74,12 @@ const closed = computed(() => isClosedSprint(b.value, sprint.value));
 // never on one, even if it says it's in the sprint.
 const inSprint = computed(() => sortedTickets.value.filter((t) => t.sprint === sprint.value && !inNoList(b.value, t)));
 
-// tickets are the sprint's tickets the filters show: the owners and epics
-// picked, and the search. The columns and the counts are of these.
+// tickets are the sprint's tickets the filters show: the values picked, and the
+// search. The columns and the counts are of these.
 const tickets = computed(() => {
   const words = searchWords(q.value);
-  return inSprint.value.filter((t) => passes(t, picks.value) && matchesSearch(t, words));
+  const value = valueOf(isWaiting);
+  return inSprint.value.filter((t) => passes(t, picks.value, value) && matchesSearch(t, words));
 });
 
 // withPicked is a filter's choices, and any value picked that they don't have,
@@ -89,13 +94,23 @@ const ownerLabel = (o: string) => (o === UNASSIGNED ? "Unassigned" : ownerText(o
 // owners are the owner filter's choices: everyone with tickets in the sprint,
 // and anyone picked, then Unassigned.
 const owners = computed(() =>
-  [...uniq([...inSprint.value.map((t) => t.owner), ...picks.value.owner.filter((o) => o !== UNASSIGNED)]), UNASSIGNED]);
+  [...uniq([...inSprint.value.map((t) => t.owner), ...picksOf(picks.value, "owner").filter((o) => o !== UNASSIGNED)]), UNASSIGNED]);
 
-// groups are the Filter panel's: the owners, as the avatars are, and the epics.
-const groups = computed((): Group[] => [
-  { key: "owner", options: owners.value.map((o): [string, string] => [o, ownerLabel(o)]) },
-  { key: "epic", options: withPicked(epicChoices(inSprint.value), picks.value.epic, (e) => e) },
-]);
+// groups are the Filter panel's: the owners, as the avatars are, the epics, the
+// points, waiting, and under More each of the team's fields that a ticket in
+// the sprint has, or that has a value picked.
+const groups = computed((): Group[] => {
+  const ts = inSprint.value;
+  const picked = (k: string, cs: [string, string][]) => withPicked(cs, picksOf(picks.value, k), (v) => v);
+  const fields = filterFields.value.filter((k) => ts.some((t) => k in t.extra) || picksOf(picks.value, k).length);
+  return [
+    { key: "owner", options: owners.value.map((o): [string, string] => [o, ownerLabel(o)]) },
+    { key: "epic", options: picked("epic", epicChoices(ts)) },
+    { key: "points", options: picked("points", choices(ts, "points", "No points")) },
+    { key: "waiting", options: WAITING_CHOICES },
+    ...fields.map((k): Group => ({ key: k, more: true, options: picked(k, choices(ts, k)) })),
+  ];
+});
 const sp = computed(() => b.value.sprints.find((s) => String(s.number) === sprint.value));
 const done = computed(() => tickets.value.filter((t) => isDone(b.value, t.status)));
 
