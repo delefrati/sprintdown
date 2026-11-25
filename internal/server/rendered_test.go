@@ -181,3 +181,99 @@ func TestAFilesOwnAddressLeadsToItsPage(t *testing.T) {
 		}
 	}
 }
+
+// A markdown file's frontmatter is left out when it's rendered, as a ticket's
+// is, wherever it's rendered: kept with a ticket, and in the editor's preview.
+func TestAFilesFrontmatterIsntRendered(t *testing.T) {
+	const fm = "---\nstatus: draft\ndate: 2026-03-02\n---\n"
+	cases := map[string]struct {
+		content string
+		has     []string // what the HTML starts with, then what it contains
+		lacks   []string
+	}{
+		"frontmatter":         {fm + notes, []string{"<h1>Notes</h1>"}, []string{"status: draft", "<hr"}},
+		"CRLF line endings":   {strings.ReplaceAll(fm+"# Notes\n\nText.\n", "\n", "\r\n"), []string{"<h1>Notes</h1>", "<p>Text.</p>"}, []string{"status: draft", "<hr"}},
+		"empty frontmatter":   {"---\n---\n# Notes\n", []string{"<h1>Notes</h1>"}, []string{"<hr"}},
+		"only frontmatter":    {fm, []string{""}, []string{"status: draft", "<hr", "<h"}},
+		"no closing line":     {"---\nstatus: draft\n\n# Notes\n", []string{"<hr", "status: draft", "<h1>Notes</h1>"}, nil},
+		"no frontmatter":      {"# Notes\n\nstatus: draft\n", []string{"<h1>Notes</h1>", "<p>status: draft</p>"}, []string{"<hr"}},
+		"a rule further down": {"# Notes\n\n---\nstatus: draft\n---\n", []string{"<h1>Notes</h1>", "<hr", "<h2>status: draft</h2>"}, nil},
+	}
+	check := func(t *testing.T, where, html string, has, lacks []string) {
+		t.Helper()
+		if !strings.HasPrefix(html, has[0]) {
+			t.Errorf("%s: doesn't start with %q:\n%s", where, has[0], html)
+		}
+		for _, want := range has[1:] {
+			if !strings.Contains(html, want) {
+				t.Errorf("%s: lacks %s:\n%s", where, want, html)
+			}
+		}
+		for _, not := range lacks {
+			if strings.Contains(html, not) {
+				t.Errorf("%s: has %s:\n%s", where, not, html)
+			}
+		}
+	}
+
+	files := map[string]string{}
+	for _, c := range cases {
+		files[keptAt(c.content, "notes.md")] = c.content
+	}
+	_, url := filesRepo(t, files)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			rel := keptAt(c.content, "notes.md")
+			code, html := rendered(t, url, rel)
+			if code != 200 {
+				t.Fatalf("status %d: %s", code, html)
+			}
+			check(t, "kept with a ticket", html, c.has, c.lacks)
+			if c.content == fm {
+				if html != "" {
+					t.Errorf("only frontmatter: %q, want it empty", html)
+				}
+			}
+
+			req, _ := json.Marshal(map[string]any{"body": c.content, "file": true})
+			res, body := doBody(t, "POST", url+"/api/preview", strings.NewReader(string(req)))
+			var ans struct {
+				HTML string `json:"html"`
+			}
+			if res.StatusCode != 200 || json.Unmarshal(body, &ans) != nil {
+				t.Fatalf("preview: status %d: %s", res.StatusCode, body)
+			}
+			if ans.HTML != html {
+				t.Errorf("the preview differs:\n%s\nfrom the file's:\n%s", ans.HTML, html)
+			}
+		})
+	}
+
+	t.Run("the file still downloads whole", func(t *testing.T) {
+		rel := keptAt(fm+notes, "notes.md")
+		if res, body := get(t, url+"/api/files/"+rel); res.StatusCode != 200 || string(body) != fm+notes {
+			t.Errorf("status %d: %q", res.StatusCode, body)
+		}
+	})
+	t.Run("a ticket body's preview is unchanged", func(t *testing.T) {
+		req, _ := json.Marshal(map[string]any{"body": fm + "# Notes\n"})
+		res, body := doBody(t, "POST", url+"/api/preview", strings.NewReader(string(req)))
+		var ans struct {
+			HTML string `json:"html"`
+		}
+		if res.StatusCode != 200 || json.Unmarshal(body, &ans) != nil {
+			t.Fatalf("status %d: %s", res.StatusCode, body)
+		}
+		if !strings.Contains(ans.HTML, "<hr") || !strings.Contains(ans.HTML, "<h2>status: draft") {
+			t.Errorf("not rendered as before:\n%s", ans.HTML)
+		}
+	})
+	t.Run("the limit counts the whole file", func(t *testing.T) {
+		big := "---\n" + strings.Repeat("a", maxRendered) + "\n---\n# Notes\n"
+		rel := keptAt(big, "big.md")
+		_, url := filesRepo(t, map[string]string{rel: big})
+		if code, _ := rendered(t, url, rel); code != 413 {
+			t.Errorf("status %d", code)
+		}
+	})
+}

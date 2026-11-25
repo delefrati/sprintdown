@@ -694,10 +694,11 @@ var markdown = goldmark.New(
 // renderFile renders a markdown file kept with a ticket as a body is, with raw
 // HTML left out, but with no links marked as a ticket's files: the file's folder
 // isn't the tickets dir, so its relative links lead nowhere, and its relative
-// images have no src (see unlinkImages).
+// images have no src (see unlinkImages). Its frontmatter, if it has some, is
+// left out, as a ticket's is, so it doesn't come out as a rule and a heading.
 func renderFile(content []byte) (string, error) {
 	var html bytes.Buffer
-	err := fileMarkdown.Convert(content, &html)
+	err := fileMarkdown.Convert(tickets.WithoutFrontmatter(content), &html)
 	return html.String(), err
 }
 

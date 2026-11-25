@@ -282,6 +282,17 @@ func splitFrontmatter(data []byte) (fm, body []byte, ok bool) {
 	return rest[:end+1], rest[end+len("\n---\n"):], true
 }
 
+// WithoutFrontmatter is a markdown file's content with its frontmatter left
+// out, found as a ticket's is: what follows the closing --- line, with CRLF read
+// as LF. Content with no frontmatter, such as one with no closing line, is
+// returned as it is.
+func WithoutFrontmatter(data []byte) []byte {
+	if _, body, ok := splitFrontmatter(data); ok {
+		return body
+	}
+	return data
+}
+
 // IsEpic says whether the ticket is an epic: type: epic in its frontmatter. Any
 // other type stays an unknown field, since a team may already use one. Its title
 // is the label other tickets carry in epic. It isn't work in a sprint.
