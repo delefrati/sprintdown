@@ -1,0 +1,142 @@
+package server
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// notes is a markdown file kept with a ticket, with raw HTML, a link and an
+// image on another host, and relative ones.
+const notes = "# Notes\n\n<script>alert(1)</script>\n\n" +
+	"[elsewhere](https://example.com/a) ![remote](https://example.com/a.png)\n\n" +
+	"[next to it](other.md) ![diagram](diagram.png) ![kept](files/3f9a1c2b7d4e/x.png)\n"
+
+// rendered gets the file at rel rendered, and its HTML when the answer is one.
+func rendered(t *testing.T, url, rel string) (int, string) {
+	t.Helper()
+	res, body := get(t, url+"/api/files/"+rel+"/rendered")
+	var ans struct {
+		HTML string `json:"html"`
+	}
+	if res.StatusCode == 200 {
+		if err := json.Unmarshal(body, &ans); err != nil {
+			t.Fatalf("%s: %v: %s", rel, err, body)
+		}
+		return 200, ans.HTML
+	}
+	return res.StatusCode, string(body)
+}
+
+// checkRendered checks html is notes rendered as a markdown file kept with a
+// ticket.
+func checkRendered(t *testing.T, html string) {
+	t.Helper()
+	for _, want := range []string{
+		"<h1>Notes</h1>",
+		`<a href="https://example.com/a">elsewhere</a>`,
+		`<img src="https://example.com/a.png" alt="remote">`,
+		`<a href="other.md">next to it</a>`,
+		`<img src="" alt="diagram">`,
+		`<img src="" alt="kept">`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("lacks %s:\n%s", want, html)
+		}
+	}
+	for _, not := range []string{"<script", "data-file"} {
+		if strings.Contains(html, not) {
+			t.Errorf("has %s:\n%s", not, html)
+		}
+	}
+}
+
+func TestRendersAMarkdownFileKeptWithATicket(t *testing.T) {
+	md, long, upper := keptAt(notes, "notes.md"), keptAt(notes, "notes.markdown"), keptAt(notes, "NOTES.MD")
+	binary := keptAt("\xff\xfe\x00binary", "notes.md")
+	txt := keptAt("# not markdown\n", "notes.txt")
+	_, url := filesRepo(t, map[string]string{
+		md: notes, long: notes, upper: notes, binary: "\xff\xfe\x00binary", txt: "# not markdown\n",
+	})
+
+	for _, rel := range []string{md, long, upper} {
+		code, html := rendered(t, url, rel)
+		if code != 200 {
+			t.Fatalf("%s: status %d: %s", rel, code, html)
+		}
+		checkRendered(t, html)
+	}
+	for name, c := range map[string]struct {
+		rel  string
+		code int
+	}{
+		"content that isn't UTF-8":     {binary, 415},
+		"a name that isn't markdown's": {txt, 415},
+		"a file that isn't there":      {keptAt("gone", "gone.md"), 404},
+		"a path outside the pattern":   {"other/3f9a1c2b7d4e/notes.md", 404},
+		"a ticket":                     {"SPD-1.md", 404},
+		"a path that goes up":          {"files/3f9a1c2b7d4e/..%2F..%2FSPD-1.md", 404},
+	} {
+		if code, body := rendered(t, url, c.rel); code != c.code {
+			t.Errorf("%s: status %d, want %d: %s", name, code, c.code, body)
+		}
+	}
+	t.Run("the file still downloads", func(t *testing.T) {
+		res, body := get(t, url+"/api/files/"+md)
+		if res.StatusCode != 200 || string(body) != notes || res.Header.Get("Content-Disposition") == "" {
+			t.Errorf("status %d, Content-Disposition %q: %q", res.StatusCode, res.Header.Get("Content-Disposition"), body)
+		}
+	})
+	t.Run("too large to show", func(t *testing.T) {
+		big := strings.Repeat("a", maxRendered+1)
+		rel := keptAt(big, "big.md")
+		_, url := filesRepo(t, map[string]string{rel: big})
+		if code, _ := rendered(t, url, rel); code != 413 {
+			t.Errorf("status %d", code)
+		}
+	})
+	t.Run("only with the token", func(t *testing.T) {
+		if res, _ := get(t, url+"/api/files/"+md+"/rendered", TokenHeader, "wrong"); res.StatusCode != 401 {
+			t.Errorf("status %d", res.StatusCode)
+		}
+	})
+}
+
+// A file named "rendered" is a file like any other.
+func TestAFileNamedRenderedDownloads(t *testing.T) {
+	rel := keptAt("plain\n", "rendered")
+	_, url := filesRepo(t, map[string]string{rel: "plain\n"})
+	if res, body := get(t, url+"/api/files/"+rel); res.StatusCode != 200 || string(body) != "plain\n" {
+		t.Errorf("status %d: %q", res.StatusCode, body)
+	}
+}
+
+func TestPreviewRendersAFileNotSavedYet(t *testing.T) {
+	_, url := filesRepo(t, nil)
+	req, _ := json.Marshal(map[string]any{"body": notes, "file": true})
+	res, body := doBody(t, "POST", url+"/api/preview", strings.NewReader(string(req)))
+	var ans struct {
+		HTML string `json:"html"`
+	}
+	if res.StatusCode != 200 || json.Unmarshal(body, &ans) != nil {
+		t.Fatalf("status %d: %s", res.StatusCode, body)
+	}
+	checkRendered(t, ans.HTML)
+}
+
+func TestRendersAMarkdownFileTheCloneHasntPushed(t *testing.T) {
+	e := setupMove(t, nil)
+	rel := e.cloneFile(t, notes, "notes.md")
+	code, html := rendered(t, e.ts.URL, rel)
+	if code != 200 {
+		t.Fatalf("status %d: %s", code, html)
+	}
+	checkRendered(t, html)
+
+	// One whose content doesn't match its hash isn't served.
+	changed := keptAt("mine\n", "changed.md")
+	e.user.WriteFile("tickets/"+changed, "changed since\n")
+	if code, body := rendered(t, e.ts.URL, changed); code != 404 {
+		t.Errorf("status %d, want a 404: %s", code, body)
+	}
+}

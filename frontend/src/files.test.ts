@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fileSize, fileURL, MISSING, showFiles, type BlobURLs, type Fetcher } from "./files";
+import { fileSize, fileURL, isMarkdown, MISSING, renderedURL, showFiles, type BlobURLs, type Fetcher, type OpenedFile } from "./files";
 
 const SHOT = "files/3f9a1c2b7d4e/empty-column.png";
 const LOG = "files/9b04e7c1aa52/build.log";
@@ -150,5 +150,111 @@ describe("files kept with a ticket", () => {
     const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
     root.querySelector("a")!.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(false);
+  });
+});
+
+describe("a markdown file kept with a ticket", () => {
+  const NOTES = "files/5c0ffee12345/notes.md";
+
+  // served answers like GET /api/files/ and its rendered route: the file, and
+  // its HTML when the server renders it.
+  function served(html: string | null): Fetcher & ReturnType<typeof vi.fn> {
+    return vi.fn(async (path: string) => {
+      if (path === renderedURL(NOTES)) {
+        return html === null ? new Response(JSON.stringify({ error: "isn't UTF-8 text" }), { status: 415 })
+          : new Response(JSON.stringify({ html }), { status: 200 });
+      }
+      if (path === fileURL(NOTES)) return new Response("# Notes\n", { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+      return new Response(JSON.stringify({ error: "no file" }), { status: 404 });
+    }) as Fetcher & ReturnType<typeof vi.fn>;
+  }
+
+  // clicking clicks the root's first link, and gives the files it saved.
+  async function clicking(root: HTMLElement): Promise<{ saved: string[]; ev: MouseEvent }> {
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    try {
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+      root.querySelector("a")!.dispatchEvent(ev);
+      await settle();
+      return { saved, ev };
+    } finally {
+      click.mockRestore();
+    }
+  }
+
+  const link = () => body(`<p><a href="${NOTES}" data-file="${NOTES}">notes.md</a></p>`);
+
+  it("is one by its name, in any case", () => {
+    expect(["notes.md", "NOTES.MD", "spec.markdown", "a.Markdown"].every(isMarkdown)).toBe(true);
+    expect(["notes.txt", "notes.md.txt", "md", "notes.mdx"].some(isMarkdown)).toBe(false);
+    expect(renderedURL(NOTES)).toBe("/api/files/files/5c0ffee12345/notes.md/rendered");
+  });
+
+  it("opens rendered, and isn't saved", async () => {
+    const root = link();
+    const fetcher = served("<h1>Notes</h1>");
+    const opened: OpenedFile[] = [];
+    showFiles(root, fetcher, urls(), new Map(), (f) => opened.push(f));
+    const { saved, ev } = await clicking(root);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(fetcher).toHaveBeenCalledWith(renderedURL(NOTES));
+    expect(opened).toEqual([{ rel: NOTES, name: "notes.md", html: "<h1>Notes</h1>", local: undefined, opener: root.querySelector("a") }]);
+    expect(saved).toEqual([]);
+  });
+
+  it("is saved when the server won't render it, such as a binary named notes.md", async () => {
+    const root = link();
+    const opened: OpenedFile[] = [];
+    showFiles(root, served(null), urls(), new Map(), (f) => opened.push(f));
+    const { saved } = await clicking(root);
+    expect(opened).toEqual([]);
+    expect(saved).toEqual(["notes.md"]);
+  });
+
+  it("is saved where there's nowhere to open it", async () => {
+    const root = link();
+    const fetcher = served("<h1>Notes</h1>");
+    showFiles(root, fetcher, urls());
+    const { saved } = await clicking(root);
+    expect(saved).toEqual(["notes.md"]);
+    expect(fetcher).not.toHaveBeenCalledWith(renderedURL(NOTES));
+  });
+
+  it("opens from the page's own copy, rendered through the preview, when it isn't saved yet", async () => {
+    const root = link();
+    const fetcher = served(null);
+    const preview = vi.fn(async () => new Response(JSON.stringify({ html: "<h1>Mine</h1>" }), { status: 200 }));
+    const mine = { blob: new Blob(["# Mine\n"]), image: false };
+    const opened: OpenedFile[] = [];
+    showFiles(root, fetcher, urls(), new Map([[NOTES, mine]]), (f) => opened.push(f), preview);
+    await clicking(root);
+    expect(preview).toHaveBeenCalledWith("# Mine\n");
+    expect(opened.map((f) => [f.html, f.local])).toEqual([["<h1>Mine</h1>", mine]]);
+    expect(fetcher).not.toHaveBeenCalledWith(renderedURL(NOTES));
+  });
+
+  it("saves the page's own copy that isn't UTF-8, without rendering it", async () => {
+    const root = link();
+    const preview = vi.fn();
+    const opened: OpenedFile[] = [];
+    showFiles(root, served(null), urls(), new Map([[NOTES, { blob: new Blob([new Uint8Array([0xff, 0xfe, 0])]), image: false }]]),
+      (f) => opened.push(f), preview);
+    const { saved } = await clicking(root);
+    expect(preview).not.toHaveBeenCalled();
+    expect(opened).toEqual([]);
+    expect(saved).toEqual(["notes.md"]);
+  });
+
+  it("isn't opened when it's missing, and says so", async () => {
+    const root = body(`<p><a href="files/0123456789ab/gone.md" data-file="files/0123456789ab/gone.md">gone.md</a></p>`);
+    const opened: OpenedFile[] = [];
+    showFiles(root, served("<h1>Notes</h1>"), urls(), new Map(), (f) => opened.push(f));
+    await settle();
+    expect(root.textContent).toContain("(missing)");
+    await clicking(root);
+    expect(opened).toEqual([]);
   });
 });

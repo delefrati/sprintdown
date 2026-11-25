@@ -3731,6 +3731,18 @@ describe("editing the body", () => {
       expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
     });
 
+    it("opens a new markdown file rendered from the page's copy, through the preview", async () => {
+      const { wrapper, area, el } = await editing();
+      pasteFiles(area, new File(["# Mine\n"], "notes.md"));
+      await vi.waitFor(() => expect(el.value).toContain("notes.md"));
+      vi.mocked(post).mockResolvedValue(answer(200, { html: "<h1>Mine</h1>" }));
+      await wrapper.find(".body-editor .attachments a").trigger("click");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/preview", { body: "# Mine\n", file: true });
+      expect(wrapper.find(".file-view .markdown").html()).toContain("<h1>Mine</h1>");
+      expect(vi.mocked(api).mock.calls.map(([p]) => p).filter((p) => p.startsWith("/api/files/"))).toEqual([]);
+    });
+
     it("keeps the new files when the body changed since, so saving again sends them", async () => {
       const { wrapper, area, el } = await editing();
       pasteFiles(area, new File(["line 1\n"], "build.log"));
@@ -4692,5 +4704,113 @@ describe("the ticket's attachments", () => {
     const { wrapper } = await show("/ticket/SPD-1");
     await flushPromises();
     expect(wrapper.find(".attachments").exists()).toBe(false);
+  });
+
+  describe("a markdown file", () => {
+    const notes = "files/5c0ffee12345/notes.md";
+    const html = `<h1>Notes</h1><p><a href="https://example.com/a">elsewhere</a> <a href="other.md">next to it</a></p>`;
+
+    // serveNotes answers the ticket page with a body that links notes.md and the
+    // log, and the server's answers for them: notes.md rendered, unless it won't
+    // render it.
+    function serveNotes(renders = true) {
+      vi.mocked(api).mockImplementation(async (path: string) =>
+        path === "/api/board" ? answer(304)
+          : path === "/api/files/" + notes + "/rendered" ? (renders ? answer(200, { html }) : answer(415, { error: "isn't UTF-8 text" }))
+            : path === "/api/files/" + notes ? new Response("# Notes\n", { headers: { "Content-Type": "application/octet-stream" } })
+              : path === "/api/files/" + log ? new Response("line 1\n", { headers: { "Content-Type": "application/octet-stream" } })
+                : answer(200, ticketPage({
+                  id: "SPD-1",
+                  body_html: `<p><a href="${notes}" data-file="${notes}">notes.md</a> <a href="${log}" data-file="${log}">build.log</a></p>`,
+                  attachments: [
+                    { path: notes, name: "notes.md", size: 8, image: false, missing: false },
+                    { path: log, name: "build.log", size: 7, image: false, missing: false },
+                  ],
+                })));
+    }
+
+    // saving spies on the links the page clicks to save a file.
+    function saving() {
+      const saved: string[] = [];
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+      return { saved, restore: () => click.mockRestore() };
+    }
+
+    const nameLink = (wrapper: VueWrapper, scope: string, name: string) =>
+      wrapper.findAll(`${scope} a[data-file]`).find((a) => a.text() === name)!;
+
+    it("opens rendered from the body's link, and Escape closes it", async () => {
+      serveNotes();
+      const { wrapper } = await show("/ticket/SPD-1", document.body);
+      await flushPromises();
+      const a = nameLink(wrapper, ".markdown", "notes.md");
+      await a.trigger("click");
+      await flushPromises();
+      const view = wrapper.find(".file-view");
+      expect(view.find('[role="dialog"]').attributes("aria-label")).toBe("notes.md");
+      expect(view.find("h2").text()).toBe("notes.md");
+      expect(view.find(".markdown").html()).toContain("<h1>Notes</h1>");
+      expect(document.activeElement).toBe(view.find("button.close").element);
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await flushPromises();
+      expect(wrapper.find(".file-view").exists()).toBe(false);
+      expect(document.activeElement).toBe(a.element);
+    });
+
+    it("opens rendered from its entry under Attachments, saves it with Download, and closes with a click beside it", async () => {
+      serveNotes();
+      const { saved, restore } = saving();
+      try {
+        const { wrapper } = await show("/ticket/SPD-1", document.body);
+        await flushPromises();
+        await nameLink(wrapper, ".attachments", "notes.md").trigger("click");
+        await flushPromises();
+        expect(api).toHaveBeenCalledWith("/api/files/" + notes + "/rendered");
+        expect(saved).toEqual([]);
+        await wrapper.find(".file-view button.download").trigger("click");
+        await flushPromises();
+        expect(api).toHaveBeenCalledWith("/api/files/" + notes);
+        expect(saved).toEqual(["notes.md"]);
+        expect(wrapper.find(".file-view").exists()).toBe(true);
+
+        await wrapper.find(".file-view").trigger("click");
+        expect(wrapper.find(".file-view").exists()).toBe(false);
+      } finally {
+        restore();
+      }
+    });
+
+    it("follows a link to another host inside it, and not a relative one", async () => {
+      serveNotes();
+      const { wrapper } = await show("/ticket/SPD-1", document.body);
+      await flushPromises();
+      await nameLink(wrapper, ".markdown", "notes.md").trigger("click");
+      await flushPromises();
+      const [elsewhere, relative] = wrapper.findAll(".file-view .markdown a").map((a) => {
+        const ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+        a.element.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      expect([elsewhere, relative]).toEqual([false, true]);
+    });
+
+    it("downloads one the server won't render, and other files as before", async () => {
+      serveNotes(false);
+      const { saved, restore } = saving();
+      try {
+        const { wrapper } = await show("/ticket/SPD-1");
+        await flushPromises();
+        await nameLink(wrapper, ".markdown", "notes.md").trigger("click");
+        await flushPromises();
+        await nameLink(wrapper, ".attachments", "build.log").trigger("click");
+        await flushPromises();
+        expect(saved).toEqual(["notes.md", "build.log"]);
+        expect(wrapper.find(".file-view").exists()).toBe(false);
+        expect(api).not.toHaveBeenCalledWith("/api/files/" + log + "/rendered");
+      } finally {
+        restore();
+      }
+    });
   });
 });

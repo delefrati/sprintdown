@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -64,7 +65,14 @@ func shownImage(name string, head []byte) string {
 // image is sent as its type; any other file as a download, which the page saves
 // and never opens, since a blob: URL has the page's origin and the token.
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
-	rel := ticketFile(r.PathValue("path"))
+	p := r.PathValue("path")
+	// No file is at files/<hash>/<name>/rendered, so the suffix can't be part of
+	// a file's own path.
+	if inner, ok := strings.CutSuffix(p, renderedSuffix); ok && ticketFile(inner) != "" {
+		s.handleRendered(w, ticketFile(inner))
+		return
+	}
+	rel := ticketFile(p)
 	if rel == "" {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not a ticket's file"})
 		return
@@ -97,6 +105,60 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	}
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// renderedSuffix, after a file's path in GET /api/files/, asks for the file
+// rendered: GET /api/files/<path>/rendered.
+const renderedSuffix = "/rendered"
+
+// maxRendered is the largest markdown file the server renders, as large as a
+// body POST /api/preview takes. A larger one downloads.
+const maxRendered = 1 << 20
+
+// markdownName says whether a file kept with a ticket is read as markdown, by its
+// name: one ending in .md or .markdown, in any case.
+func markdownName(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	return ext == ".md" || ext == ".markdown"
+}
+
+// handleRendered is GET /api/files/<path>/rendered: a markdown file kept with a
+// ticket, from where GET /api/files/ finds it, answered with {"html": ...},
+// rendered as a body is but with no links marked (see renderFile). A path
+// outside the pattern, or a file that isn't there, is a 404, as GET
+// /api/files/ answers. A name that isn't markdown's, or content that isn't
+// UTF-8, such as a binary named notes.md, is a 415, and one too large to show a
+// 413: the page downloads those.
+func (s *Server) handleRendered(w http.ResponseWriter, rel string) {
+	st, _, _ := s.current()
+	f, err := s.openFile(st, rel)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no file " + rel})
+		return
+	}
+	defer f.Close()
+	if !markdownName(path.Base(rel)) {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": rel + " isn't a markdown file"})
+		return
+	}
+	content, err := io.ReadAll(io.LimitReader(f, maxRendered+1))
+	switch {
+	case err != nil:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	case len(content) > maxRendered:
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": rel + " is too large to show"})
+		return
+	case !utf8.Valid(content):
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": rel + " isn't UTF-8 text"})
+		return
+	}
+	html, err := renderFile(content)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"html": html})
 }
 
 // openFile opens the file kept with a ticket at rel, in the tickets dir, from the
@@ -188,6 +250,30 @@ func (markFiles) Transform(doc *ast.Document, _ gmtext.Reader, _ parser.Context)
 	})
 }
 
+// scheme is the start of a URL with a scheme, such as https: or mailto:.
+var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// relative says whether a link's target is relative to the page it's in, with no
+// scheme or host of its own.
+func relative(dest string) bool {
+	return !strings.HasPrefix(dest, "//") && !scheme.MatchString(dest)
+}
+
+// unlinkImages leaves the relative images in a markdown file kept with a ticket
+// with no src: the file's folder isn't the tickets dir, so nothing is served for
+// them, and the browser doesn't ask the page's own address for them. They show
+// as broken images with their alt text. Images on other hosts are kept.
+type unlinkImages struct{}
+
+func (unlinkImages) Transform(doc *ast.Document, _ gmtext.Reader, _ parser.Context) {
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if img, ok := n.(*ast.Image); ok && entering && relative(string(img.Destination)) {
+			img.Destination = nil
+		}
+		return ast.WalkContinue, nil
+	})
+}
+
 // attachmentJSON is a file a ticket's body links to, in GET /api/tickets/<ID>'s
 // attachments.
 type attachmentJSON struct {
@@ -254,5 +340,9 @@ func attachment(open func(rel string) (*os.File, error), rel string) attachmentJ
 	return a
 }
 
-// fileTransformer runs after goldmark's own, so links are resolved.
-var fileTransformer = util.Prioritized(markFiles{}, 1000)
+// fileTransformer and imageTransformer run after goldmark's own, so links are
+// resolved.
+var (
+	fileTransformer  = util.Prioritized(markFiles{}, 1000)
+	imageTransformer = util.Prioritized(unlinkImages{}, 1000)
+)

@@ -652,16 +652,22 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 
 // handlePreview is POST /api/preview: {"body": markdown} is answered with
 // {"html": ...}, rendered as the ticket page renders a body, for the body's
-// editor.
+// editor. With "file": true it's rendered as a markdown file kept with a
+// ticket is (see renderFile), for one attached in the editor and not saved yet.
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Body string `json:"body"`
+		File bool   `json:"file"`
 	}
-	if err := decode(w, r, 1<<20, &req); err != nil {
+	if err := decode(w, r, maxRendered, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad preview: " + err.Error()})
 		return
 	}
-	html, err := renderBody(req.Body)
+	render := renderBody
+	if req.File {
+		render = func(body string) (string, error) { return renderFile([]byte(body)) }
+	}
+	html, err := render(req.Body)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -682,6 +688,21 @@ func renderBody(body string) (string, error) {
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer)),
+)
+
+// renderFile renders a markdown file kept with a ticket as a body is, with raw
+// HTML left out, but with no links marked as a ticket's files: the file's folder
+// isn't the tickets dir, so its relative links lead nowhere, and its relative
+// images have no src (see unlinkImages).
+func renderFile(content []byte) (string, error) {
+	var html bytes.Buffer
+	err := fileMarkdown.Convert(content, &html)
+	return html.String(), err
+}
+
+var fileMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithASTTransformers(imageTransformer)),
 )
 
 func toJSON(t tickets.Ticket) ticketJSON {

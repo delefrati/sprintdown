@@ -8,9 +8,12 @@
 //   - any other link saves the file when clicked, through a link with
 //     download, and never opens it: a blob: URL has the page's origin, so an
 //     HTML or SVG file opened there could read the token;
+//   - a link to a markdown file opens it rendered, when showFiles is given
+//     somewhere to open it: the server renders it, as it renders a body, and a
+//     file it won't render, such as a binary named notes.md, is saved instead;
 //   - a file that isn't there shows as a broken image with its alt text, or a
 //     link that says it's missing.
-import { api } from "./api";
+import { api, post } from "./api";
 
 export type Fetcher = (path: string, init?: { method?: string }) => Promise<Response>;
 
@@ -23,6 +26,70 @@ export interface BlobURLs {
 // fileURL is the API path that serves the file at rel in the tickets dir.
 export function fileURL(rel: string): string {
   return "/api/files/" + rel.split("/").map(encodeURIComponent).join("/");
+}
+
+// renderedURL is the API path that answers the markdown file at rel rendered.
+export function renderedURL(rel: string): string {
+  return fileURL(rel) + "/rendered";
+}
+
+// isMarkdown says whether the page opens a file rendered, by its name: one ending
+// in .md or .markdown, in any case.
+export function isMarkdown(name: string): boolean {
+  return /\.(md|markdown)$/i.test(name);
+}
+
+// Previewer renders a markdown file's text as the server renders a file kept
+// with a ticket; POST /api/preview with "file".
+export type Previewer = (text: string) => Promise<Response>;
+
+const previewFile: Previewer = (text) => post("/api/preview", { body: text, file: true });
+
+// renderFile is the HTML of the markdown file at rel, as the server renders it,
+// or null when it isn't one the page shows, such as one that isn't UTF-8 or
+// isn't there: that one is saved instead, as any other file is. A file the page
+// has its own copy of, in local, is rendered from that copy.
+export async function renderFile(rel: string, local?: LocalFile, fetcher: Fetcher = api,
+  preview: Previewer = previewFile): Promise<string | null> {
+  try {
+    let res: Response;
+    if (local) {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await local.blob.arrayBuffer());
+      res = await preview(text);
+    } else {
+      res = await fetcher(renderedURL(rel));
+    }
+    if (!res.ok) return null;
+    const ans = await res.json();
+    return typeof ans.html === "string" ? ans.html : null;
+  } catch {
+    return null; // not UTF-8, or can't reach the server: saving it says so
+  }
+}
+
+// fetchFile is the content of the file at rel, from the page's own copy in
+// local when it has one. It throws when the file can't be fetched.
+export async function fetchFile(rel: string, local?: LocalFile, fetcher: Fetcher = api): Promise<Blob> {
+  if (local) return local.blob;
+  const res = await fetcher(fileURL(rel));
+  if (!res.ok) throw new Error(rel);
+  return res.blob();
+}
+
+// fileName is the name of the file at rel, its path's last part.
+export function fileName(rel: string): string {
+  return rel.split("/").pop()!;
+}
+
+// OpenedFile is a markdown file opened rendered from a link: its path in the
+// tickets dir, its name, its HTML, the page's own copy when it isn't saved yet,
+// and the link it opened from, which has the focus back when it closes.
+export interface OpenedFile {
+  rel: string;
+  name: string;
+  html: string;
+  local?: LocalFile;
+  opener: HTMLElement;
 }
 
 // fileSize is a file's size for people to read, such as 512 B, 1.5 KB or 2.3 MB.
@@ -49,9 +116,11 @@ export interface LocalFile {
 // showFiles fills in the files root's body links to, and returns what undoes
 // it: it frees the blob: URLs and stops handling clicks. Answers that come
 // after that are dropped. A file in local, by its path, comes from the page's
-// own copy, and is marked as not saved yet.
+// own copy, and is marked as not saved yet. With open, a link to a markdown file
+// opens it rendered there instead of saving it.
 export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobURLs = URL,
-  local: ReadonlyMap<string, LocalFile> = new Map()): () => void {
+  local: ReadonlyMap<string, LocalFile> = new Map(), open?: (f: OpenedFile) => void,
+  preview: Previewer = previewFile): () => void {
   let undone = false;
   const made: string[] = [];
   const blobURL = (blob: Blob) => {
@@ -99,17 +168,20 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
     if (!a || !root.contains(a)) return;
     e.preventDefault();
     const rel = a.dataset.file!;
+    const name = fileName(rel);
     const mine = local.get(rel);
-    if (mine) {
-      save(root.ownerDocument, blobURL(mine.blob), rel.split("/").pop()!);
-      return;
+    if (open && isMarkdown(name) && !a.classList.contains(MISSING)) {
+      const html = await renderFile(rel, mine, fetcher, preview);
+      if (undone) return;
+      if (html !== null) {
+        open({ rel, name, html, local: mine, opener: a });
+        return;
+      }
     }
     try {
-      const res = await fetcher(fileURL(rel));
-      if (!res.ok) throw new Error(rel);
-      const blob = await res.blob();
+      const blob = await fetchFile(rel, mine, fetcher);
       if (undone) return;
-      save(root.ownerDocument, blobURL(blob), rel.split("/").pop()!);
+      save(root.ownerDocument, blobURL(blob), name);
     } catch {
       if (!undone) missingLink(a, rel);
     }
@@ -125,7 +197,7 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
 
 // save downloads the file at a blob: URL as name, through a link with download,
 // which saves it and doesn't open it.
-function save(doc: Document, url: string, name: string) {
+export function save(doc: Document, url: string, name: string) {
   const a = doc.createElement("a");
   a.href = url;
   a.download = name;

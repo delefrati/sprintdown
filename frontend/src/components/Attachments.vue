@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // Attachments lists the files kept with a ticket that its body links to, so
 // they're in one place. Each is filled in as a body's are (see files.ts): an
-// image has a thumbnail, which opens it full size in the page, and any other
-// file is saved when clicked.
+// image has a thumbnail, which opens it full size in the page, a markdown file
+// opens rendered over it, and any other file is saved when clicked.
 import { nextTick, onBeforeUnmount, onUnmounted, ref, shallowRef, watch } from "vue";
 import { api } from "../api";
-import { fileSize, MISSING, showFiles, type LocalFile } from "../files";
+import { fileSize, MISSING, showFiles, type LocalFile, type OpenedFile } from "../files";
 import type { Attachment } from "../types";
+import FileView from "./FileView.vue";
 
 // local are the page's own copies of files not saved yet, by path, which the
 // list marks so. title is the list's heading.
@@ -20,8 +21,11 @@ let undo = () => {};
 watch([() => props.files, () => props.local, list], () => {
   undo();
   shown.value = null;
-  undo = list.value ? showFiles(list.value, api, URL, props.local) : () => {};
+  undo = list.value ? showFiles(list.value, api, URL, props.local, (f) => { opened.value = f; }) : () => {};
 }, { flush: "post" });
+
+// opened is the markdown file open over the page.
+const opened = shallowRef<OpenedFile | null>(null);
 onBeforeUnmount(() => undo());
 
 // shown is the image open full size, from its thumbnail's blob: URL.
@@ -85,4 +89,5 @@ onUnmounted(() => document.removeEventListener("keydown", onKey));
       </figcaption>
     </figure>
   </div>
+  <FileView v-if="opened" :file="opened" @close="opened = null" />
 </template>
