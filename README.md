@@ -195,9 +195,10 @@ ticket's `rank` field, which agents can edit too.
 
 On the board and the List, Ctrl or Cmd and click selects several cards, and Shift and click
 selects a range. Esc or a plain click outside the cards clears the selection. Dragging a selected
-card drags them all. A right-click on a card opens a menu for the selection, or for that card if
-it isn't selected, to send cards to the current sprint, the next sprint or the backlog, or to move
-them to the top or bottom of their list. Each of these is one commit, and if one card can't move,
+card drags them all. A right-click on a selected card opens a menu for the selection, to send cards
+to the current sprint, the next sprint or the backlog, or to move them to the top or bottom of their
+list. On a card that isn't selected, or with Shift held, it's the browser's own menu, to copy the
+card's link or open it in a new tab. Each of these is one commit, and if one card can't move,
 none do.
 
 Ctrl+Z, or Cmd+Z, undoes the last change the page made: a move, an action on several cards, a field

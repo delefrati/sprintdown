@@ -47,14 +47,12 @@ export function selectClick(e: MouseEvent, t: Ticket, list: Ticket[]): void {
 }
 
 // openMenu is a right-click on a card. On a selected card the menu acts on the
-// whole selection, and any other card becomes the selection.
+// whole selection. On any other card, or with Shift held, it's left to the
+// browser, whose menu has the card's link, to copy it or open it in a new tab,
+// and the selection stays as it is.
 export function openMenu(e: MouseEvent, t: Ticket): void {
-  if (!t.id) return;
+  if (!t.id || e.shiftKey || !selected.has(t.id)) return;
   e.preventDefault();
-  if (!selected.has(t.id)) {
-    clearSelection();
-    selected.add(t.id);
-  }
   lastClicked = t.id;
   menu.value = { x: e.clientX, y: e.clientY };
 }

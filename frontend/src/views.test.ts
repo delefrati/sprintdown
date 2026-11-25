@@ -23,6 +23,14 @@ function card(wrapper: VueWrapper, id: string) {
   return wrapper.findAll(".card").find((c) => c.find(".card-id").text() === id)!;
 }
 
+// rightClick right-clicks el, and says whether the page kept the event from the
+// browser, which then shows no menu of its own.
+function rightClick(el: { element: Element }, init: MouseEventInit = {}): boolean {
+  const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...init });
+  el.element.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
 // show mounts the whole page at path, with the test board loaded.
 async function show(path: string, attachTo?: Element) {
   const router = createAppRouter(createMemoryHistory());
@@ -1294,6 +1302,7 @@ describe("the List", () => {
   it("moves to the top of the row's own section from the menu", async () => {
     vi.mocked(post).mockReturnValue(new Promise(() => {}));
     const { wrapper } = await show("/list");
+    await row(wrapper, "SPD-5").trigger("click", { ctrlKey: true });
     await row(wrapper, "SPD-5").trigger("contextmenu");
     await menuItem(wrapper, "Move to the top").trigger("click");
     await flushPromises();
@@ -4352,19 +4361,42 @@ describe("selecting several cards", () => {
   });
 
   describe("the right-click menu", () => {
-    it("on a selected card it's for the selection, and on any other that card becomes the selection", async () => {
+    it("on a selected card it's for the selection", async () => {
       const { wrapper } = await showCards();
       await ctrl(wrapper, "SPD-1");
       await ctrl(wrapper, "SPD-2");
-      await card(wrapper, "SPD-2").trigger("contextmenu");
+      expect(rightClick(card(wrapper, "SPD-2"))).toBe(true);
+      await flushPromises();
       expect(picks(wrapper)).toEqual(["SPD-1", "SPD-2"]);
       expect(wrapper.find(".selection-menu").exists()).toBe(true);
-      await card(wrapper, "SPD-4").trigger("contextmenu");
-      expect(picks(wrapper)).toEqual(["SPD-4"]);
+    });
+
+    it("on a card that isn't selected is the browser's, with the card's link, and the selection stays", async () => {
+      const { wrapper } = await showCards();
+      expect(rightClick(card(wrapper, "SPD-4"))).toBe(false);
+      await flushPromises();
+      expect(picks(wrapper)).toEqual([]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+      await ctrl(wrapper, "SPD-1");
+      expect(rightClick(card(wrapper, "SPD-4"))).toBe(false);
+      await flushPromises();
+      expect(picks(wrapper)).toEqual(["SPD-1"]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+      expect(card(wrapper, "SPD-4").attributes("href")).toMatch(/\/ticket\/SPD-4$/);
+    });
+
+    it("with Shift held is the browser's, on a selected card too", async () => {
+      const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
+      expect(rightClick(card(wrapper, "SPD-1"), { shiftKey: true })).toBe(false);
+      await flushPromises();
+      expect(picks(wrapper)).toEqual(["SPD-1"]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
     });
 
     it("names the sprints, the next being the first planned by start", async () => {
       const { wrapper } = await showCards("/board/backlog");
+      await ctrl(wrapper, "SPD-6");
       await card(wrapper, "SPD-6").trigger("contextmenu");
       expect(wrapper.findAll(".selection-menu button").map((x) => x.text())).toEqual([
         "Send to the current sprint: Sprint 1",
@@ -4394,6 +4426,7 @@ describe("selecting several cards", () => {
 
     it("sends a selection to the backlog, its one list", async () => {
       const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-2");
       await card(wrapper, "SPD-2").trigger("contextmenu");
       await menuItem(wrapper, "Send to the backlog").trigger("click");
       await flushPromises();
@@ -4421,6 +4454,7 @@ describe("selecting several cards", () => {
 
     it("moves a selection to the bottom", async () => {
       const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
       await card(wrapper, "SPD-1").trigger("contextmenu");
       await menuItem(wrapper, "Move to the bottom").trigger("click");
       await flushPromises();
@@ -4433,6 +4467,7 @@ describe("selecting several cards", () => {
     it("turns off what can't apply, and says why", async () => {
       const { wrapper } = await showCards();
       await poll((b) => { b.current_sprint = null; b.sprints = []; });
+      await ctrl(wrapper, "SPD-1");
       await card(wrapper, "SPD-1").trigger("contextmenu");
       for (const [label, why] of [["Send to the current sprint", "There's no current sprint"], ["Send to the next sprint", "There's no planned sprint"]] as const) {
         const item = menuItem(wrapper, label);
@@ -4470,6 +4505,7 @@ describe("selecting several cards", () => {
 
     it("Esc closes it first, and a press outside closes it", async () => {
       const { wrapper } = await showCards();
+      await ctrl(wrapper, "SPD-1");
       await card(wrapper, "SPD-1").trigger("contextmenu");
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       await flushPromises();
@@ -4488,12 +4524,26 @@ describe("selecting several cards", () => {
     const row = (w: VueWrapper, id: string) => w.findAll("tbody.rows tr:not(.no-tickets)").find((x) => x.find(".id").text() === id)!;
     const rows = (w: VueWrapper) => w.findAll("tbody.rows tr.selected").map((x) => x.find(".id").text());
 
+    it("leaves a right-click on a row that isn't selected to the browser, and opens the menu on one that is", async () => {
+      const { wrapper } = await showCards("/backlog");
+      expect(rightClick(row(wrapper, "SPD-8").find(".id a"))).toBe(false);
+      await flushPromises();
+      expect(rows(wrapper)).toEqual([]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(false);
+      await row(wrapper, "SPD-8").trigger("click", { ctrlKey: true });
+      expect(rightClick(row(wrapper, "SPD-8"))).toBe(true);
+      await flushPromises();
+      expect(rows(wrapper)).toEqual(["SPD-8"]);
+      expect(wrapper.find(".selection-menu").exists()).toBe(true);
+    });
+
     it("acts on its own rows after coming from the board", async () => {
       const { wrapper, router } = await showCards();
       await ctrl(wrapper, "SPD-1");
       await router.push("/backlog");
       await flushPromises();
       expect(rows(wrapper)).toEqual([]);
+      await row(wrapper, "SPD-6").trigger("click", { ctrlKey: true });
       await row(wrapper, "SPD-6").trigger("contextmenu");
       await menuItem(wrapper, "Send to the current sprint").trigger("click");
       await flushPromises();
@@ -4531,6 +4581,7 @@ describe("selecting several cards", () => {
 
     it("moves to an end of the whole backlog from the menu", async () => {
       const { wrapper } = await showCards("/backlog");
+      await row(wrapper, "SPD-8").trigger("click", { ctrlKey: true });
       await row(wrapper, "SPD-8").trigger("contextmenu");
       expect(menuItem(wrapper, "Move to the bottom").text()).toContain("It's already at the bottom");
       await menuItem(wrapper, "Move to the top").trigger("click");
