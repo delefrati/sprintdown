@@ -491,7 +491,7 @@ ln -s "$PWD/.claude/commands/whats-next.md" ~/.claude/commands/whats-next.md
 
 ## License
 
-Not chosen yet. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
 
 The `pdf` module embeds fonts under their own licenses: the Go fonts, from `golang.org/x/image`,
 Nanum Gothic, under the SIL Open Font License 1.1, and Droid Sans Fallback, under the Apache
