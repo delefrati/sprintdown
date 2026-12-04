@@ -28,12 +28,18 @@ const LOCAL_TITLE = "Changed in your clone, not pushed yet: it can't move until 
 // local says how the user's clone has the ticket, when that isn't pushed.
 const local = computed(() => localText(ticket, loadedBoard.value.local?.remote));
 const held = computed(() => heldText(ticket));
+
+// A right-click anywhere on the card opens the menu, but on its ID it's the
+// browser's, whose menu has the card's link.
+function cardMenu(e: MouseEvent) {
+  if (!readOnly && !(e.target as Element).closest(".card-id")) openMenu(e, ticket);
+}
 </script>
 
 <template>
   <RouterLink class="card" :class="{ pending: moving, local: !!local, selected: selected.has(ticket.id) }" :to="ticketPath(ticket.id)"
     :draggable="movable ? 'true' : 'false'" :title="local ? LOCAL_TITLE : undefined"
-    @click="readOnly || selectClick($event, ticket, list)" @contextmenu="readOnly || openMenu($event, ticket)"
+    @click="readOnly || selectClick($event, ticket, list)" @contextmenu="cardMenu"
     @dragstart="readOnly ? $event.preventDefault() : onDragStart($event, ticket)" @dragend="dragging = null">
     <div class="card-id">{{ ticket.id || ticket.path }}{{ unknownStatus ? " · " + ticket.status : "" }}</div>
     <div class="card-title">{{ ticket.title || "(no title)" }}</div>

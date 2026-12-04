@@ -175,8 +175,10 @@ function rowClick(e: MouseEvent, t: Ticket, s: Section) {
   if (movable(t, s)) selectClick(e, t, selectable(s));
 }
 
+// A right-click on a link in the row, its ID or a ticket it depends on, is the
+// browser's, whose menu has the link.
 function rowMenu(e: MouseEvent, t: Ticket, s: Section) {
-  if (movable(t, s)) openMenu(e, t);
+  if (movable(t, s) && !(e.target as Element).closest("a")) openMenu(e, t);
 }
 
 function rowDrag(e: DragEvent, t: Ticket, s: Section) {
