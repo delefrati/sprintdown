@@ -2886,25 +2886,71 @@ describe("the epic box", () => {
     return b;
   }
   const WANT = ["Apple", "Zebra", "alpha label", "beta label"];
-  const offered = (w: VueWrapper) => w.findAll("#epic-suggestions option").map((o) => o.attributes("value"));
 
   describe("on the ticket page", () => {
     const box = (w: VueWrapper) => w.find('input[aria-label="epic"]');
     const hint = (w: VueWrapper) => w.find(".field-hint");
-    async function open() {
+    const options = (w: VueWrapper) => w.findAll("#epic-suggestions [role=option]");
+    // listed is what the list shows, none while it's closed.
+    const listed = (w: VueWrapper) => (box(w).attributes("aria-expanded") === "true" ? options(w).map((o) => o.find(".suggest-value").text()) : []);
+    const marked = (w: VueWrapper) => w.findAll("#epic-suggestions .current .suggest-value").map((o) => o.text());
+    // open opens the epic box of the ticket the page shows, in the document so
+    // the box takes the focus.
+    async function open(page: Parameters<typeof ticketPage>[0] = { id: "SPD-1", epic: "Zebra" }, change = (_b: ReturnType<typeof epicBoard>) => {}) {
       board.value = epicBoard();
+      change(board.value);
       vi.mocked(api).mockImplementation(async (path: string) =>
-        path === "/api/board" ? answer(304) : answer(200, ticketPage({ id: "SPD-1", epic: "Zebra" })));
-      const { wrapper } = await show("/ticket/SPD-1");
+        path === "/api/board" ? answer(304) : answer(200, ticketPage(page)));
+      const { wrapper } = await show("/ticket/" + page.id, document.body);
       await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
       await flushPromises();
       return wrapper;
     }
 
-    it("offers open epics, then labels with no epic ticket, and no closed ones", async () => {
+    it("lists open epics, then labels with no epic ticket, and no closed ones, as soon as it opens", async () => {
       const wrapper = await open();
-      expect(box(wrapper).attributes("list")).toBe("epic-suggestions");
-      expect(offered(wrapper)).toEqual(WANT);
+      expect(box(wrapper).attributes()).toMatchObject({ role: "combobox", "aria-controls": "epic-suggestions" });
+      expect(listed(wrapper)).toEqual(WANT);
+    });
+
+    it("has the ticket's label in the box, selected, and marked in the list", async () => {
+      const wrapper = await open();
+      const input = box(wrapper).element as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Zebra", 0, 5]);
+      expect(marked(wrapper)).toEqual(["Zebra"]);
+    });
+
+    it("opens empty on a ticket with no epic, with the same list and none marked", async () => {
+      // Zebra's epic ticket is still open, so Zebra is still offered.
+      const wrapper = await open({ id: "SPD-1", epic: "" }, (b) => { b.tickets[0]!.epic = ""; });
+      expect((box(wrapper).element as HTMLInputElement).value).toBe("");
+      expect(listed(wrapper)).toEqual(WANT);
+      expect(marked(wrapper)).toEqual([]);
+    });
+
+    it("filters once the text changes, in any case, and shows them all again when cleared", async () => {
+      const wrapper = await open();
+      await box(wrapper).setValue("LABEL");
+      expect(listed(wrapper)).toEqual(["alpha label", "beta label"]);
+      await box(wrapper).setValue("p");
+      expect(listed(wrapper)).toEqual(["Apple", "alpha label"]);
+      await box(wrapper).setValue("");
+      expect(listed(wrapper)).toEqual(WANT);
+    });
+
+    it("puts the label reached with Down and Enter in the box, and saves it", async () => {
+      vi.mocked(post).mockResolvedValue(answer(200, { pushed: true }));
+      const wrapper = await open();
+      for (const key of ["ArrowDown", "Enter"]) {
+        box(wrapper).element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        await flushPromises();
+      }
+      expect((box(wrapper).element as HTMLInputElement).value).toBe("Apple");
+      expect(listed(wrapper)).toEqual([]);
+      await wrapper.find(".field-edit").trigger("submit");
+      await flushPromises();
+      expect(post).toHaveBeenCalledWith("/api/tickets/SPD-1/edit", expect.objectContaining({ field: "epic", from: "Zebra", to: "Apple" }));
     });
 
     it("says nothing about a label it offers", async () => {
@@ -2966,6 +3012,7 @@ describe("the epic box", () => {
       const { wrapper } = await show("/ticket/SPD-20");
       await wrapper.find('button[aria-label="Edit epic"]').trigger("click");
       await flushPromises();
+      expect(listed(wrapper), "it gets the list too").toEqual(WANT);
       await box(wrapper).setValue("Brand new");
       expect(hint(wrapper).exists()).toBe(false);
     });
@@ -2984,15 +3031,17 @@ describe("the epic box", () => {
 
   describe("on the New ticket form", () => {
     const box = (w: VueWrapper) => w.findAll(".new-ticket label").find((l) => l.text().startsWith("Epic"))!.find("input");
+    const offered = (w: VueWrapper) => w.findAll("#epic-suggestions option").map((o) => o.attributes("value"));
     const hint = (w: VueWrapper) => w.find(".new-ticket .field-hint");
     const open = async () => {
       board.value = epicBoard();
       return (await show("/new")).wrapper;
     };
 
-    it("offers open epics, then labels with no epic ticket, and no closed ones", async () => {
+    it("offers open epics, then labels with no epic ticket, and no closed ones, in the browser's own list", async () => {
       const wrapper = await open();
       expect(box(wrapper).attributes("list")).toBe("epic-suggestions");
+      expect(box(wrapper).attributes("role")).toBeUndefined();
       expect(offered(wrapper)).toEqual(WANT);
       expect(hint(wrapper).exists()).toBe(false);
     });
