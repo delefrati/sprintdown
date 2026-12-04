@@ -275,6 +275,20 @@ table.tickets { width: 100%; border-collapse: collapse; background: var(--panel)
 .field-edit { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
 .field-edit input { flex: 1 1 160px; min-width: 0; }
 .field-hint { flex-basis: 100%; margin: 0; font-size: 12px; }
+/* A box's list of entries (SuggestBox) shows over the page under the box, as wide
+   as the box, so it stays in the window, and a long one scrolls. */
+.suggest { position: relative; display: flex; flex: 1 1 160px; min-width: 0; }
+.suggest input { flex: 1; min-width: 0; }
+.suggest-list {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 10;
+  max-height: min(16em, 50vh); overflow-y: auto; margin: 2px 0 0; padding: 4px; list-style: none;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel); box-shadow: 0 4px 16px rgba(0, 0, 0, .2);
+}
+.suggest-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 4px 10px; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
+.suggest-list li:hover, .suggest-list li.active { background: var(--pill); }
+.suggest-list li.current .suggest-value { font-weight: 600; }
+.suggest-label, .suggest-current { color: var(--muted); font-size: 12px; }
+.suggest-current { margin-left: auto; }
 .banner.field-notice { flex-basis: 100%; margin: 4px 0 0; padding: 4px 8px; }
 .deps li, .history li { margin: 2px 0; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }

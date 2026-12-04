@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // FieldEditor shows a ticket's field, its slot, with an Edit button, and
 // edits it in place: Save or Enter saves it, Cancel or Escape puts it back. The
-// owner's box suggests handles, with the people setting's names as their labels,
-// so typing part of a name finds its handle, and says when one is new; the epic's box
-// suggests open epics and says when a label is new or its epic is closed.
+// owner's box lists every handle when it opens, with the people setting's names
+// as their labels, and filters them as the user types, by handle or name, and
+// says when one is new; the epic's box suggests open epics and says when a label
+// is new or its epic is closed.
 import { computed, nextTick, ref, shallowRef } from "vue";
+import SuggestBox from "./SuggestBox.vue";
 import { inputText, saveInput, type EditField } from "../edits";
 import type { Notice } from "../moves";
 import { collaborators, loadCollaborators, loadedBoard, names, serverIndex } from "../store";
@@ -22,6 +24,7 @@ const text = ref("");
 const busy = ref(false);
 const notice = shallowRef<Notice | null>(null);
 const box = ref<HTMLInputElement | null>(null);
+const suggest = ref<InstanceType<typeof SuggestBox> | null>(null);
 const editButton = ref<HTMLButtonElement | null>(null);
 
 // stop ends the edit, with the focus back on the Edit button, so the keyboard
@@ -39,10 +42,11 @@ const server = () => serverIndex.value.get(props.ticket.id) ?? props.ticket;
 
 const isOwner = computed(() => props.field === "owner");
 const isEpic = computed(() => props.field === "epic");
-const listID = computed(() => (isOwner.value ? "owner-suggestions" : isEpic.value ? "epic-suggestions" : undefined));
+const listID = computed(() => (isEpic.value ? "epic-suggestions" : undefined));
 const suggestions = computed(() =>
   isOwner.value ? ownerSuggestions(loadedBoard.value.tickets, loadedBoard.value.people, collaborators.value ?? [])
     : isEpic.value ? epicSuggestions(loadedBoard.value) : []);
+const ownerEntries = computed(() => (isOwner.value ? suggestions.value.map((h) => ({ value: h, label: ownerName(h, names.value) || undefined })) : []));
 // isNew says the handle typed is in none of them. It waits for the collaborators,
 // so it doesn't call one of them new. Owners are free text, so it can still be saved.
 const isNew = computed(() => {
@@ -68,7 +72,8 @@ async function start() {
   notice.value = null;
   editing.value = true;
   await nextTick();
-  box.value?.focus();
+  if (suggest.value) suggest.value.focus();
+  else box.value?.focus();
 }
 
 function cancel() {
@@ -90,9 +95,11 @@ async function submit() {
 <template>
   <div class="field-editor">
     <form v-if="editing" class="field-edit" @submit.prevent="submit" @keydown.esc.prevent="cancel">
-      <input ref="box" v-model="text" :aria-label="field" :disabled="busy" :list="listID">
+      <SuggestBox v-if="isOwner" id="owner-suggestions" ref="suggest" v-model="text" :label="field" :disabled="busy"
+        :entries="ownerEntries" :current="server().owner" />
+      <input v-else ref="box" v-model="text" :aria-label="field" :disabled="busy" :list="listID">
       <datalist v-if="listID" :id="listID">
-        <option v-for="h in suggestions" :key="h" :value="h" :label="isOwner ? ownerName(h, names) || undefined : undefined"></option>
+        <option v-for="h in suggestions" :key="h" :value="h"></option>
       </datalist>
       <button type="submit" :disabled="busy">{{ busy ? "Saving…" : "Save" }}</button>
       <button type="button" :disabled="busy" @click="cancel">Cancel</button>

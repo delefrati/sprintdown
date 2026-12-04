@@ -2276,13 +2276,24 @@ describe("editing a ticket", () => {
 
 describe("the owner box's suggestions", () => {
   const box = (w: VueWrapper) => w.find('input[aria-label="owner"]');
-  const offered = (w: VueWrapper) => w.findAll("#owner-suggestions option").map((o) => o.attributes("value"));
+  const options = (w: VueWrapper) => w.findAll("#owner-suggestions [role=option]");
+  const offered = (w: VueWrapper) => options(w).map((o) => o.find(".suggest-value").text());
+  // listed is what the list shows, none while it's closed.
+  const listed = (w: VueWrapper) => (box(w).attributes("aria-expanded") === "true" ? offered(w) : []);
+  const option = (w: VueWrapper, handle: string) => options(w).find((o) => o.find(".suggest-value").text() === handle)!;
   const hint = (w: VueWrapper) => w.find(".field-hint");
   const asked = () => vi.mocked(api).mock.calls.filter(([path]) => path === "/api/collaborators").length;
+  const press = async (w: VueWrapper, key: string) => {
+    const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    box(w).element.dispatchEvent(e);
+    await flushPromises();
+    return e.defaultPrevented;
+  };
   // open shows the ticket page with collaborators answering as given, and opens
-  // the owner box.
-  const open = async (collaborators: () => Promise<Response>, names?: Record<string, string>) => {
-    board.value = boardWith("SPD-1", { owner: "bob" });
+  // the owner box of a ticket that has owner, in the document so the box takes
+  // the focus.
+  const open = async (collaborators: () => Promise<Response>, names?: Record<string, string>, owner = "bob") => {
+    board.value = boardWith("SPD-1", { owner });
     board.value.people = ["ana", "bob"];
     if (names) board.value.names = names;
     board.value.problems = []; // the test board's own, so only a new banner would show
@@ -2290,8 +2301,8 @@ describe("the owner box's suggestions", () => {
     vi.mocked(api).mockImplementation(async (path: string) =>
       path === "/api/collaborators" ? collaborators()
         : path === "/api/board" ? answer(200, b)
-          : answer(200, ticketPage({ id: "SPD-1", owner: "bob" })));
-    const { wrapper } = await show("/ticket/SPD-1");
+          : answer(200, ticketPage({ id: "SPD-1", owner })));
+    const { wrapper } = await show("/ticket/SPD-1", document.body);
     await wrapper.find('button[aria-label="Edit owner"]').trigger("click");
     await flushPromises();
     return wrapper;
@@ -2299,29 +2310,153 @@ describe("the owner box's suggestions", () => {
 
   it("offers the tickets' owners, the people and the collaborators, in that order", async () => {
     const wrapper = await open(async () => answer(200, { collaborators: ["cy", "ana"] }));
-    expect(box(wrapper).attributes("list")).toBe("owner-suggestions");
+    expect(box(wrapper).attributes("aria-controls")).toBe("owner-suggestions");
     expect(offered(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
   });
 
-  it("labels a handle with its name, so typing part of the name finds it, and saves the handle", async () => {
+  it("lists every handle when it opens, with the owner marked and its text selected", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }));
+    expect(listed(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+    expect(options(wrapper).filter((o) => o.classes("current")).map((o) => o.find(".suggest-value").text())).toEqual(["bob"]);
+    expect(option(wrapper, "bob").find(".suggest-current").text()).toBe("current");
+    const input = box(wrapper).element as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["bob", 0, 3]);
+  });
+
+  it("opens empty on a ticket with no owner, with the same list and none marked", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }), undefined, "");
+    expect((box(wrapper).element as HTMLInputElement).value).toBe("");
+    expect(listed(wrapper)).toEqual(["bo", "ana", "bob", "cy"]); // bob owns no ticket now, so comes with the people
+    expect(wrapper.findAll("#owner-suggestions .current")).toHaveLength(0);
+  });
+
+  it("filters once the text changes, by handle or name, in any case, and shows them all again when cleared", async () => {
     const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }), { ana: "Ana Lee", cy: "Cy Ode" });
-    const options = wrapper.findAll("#owner-suggestions option").map((o) => [o.attributes("value"), o.attributes("label")]);
-    expect(options).toEqual([["bo", undefined], ["bob", undefined], ["ana", "Ana Lee"], ["cy", "Cy Ode"]]);
+    await box(wrapper).setValue("LEE");
+    expect(listed(wrapper)).toEqual(["ana"]);
+    await box(wrapper).setValue(" Bo");
+    expect(listed(wrapper)).toEqual(["bo", "bob"]);
+    await box(wrapper).setValue("");
+    expect(listed(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+    await box(wrapper).setValue("zed");
+    expect(listed(wrapper)).toEqual([]);
+    expect(box(wrapper).attributes("aria-expanded")).toBe("false");
+  });
+
+  it("labels a handle with its name, and a click on it puts the handle in the box and saves that", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }), { ana: "Ana Lee", cy: "Cy Ode" });
+    const shown = options(wrapper).map((o) => [o.find(".suggest-value").text(), o.find(".suggest-label").exists() ? o.find(".suggest-label").text() : undefined]);
+    expect(shown).toEqual([["bo", undefined], ["bob", undefined], ["ana", "Ana Lee"], ["cy", "Cy Ode"]]);
     vi.mocked(post).mockResolvedValue(answer(200, { commit: "abc", pushed: true, ticket: ticket({ id: "SPD-1", owner: "ana" }) }));
-    await box(wrapper).setValue("ana"); // what picking "Ana Lee" puts in the box
+    await box(wrapper).setValue("lee");
+    await option(wrapper, "ana").trigger("click");
+    expect((box(wrapper).element as HTMLInputElement).value).toBe("ana");
+    expect(listed(wrapper)).toEqual([]);
+    expect(wrapper.find("form.field-edit").exists()).toBe(true);
     expect(hint(wrapper).exists()).toBe(false);
     await wrapper.find("form.field-edit").trigger("submit");
     await flushPromises();
     expect(vi.mocked(post).mock.calls[0]![1]).toMatchObject({ to: "ana" });
   });
 
+  it("Down and Up reach a handle, and Enter puts it in the box and closes the list", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }));
+    const on = () => wrapper.find("#owner-suggestions .active .suggest-value").text();
+    expect(await press(wrapper, "ArrowDown")).toBe(true);
+    expect(on()).toBe("bo");
+    await press(wrapper, "ArrowDown");
+    await press(wrapper, "ArrowDown");
+    expect(on()).toBe("ana");
+    await press(wrapper, "ArrowUp");
+    expect(on()).toBe("bob");
+    expect(await press(wrapper, "Enter"), "Enter picks, and doesn't save yet").toBe(true);
+    expect((box(wrapper).element as HTMLInputElement).value).toBe("bob");
+    expect(listed(wrapper)).toEqual([]);
+    expect(await press(wrapper, "Enter"), "with no entry reached, Enter is the form's, which saves").toBe(false);
+    await press(wrapper, "ArrowDown");
+    expect(listed(wrapper), "Down opens the list again, with every handle").toEqual(["bo", "bob", "ana", "cy"]);
+  });
+
+  it("goes round the ends, and from none Up goes to the last", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: ["cy"] }));
+    const on = () => wrapper.find("#owner-suggestions .active .suggest-value").text();
+    await press(wrapper, "ArrowUp");
+    expect(on()).toBe("cy");
+    await press(wrapper, "ArrowDown");
+    expect(on()).toBe("bo");
+  });
+
+  it("Escape closes the list first, then cancels the edit", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: [] }));
+    expect(await press(wrapper, "Escape")).toBe(true);
+    expect(listed(wrapper)).toEqual([]);
+    expect(wrapper.find("form.field-edit").exists()).toBe(true);
+    await press(wrapper, "Escape");
+    expect(wrapper.find("form.field-edit").exists()).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("Tab or a click outside closes the list and leaves the edit open", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: [] }));
+    expect(await press(wrapper, "Tab")).toBe(false);
+    expect(listed(wrapper)).toEqual([]);
+    await box(wrapper).trigger("click");
+    expect(listed(wrapper)).toEqual(["bo", "bob", "ana"]);
+    await box(wrapper).trigger("blur");
+    expect(listed(wrapper)).toEqual([]);
+    expect(wrapper.find("form.field-edit").exists()).toBe(true);
+  });
+
+  it("is a combobox and its listbox for a screen reader, with the entry the keyboard is on", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: [] }));
+    expect(box(wrapper).attributes()).toMatchObject({ role: "combobox", "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": "owner-suggestions" });
+    expect(wrapper.find("#owner-suggestions").attributes("role")).toBe("listbox");
+    expect(box(wrapper).attributes("aria-activedescendant")).toBeUndefined();
+    await press(wrapper, "ArrowDown");
+    await press(wrapper, "ArrowDown");
+    const id = box(wrapper).attributes("aria-activedescendant")!;
+    expect(wrapper.find("#" + id).find(".suggest-value").text()).toBe("bob");
+    expect(wrapper.find("#" + id).attributes("aria-selected")).toBe("true");
+    expect(options(wrapper).filter((o) => o.attributes("aria-selected") === "true")).toHaveLength(1);
+  });
+
+  it("shows a long list over the page, as wide as the box, scrolling in a set height", () => {
+    // The test DOM has no layout, so this reads the rules; a browser check shows them.
+    const rule = styles.match(/\.suggest-list \{([^}]*)\}/)![1]!;
+    for (const part of ["position: absolute", "top: 100%", "left: 0", "right: 0", "max-height:", "overflow-y: auto"]) expect(rule).toContain(part);
+    expect(styles).toMatch(/\.suggest \{[^}]*position: relative/);
+    expect(styles).toMatch(/\.suggest-list li \{[^}]*overflow-wrap: anywhere/);
+  });
+
+  it("keeps the press in the list from taking the focus out of the box", async () => {
+    const wrapper = await open(async () => answer(200, { collaborators: [] }));
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    option(wrapper, "ana").element.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+  });
+
   it("offers the rest while the collaborators are on their way", async () => {
     const later = deferred<Response>();
     const wrapper = await open(() => later.promise);
-    expect(offered(wrapper)).toEqual(["bo", "bob", "ana"]);
+    expect(listed(wrapper)).toEqual(["bo", "bob", "ana"]);
     later.resolve(answer(200, { collaborators: ["cy"] }));
     await flushPromises();
-    expect(offered(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+    expect(listed(wrapper)).toEqual(["bo", "bob", "ana", "cy"]);
+  });
+
+  it("adds collaborators that come later to the end, filtered by what's typed, and the keyboard stays on its entry", async () => {
+    const later = deferred<Response>();
+    const wrapper = await open(() => later.promise);
+    await box(wrapper).setValue("b");
+    await press(wrapper, "ArrowDown");
+    await press(wrapper, "ArrowDown");
+    const on = () => wrapper.find("#owner-suggestions .active .suggest-value").text();
+    expect(on()).toBe("bob");
+    later.resolve(answer(200, { collaborators: ["cy", "bea"] }));
+    await flushPromises();
+    expect(listed(wrapper)).toEqual(["bo", "bob", "bea"]);
+    expect(on()).toBe("bob");
   });
 
   it.each([
