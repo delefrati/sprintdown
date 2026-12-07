@@ -268,7 +268,7 @@ func TestTicketPageRendersMarkdown(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"<h1>Plan</h1>", `type="checkbox"`, "<table>"} {
+	for _, want := range []string{`<h1 id="user-content-plan">Plan</h1>`, `type="checkbox"`, "<table>"} {
 		if !strings.Contains(got.BodyHTML, want) {
 			t.Errorf("body_html lacks %q:\n%s", want, got.BodyHTML)
 		}

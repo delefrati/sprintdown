@@ -264,7 +264,7 @@ func TestAFilesFrontmatterIsntRendered(t *testing.T) {
 		if res.StatusCode != 200 || json.Unmarshal(body, &ans) != nil {
 			t.Fatalf("status %d: %s", res.StatusCode, body)
 		}
-		if !strings.Contains(ans.HTML, "<hr") || !strings.Contains(ans.HTML, "<h2>status: draft") {
+		if !strings.Contains(ans.HTML, "<hr") || !strings.Contains(ans.HTML, `<h2 id="user-content-status-draftdate-2026-03-02">status: draft`) {
 			t.Errorf("not rendered as before:\n%s", ans.HTML)
 		}
 	})

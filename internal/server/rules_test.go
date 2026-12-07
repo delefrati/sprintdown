@@ -92,7 +92,7 @@ func TestInstructionsOnTheBoard(t *testing.T) {
 	testrepo.PushFrom(t, e.bare, "tickets/INSTRUCTIONS.md", "# Writing a ticket\n\nEnd with a **Done when:** line.\n", "instructions")
 	withRules(t, e, rulesYAML)
 	b := board(t, e.ts)
-	if want := "<h1>Writing a ticket</h1>\n<p>End with a <strong>Done when:</strong> line.</p>\n"; b.InstructionsHTML != want {
+	if want := `<h1 id="user-content-writing-a-ticket">Writing a ticket</h1>` + "\n<p>End with a <strong>Done when:</strong> line.</p>\n"; b.InstructionsHTML != want {
 		t.Errorf("instructions %q, want %q", b.InstructionsHTML, want)
 	}
 	if !reflect.DeepEqual(b.RequiredFields, []string{"points", "epic"}) {

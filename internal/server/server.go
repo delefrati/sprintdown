@@ -685,10 +685,11 @@ func renderBody(body string) (string, error) {
 
 // markdown renders ticket bodies. Raw HTML in a body is left out and unsafe
 // link targets such as javascript: are dropped, goldmark's defaults. Links to
-// files kept with a ticket are marked for the page (see markFiles).
+// files kept with a ticket are marked for the page (see markFiles), and its
+// headings and bold-only paragraphs get ids, for links to them (see markParts).
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer)),
+	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer, partTransformer)),
 )
 
 // renderFile renders a markdown file kept with a ticket as a body is, with raw

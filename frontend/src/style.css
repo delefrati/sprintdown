@@ -297,6 +297,15 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown img { max-width: 100%; height: auto; }
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
+/* A link to a part of a ticket: the mark at the end of a heading or a bold-only
+   paragraph shows on hover and on keyboard focus, and the part a link opens is
+   at the top of the view, marked for a moment (see parts.ts). */
+.markdown .part-link { margin-left: 6px; color: var(--muted); font-weight: 400; opacity: 0; }
+.markdown .part-link:hover { color: var(--accent); }
+.markdown [id^="user-content-"]:hover > .part-link, .markdown .part-link:focus-visible { opacity: 1; }
+.markdown [id^="user-content-"] { scroll-margin-top: 12px; }
+.markdown .part-shown { animation: part-shown 2s ease-out; }
+@keyframes part-shown { from { background: var(--warn-bg); box-shadow: 0 0 0 4px var(--warn-bg); } to { background: transparent; box-shadow: 0 0 0 4px transparent; } }
 /* a ticket's attachments, below its body, and an image opened full size */
 .attachments h2 { margin: 16px 0 6px; font-size: 14px; }
 .attachments ul { margin: 0; padding: 0; list-style: none; }
@@ -449,7 +458,7 @@ table.bars { width: 100%; border-collapse: collapse; background: var(--panel); b
   /* What's for working on the page, not its content. */
   header, #banners, main .banner, .notices, .print-button, .module-actions,
   .field-editor select, .field-editor .edit, .field-editor .edit-locked, .body-editor > .edit,
-  .ticket-tabs, #ticket-panel-history, .toolbar select, .toolbar .pager,
+  .ticket-tabs, #ticket-panel-history, .toolbar select, .toolbar .pager, .part-link,
   .filter-button, .filter-panel, .chip-remove { display: none !important; }
   /* The body prints even with the History tab open. */
   #ticket-panel-body { display: block !important; }

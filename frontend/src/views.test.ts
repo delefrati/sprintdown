@@ -2057,6 +2057,130 @@ describe("the ticket page's tabs", () => {
   });
 });
 
+describe("links to a part of a ticket", () => {
+  const html = '<h2 id="user-content-decision">Decision</h2><p>Some text, <strong>bold</strong> in it.</p>' +
+    '<p id="user-content-ana-lee-2026-05-29"><strong>Ana Lee, 2026-05-29</strong></p>' +
+    '<h2 id="user-content-revisão">Revisão</h2>';
+  // scrolled are the parts scrolled into view, by id, in order.
+  let scrolled: string[];
+  let toTop: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    scrolled = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { scrolled.push(this.id); });
+    toTop = vi.fn();
+    vi.spyOn(window, "scrollTo").mockImplementation(toTop as never);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function page(path: string) {
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: html })));
+    return show(path);
+  }
+  const part = (wrapper: VueWrapper, name: string) => wrapper.find<HTMLElement>(`[id="user-content-${name}"]`);
+  const mark = (wrapper: VueWrapper, name: string) => part(wrapper, name).find<HTMLAnchorElement>(".part-link");
+  const missing = (wrapper: VueWrapper) => wrapper.find(".missing-part");
+
+  it("ends each heading and bold-only paragraph with a link to it", async () => {
+    const { wrapper } = await page("/ticket/SPD-1");
+    expect(wrapper.findAll(".markdown .part-link").map((a) => a.attributes("href"))).toEqual([
+      "#/ticket/SPD-1#decision", "#/ticket/SPD-1#ana-lee-2026-05-29", "#/ticket/SPD-1#revisão",
+    ]);
+    expect(mark(wrapper, "decision").attributes("aria-label")).toBe("Link to Decision");
+    expect(scrolled).toEqual([]);
+    expect(missing(wrapper).exists()).toBe(false);
+  });
+
+  it("opens a link at its part once the body has loaded, and marks it", async () => {
+    const reply = deferred<Response>();
+    vi.mocked(api).mockReturnValue(reply.promise);
+    const { wrapper } = await show("/ticket/SPD-1#ana-lee-2026-05-29");
+    expect(scrolled).toEqual([]);
+    reply.resolve(answer(200, ticketPage({ id: "SPD-1", body_html: html })));
+    await flushPromises();
+    expect(scrolled).toEqual(["user-content-ana-lee-2026-05-29"]);
+    expect(part(wrapper, "ana-lee-2026-05-29").classes()).toContain("part-shown");
+    expect(missing(wrapper).exists()).toBe(false);
+  });
+
+  it("opens a link with letters such as ã, as a new tab sends it too", async () => {
+    let { wrapper } = await page("/ticket/SPD-1#revisão");
+    expect(scrolled).toEqual(["user-content-revisão"]);
+    wrapper.unmount();
+    scrolled = [];
+    ({ wrapper } = await page("/ticket/SPD-1#revis%C3%A3o"));
+    expect(scrolled).toEqual(["user-content-revisão"]);
+    expect(missing(wrapper).exists()).toBe(false);
+  });
+
+  it("puts a mark's link in the address bar when it's clicked, and scrolls there", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1");
+    const push = vi.spyOn(router, "push");
+    await mark(wrapper, "decision").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1#decision");
+    expect(scrolled).toEqual(["user-content-decision"]);
+    // Clicked again, it scrolls there again, with no new entry in the history.
+    await mark(wrapper, "decision").trigger("click");
+    await flushPromises();
+    expect(scrolled).toEqual(["user-content-decision", "user-content-decision"]);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a click with Ctrl to the browser, which opens the link in a new tab", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1");
+    await mark(wrapper, "decision").trigger("click", { ctrlKey: true });
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+    expect(scrolled).toEqual([]);
+  });
+
+  it("goes back to the part the back button leads to", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1#decision");
+    await mark(wrapper, "revisão").trigger("click");
+    await flushPromises();
+    router.back();
+    await flushPromises();
+    expect(router.currentRoute.value.hash).toBe("#decision");
+    expect(scrolled).toEqual(["user-content-decision", "user-content-revisão", "user-content-decision"]);
+  });
+
+  it("doesn't scroll again when the body is drawn again", async () => {
+    const { wrapper } = await page("/ticket/SPD-1#decision");
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: html + "<p>More</p>" })));
+    await poll((b) => { b.tickets[1]!.body = "Changed"; });
+    expect(wrapper.find(".markdown").text()).toContain("More");
+    expect(wrapper.findAll(".markdown .part-link")).toHaveLength(3);
+    expect(scrolled).toEqual(["user-content-decision"]);
+  });
+
+  it("opens a link to a part that isn't there now at the top, and says so", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1#old-heading");
+    expect(scrolled).toEqual([]);
+    expect(toTop).toHaveBeenCalledWith(0, 0);
+    expect(missing(wrapper).text()).toContain(
+      "The link leads to #old-heading, which isn't in this ticket now: its heading may have been renamed, or its comment removed.");
+    expect(wrapper.findAll(".part-shown")).toHaveLength(0);
+
+    // A link to a part that's there takes the notice away.
+    await router.push("/ticket/SPD-1#decision");
+    await flushPromises();
+    expect(missing(wrapper).exists()).toBe(false);
+    expect(scrolled).toEqual(["user-content-decision"]);
+
+    // And it can be dismissed.
+    await router.push("/ticket/SPD-1#gone");
+    await flushPromises();
+    await missing(wrapper).find("button").trigger("click");
+    expect(missing(wrapper).exists()).toBe(false);
+  });
+
+  it("finds no part among the page's own ids", async () => {
+    const { wrapper } = await page("/ticket/SPD-1#ticket-panel-body");
+    expect(scrolled).toEqual([]);
+    expect(missing(wrapper).text()).toContain("#ticket-panel-body");
+  });
+});
+
 // The rules are in the stylesheet, so these ask a real one what they do.
 // stubPrint stands in for the browser's print, which the test DOM doesn't have.
 function stubPrint() {

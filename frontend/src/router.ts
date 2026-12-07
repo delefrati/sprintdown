@@ -12,7 +12,8 @@ import NewTicketView from "./views/NewTicketView.vue";
 import SettingsView from "./views/SettingsView.vue";
 
 // Routes live in the URL's hash, so the server only serves one page:
-// #/board/<sprint>, #/list?<filters>, #/ticket/<ID>?tab=history, #/charts/<sprint>,
+// #/board/<sprint>, #/list?<filters>, #/ticket/<ID>?tab=history, #/ticket/<ID>#<part>
+// for a part of its body (see parts.ts), #/charts/<sprint>,
 // #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new, #/settings, and
 // #/file/files/<hash>/<name> for a file kept with a ticket. A route with
 // meta.nav has a link in the navigation (see pages.ts).

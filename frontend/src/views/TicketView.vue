@@ -15,6 +15,7 @@ import { api } from "../api";
 import { ticketActions, type TicketAction } from "../moduleHost";
 import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
+import { findPart, partName, partPath, showPart } from "../parts";
 import { board, loadedBoard as b, names, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, ticketPath, timeAgo } from "../tickets";
@@ -64,6 +65,45 @@ async function runAction(a: TicketAction, ticket: TicketPage) {
   } catch (err) {
     actionError.value = `${a.label} failed: ${(err as Error).message}`;
   }
+}
+
+// A link to a part of the body, #/ticket/SPD-24#decision, opens the ticket
+// there once the body has rendered: a reload, the back button and a new tab
+// too. One to a part that isn't there now, because its heading was renamed or
+// its comment removed, opens the ticket at the top, and the page says so. The
+// part is shown when the link changes, not each time the body renders again,
+// such as after a poll or an edit.
+const missingPart = shallowRef("");
+let body: HTMLElement | null = null;
+let partDue = true; // the link's part is shown when the body renders next
+function goToPart() {
+  const name = partName(route.hash);
+  missingPart.value = "";
+  if (!name || !body) return;
+  const part = findPart(body, name);
+  if (part) {
+    showPart(part);
+  } else {
+    missingPart.value = name;
+    window.scrollTo?.(0, 0);
+  }
+}
+function bodyRendered(el: HTMLElement | null) {
+  body = el;
+  if (el && partDue) {
+    partDue = false;
+    goToPart();
+  }
+}
+watch(() => route.hash, () => {
+  if (body) goToPart();
+  else partDue = true;
+});
+// A click on a part's mark puts its link in the address bar, and scrolls there
+// again when it's already there.
+function openPart(name: string) {
+  if (partName(route.hash) === name) goToPart();
+  else router.push(partPath(id, name));
 }
 
 // The tab shows the ticket, or just its ID while it hasn't loaded.
@@ -155,10 +195,14 @@ function tabKey(e: KeyboardEvent, i: number) {
       <FieldEditor class="title" :ticket="t" field="title" :locked="locked">
         <h1>{{ t.title || "(no title)" }}</h1>
       </FieldEditor>
-      <ul v-if="notice" class="notices">
-        <li :class="['banner', notice.kind]">
+      <ul v-if="notice || missingPart" class="notices">
+        <li v-if="notice" :class="['banner', notice.kind]">
           <span>{{ notice.text }}<template v-if="notice.link">{{ " " }}<RouterLink :to="ticketPath(notice.link)">{{ notice.link }}</RouterLink></template></span>
           <button type="button" :aria-label="'Dismiss the message about ' + id" @click="notices.delete(id)">×</button>
+        </li>
+        <li v-if="missingPart" class="banner warn missing-part">
+          <span>The link leads to #{{ missingPart }}, which isn't in this ticket now: its heading may have been renamed, or its comment removed.</span>
+          <button type="button" aria-label="Dismiss the message about the link" @click="missingPart = ''">×</button>
         </li>
       </ul>
       <div v-if="local" class="banner warn local">
@@ -209,7 +253,7 @@ function tabKey(e: KeyboardEvent, i: number) {
       </div>
       <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
         <BodyEditor :ticket="t" :locked="locked">
-          <MarkdownBody :html="t.body_html" />
+          <MarkdownBody :html="t.body_html" :ticket="t.id" @open-part="openPart" @rendered="bodyRendered" />
         </BodyEditor>
         <Attachments :files="t.attachments ?? []" />
       </div>

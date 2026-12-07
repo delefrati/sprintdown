@@ -318,7 +318,7 @@ func TestPreviewLeavesOutRawHTML(t *testing.T) {
 	if err := json.Unmarshal(data, &out); err != nil || res.StatusCode != 200 {
 		t.Fatalf("status %d: %s", res.StatusCode, data)
 	}
-	if !strings.Contains(out.HTML, "<h1>Title</h1>") || !strings.Contains(out.HTML, "<strong>bold</strong>") {
+	if !strings.Contains(out.HTML, `<h1 id="user-content-title">Title</h1>`) || !strings.Contains(out.HTML, "<strong>bold</strong>") {
 		t.Errorf("html %q", out.HTML)
 	}
 	for _, bad := range []string{"<script", "<b>", "javascript:"} {
