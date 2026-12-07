@@ -10,10 +10,49 @@ git. Charts such as burndown and velocity come from git history.
 The files stay the source of truth. People, scripts and AI agents read and edit them
 directly. sprintdown is just a view onto them that can also change them.
 
+![Two cards dragged to new columns, the clone synced with the two commits, then the velocity chart](.github/demo.gif)
+
 **Status:** `check` validates the tickets. `serve` shows the board, list, charts and reports,
 and moves, creates and edits tickets, with each change a commit that it pushes.
 
 The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
+
+## Try it
+
+Download the binary for your platform from the
+[latest release](https://github.com/delefrati/sprintdown/releases/latest) and put it on your
+`PATH` as `sprintdown`. On Linux and macOS, run `chmod +x` on it. There's nothing else to install.
+[Download a release](#download-a-release) has the details for macOS.
+
+Then open sprintdown's own backlog, more than 130 tickets over ten sprints:
+
+```sh
+git clone https://github.com/delefrati/sprintdown-docs
+sprintdown serve --repo sprintdown-docs --no-push
+```
+
+Open the URL it prints. With `--no-push`, every move is committed locally and never pushed, so
+drag cards around freely.
+
+**Your own tickets.** Make a git repo with a remote, and put one file per ticket in `tickets/`:
+
+```markdown
+---
+id: SPD-1
+title: Write the first ticket
+status: todo
+sprint: backlog
+---
+
+Anything in markdown.
+```
+
+Commit and push it, then run `sprintdown serve` in the repo. Without a remote, the board opens
+read-only. Every setting has a default: the columns are `todo`, `in-progress`, `review` and
+`done`, and IDs are `SPD-<number>`. Sprints go in `tickets/sprints.yml`, and other settings in
+`sprintdown.yml`. Both are in the
+[design](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#sprints-file).
+`sprintdown check` validates the tickets.
 
 ## Build
 
