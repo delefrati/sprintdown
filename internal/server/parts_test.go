@@ -59,6 +59,8 @@ func TestBoldTextInASentenceGetsNoID(t *testing.T) {
 		"*Ana Lee, in italics*",
 		"**One** **Two**",
 		"- **A bullet in bold**",
+		"- **A bullet in a loose list**\n\n- **Another**",
+		"1. **A numbered one**\n\n2. **And its next**",
 		"Plain text.",
 		"| **a** |\n|---|\n| **b** |",
 	} {
@@ -79,6 +81,9 @@ func TestPartNamesAreMadeAsGitHubMakesThem(t *testing.T) {
 		{"##  Trimmed  ", "trimmed"},
 		{"## `go test ./...` passes", "go-test--passes"},
 		{"## Tom &amp; Jerry &eacute;t&#233;", "tom--jerry-été"},
+		// An escaped & shows as is, so what follows it isn't an entity.
+		{`## Tom \&amp; Jerry`, "tom-amp-jerry"},
+		{"## &amp;#233;t&amp;#233;", "233t233"},
 		{`## \*Not\* emphasis`, "not-emphasis"},
 		{"## [A link](https://example.com) and *emphasis*", "a-link-and-emphasis"},
 		{"## ![logo](x.png) Logo", "-logo"},
@@ -89,6 +94,13 @@ func TestPartNamesAreMadeAsGitHubMakesThem(t *testing.T) {
 		{"## <b>Raw</b> HTML", "raw-html"},
 		{"**Ana Lee, 2026-05-29**", "ana-lee-2026-05-29"},
 		{"**Bo `code` _it_**", "bo-code-it"},
+		// A line break inside a bold line shows as a space, and its name has
+		// one. In a heading, GitHub leaves it out of the name.
+		{"**Ana\nLee, 2026-05-29**", "ana-lee-2026-05-29"},
+		{"**Ana  \nLee**", "ana-lee"},
+		{"**Ana\\\nLee**", "ana-lee"},
+		{"Two\nlines\n---", "twolines"},
+		{"Two  \nlines\n---", "twolines"},
 	} {
 		if got := partIDs(t, c.body); !slices.Equal(got, []string{c.want}) {
 			t.Errorf("%q: ids %q, want %q", c.body, got, c.want)
@@ -97,11 +109,30 @@ func TestPartNamesAreMadeAsGitHubMakesThem(t *testing.T) {
 }
 
 func TestARepeatedNameIsNumbered(t *testing.T) {
+	// The headings are numbered among themselves, as GitHub numbers them, and
+	// the bold line after them: notes, notes-1, notes-1-1, notes-2, then notes-3.
 	body := "## Notes\n\n## Notes\n\n**Notes**\n\n## Notes-1\n\n## Notes\n\n" +
 		"**Ana, 2026-05-29**\n\nOne.\n\n**Ana, 2026-05-29**\n\nTwo.\n"
-	want := []string{"notes", "notes-1", "notes-2", "notes-1-1", "notes-3", "ana-2026-05-29", "ana-2026-05-29-1"}
+	want := []string{"notes", "notes-1", "notes-3", "notes-1-1", "notes-2", "ana-2026-05-29", "ana-2026-05-29-1"}
 	if got := partIDs(t, body); !slices.Equal(got, want) {
 		t.Errorf("ids %q, want %q", got, want)
+	}
+}
+
+func TestABoldLineDoesntTakeAHeadingsName(t *testing.T) {
+	// GitHub gives the bold line no link, so SPD-24.md#decision is the heading.
+	html, err := renderBody("**Decision**\n\n## Decision\n\n**Decision**\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<p id="user-content-decision-1"><strong>Decision</strong></p>`,
+		`<h2 id="user-content-decision">Decision</h2>`,
+		`<p id="user-content-decision-2"><strong>Decision</strong></p>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("lacks %s:\n%s", want, html)
+		}
 	}
 }
 

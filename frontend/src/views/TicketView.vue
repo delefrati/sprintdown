@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, watchEffect } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Attachments from "../components/Attachments.vue";
 import Avatar from "../components/Avatar.vue";
@@ -15,7 +15,7 @@ import { api } from "../api";
 import { ticketActions, type TicketAction } from "../moduleHost";
 import type { EditField } from "../edits";
 import { notices, whyHeld } from "../moves";
-import { findPart, partName, partPath, showPart } from "../parts";
+import { findPart, keepInView, partName, partPath, showPart } from "../parts";
 import { board, loadedBoard as b, names, serverIndex, sortedTickets } from "../store";
 import type { TicketPage } from "../types";
 import { epicPath, fieldValue, isCancelled, isEpic, localText, ownerText, sprintLabel, sprintPath, ticketPath, timeAgo } from "../tickets";
@@ -68,37 +68,56 @@ async function runAction(a: TicketAction, ticket: TicketPage) {
 }
 
 // A link to a part of the body, #/ticket/SPD-24#decision, opens the ticket
-// there once the body has rendered: a reload, the back button and a new tab
-// too. One to a part that isn't there now, because its heading was renamed or
-// its comment removed, opens the ticket at the top, and the page says so. The
-// part is shown when the link changes, not each time the body renders again,
-// such as after a poll or an edit.
+// there once the body has rendered and its tab is open: a reload, the back
+// button and a new tab too. One to a part that isn't there now, because its
+// heading was renamed or its comment removed, opens the ticket at the top, and
+// the page says so. The part is shown when the link changes, not each time the
+// body renders again, such as after a poll or an edit. One opened with the
+// History tab open is shown when the Body tab is next opened.
 const missingPart = shallowRef("");
 let body: HTMLElement | null = null;
-let partDue = true; // the link's part is shown when the body renders next
+let partDue = true; // the link's part is still to be shown
+let stopKeeping = () => {}; // stops keeping the part shown in view (see keepInView)
 function goToPart() {
+  stopKeeping();
+  stopKeeping = () => {};
   const name = partName(route.hash);
   missingPart.value = "";
   if (!name || !body) return;
   const part = findPart(body, name);
   if (part) {
     showPart(part);
+    stopKeeping = keepInView(part, body);
   } else {
     missingPart.value = name;
     window.scrollTo?.(0, 0);
   }
 }
+// showDuePart shows the link's part, when it's still to be shown and can be:
+// the body has rendered, and isn't hidden by the History tab.
+function showDuePart() {
+  if (!partDue || !body || tab.value !== "body") return;
+  partDue = false;
+  goToPart();
+}
 function bodyRendered(el: HTMLElement | null) {
   body = el;
-  if (el && partDue) {
-    partDue = false;
-    goToPart();
-  }
+  // A poll can bring back the part the notice says is gone: the notice goes,
+  // with no scroll, since the link didn't change.
+  if (el && missingPart.value && findPart(el, missingPart.value)) missingPart.value = "";
+  showDuePart();
 }
-watch(() => route.hash, () => {
-  if (body) goToPart();
-  else partDue = true;
+// The part is shown on the next tick, once the whole update is done, so a link
+// that also opens the Body tab finds the body shown and can scroll it: v-show
+// shows it after even a post-flush watcher has run.
+watch([() => route.hash, () => route.query.tab], ([hash], [oldHash]) => {
+  if (hash !== oldHash) {
+    partDue = true;
+    missingPart.value = "";
+  }
+  void nextTick(showDuePart);
 });
+onBeforeUnmount(() => stopKeeping());
 // A click on a part's mark puts its link in the address bar, and scrolls there
 // again when it's already there.
 function openPart(name: string) {
@@ -159,8 +178,9 @@ const tabs = computed((): { name: Tab; label: string }[] => [
   { name: "history", label: history.value.length ? `History (${history.value.length})` : "History" },
 ]);
 const tab = computed((): Tab => (route.query.tab === "history" ? "history" : "body"));
+// The link's part stays in the address, so a reload still leads to it.
 function pick(name: Tab) {
-  router.replace({ query: { ...route.query, tab: name === "body" ? undefined : name } });
+  router.replace({ query: { ...route.query, tab: name === "body" ? undefined : name }, hash: route.hash });
 }
 // The arrow keys, Home and End go from tab to tab, and only the open tab is in
 // the page's Tab order, as is usual for tabs.

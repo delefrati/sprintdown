@@ -2077,7 +2077,7 @@ describe("links to a part of a ticket", () => {
     return show(path);
   }
   const part = (wrapper: VueWrapper, name: string) => wrapper.find<HTMLElement>(`[id="user-content-${name}"]`);
-  const mark = (wrapper: VueWrapper, name: string) => part(wrapper, name).find<HTMLAnchorElement>(".part-link");
+  const mark = (wrapper: VueWrapper, name: string) => wrapper.find<HTMLAnchorElement>(`[id="user-content-${name}"] + .part-link`);
   const missing = (wrapper: VueWrapper) => wrapper.find(".missing-part");
 
   it("ends each heading and bold-only paragraph with a link to it", async () => {
@@ -2178,6 +2178,112 @@ describe("links to a part of a ticket", () => {
     const { wrapper } = await page("/ticket/SPD-1#ticket-panel-body");
     expect(scrolled).toEqual([]);
     expect(missing(wrapper).text()).toContain("#ticket-panel-body");
+  });
+
+  it("puts each mark beside its part, not in it, so a heading's name and text are its own", async () => {
+    const { wrapper } = await page("/ticket/SPD-1");
+    expect(part(wrapper, "decision").text()).toBe("Decision");
+    expect(part(wrapper, "decision").find(".part-link").exists()).toBe(false);
+    expect(mark(wrapper, "decision").element.parentElement!.className).toBe("part");
+  });
+
+  it("hides a mark from the pointer until its part is hovered, and shows it faintly with no hover", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = styles;
+    document.head.append(sheet);
+    try {
+      vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: html })));
+      const { wrapper } = await show("/ticket/SPD-1", document.body);
+      const style = getComputedStyle(mark(wrapper, "decision").element);
+      expect([style.opacity, style.pointerEvents]).toEqual(["0", "none"]);
+      // The test DOM has no :hover, nor a screen with no hover, so these read
+      // as written; a browser check is what shows them working.
+      expect(styles).toContain(".markdown .part:hover > .part-link, .markdown .part-link:focus-visible { opacity: 1; pointer-events: auto; }");
+      expect(styles).toContain("@media (hover: none) { .markdown .part-link { opacity: 0.45; pointer-events: auto; } }");
+    } finally {
+      sheet.remove();
+    }
+  });
+
+  it("keeps the part in the address when the tab changes, and doesn't scroll", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1#decision");
+    await wrapper.find("#ticket-tab-history").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1?tab=history#decision");
+    await wrapper.find("#ticket-tab-body").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1#decision");
+    expect(scrolled).toEqual(["user-content-decision"]);
+  });
+
+  it("opens a link with the History tab open at its part once the Body tab is open", async () => {
+    const { wrapper } = await page("/ticket/SPD-1?tab=history#decision");
+    expect(scrolled).toEqual([]);
+    expect(missing(wrapper).exists()).toBe(false);
+    await wrapper.find("#ticket-tab-body").trigger("click");
+    await flushPromises();
+    expect(scrolled).toEqual(["user-content-decision"]);
+    expect(part(wrapper, "decision").classes()).toContain("part-shown");
+  });
+
+  it("scrolls to the part once the Body tab a link opens is shown", async () => {
+    // shown says, for each scroll, whether the body was shown then.
+    const shown: boolean[] = [];
+    vi.mocked(Element.prototype.scrollIntoView).mockImplementation(function (this: Element) {
+      scrolled.push(this.id);
+      shown.push(this.closest<HTMLElement>("#ticket-panel-body")!.style.display !== "none");
+    });
+    const { router } = await page("/ticket/SPD-1?tab=history");
+    await router.push("/ticket/SPD-1#decision");
+    await flushPromises();
+    expect(scrolled).toEqual(["user-content-decision"]);
+    expect(shown).toEqual([true]);
+  });
+
+  it("keeps the part in view while an image above it loads", async () => {
+    // The test DOM has every image complete at once; a browser's is still loading.
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    const withImage = '<p><img src="shot.png" alt="shot"></p>' + html;
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: withImage })));
+    const { wrapper } = await show("/ticket/SPD-1#decision");
+    expect(scrolled).toEqual(["user-content-decision"]);
+    wrapper.find("img").element.dispatchEvent(new Event("load"));
+    expect(scrolled).toEqual(["user-content-decision", "user-content-decision"]);
+  });
+
+  it("opens a part from a link to it in the body, as a git host does", async () => {
+    const withLink = html + '<p>See <a href="#decision">the decision</a>.</p>';
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: withLink })));
+    const { wrapper, router } = await show("/ticket/SPD-1");
+    const link = wrapper.find('.markdown p a[href*="decision"]');
+    expect(link.attributes("href")).toBe("#/ticket/SPD-1#decision");
+    await link.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1#decision");
+    expect(scrolled).toEqual(["user-content-decision"]);
+  });
+
+  it("takes the notice away when a poll brings the part back, and doesn't scroll", async () => {
+    const renamed = html.replace('"user-content-decision">Decision<', '"user-content-decisions">Decisions<');
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: renamed })));
+    const { wrapper } = await show("/ticket/SPD-1#decision");
+    expect(missing(wrapper).exists()).toBe(true);
+    vi.mocked(api).mockImplementation(async () => answer(200, ticketPage({ id: "SPD-1", body_html: html })));
+    await poll((b) => { b.tickets[1]!.body = "Changed"; });
+    expect(part(wrapper, "decision").exists()).toBe(true);
+    expect(missing(wrapper).exists()).toBe(false);
+    expect(scrolled).toEqual([]);
+  });
+
+  it("takes the notice away when the link changes while the body is being edited", async () => {
+    const { wrapper, router } = await page("/ticket/SPD-1#gone");
+    expect(missing(wrapper).exists()).toBe(true);
+    await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".markdown").exists()).toBe(false);
+    await router.push("/ticket/SPD-1#decision");
+    await flushPromises();
+    expect(missing(wrapper).exists()).toBe(false);
   });
 });
 

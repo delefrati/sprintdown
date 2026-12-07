@@ -297,12 +297,22 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown img { max-width: 100%; height: auto; }
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
-/* A link to a part of a ticket: the mark at the end of a heading or a bold-only
-   paragraph shows on hover and on keyboard focus, and the part a link opens is
-   at the top of the view, marked for a moment (see parts.ts). */
-.markdown .part-link { margin-left: 6px; color: var(--muted); font-weight: 400; opacity: 0; }
+/* A link to a part of a ticket: the mark beside a heading or a bold-only
+   paragraph, in the margin before it, shows on hover and on keyboard focus, and
+   the part a link opens is at the top of the view, marked for a moment (see
+   parts.ts). A hidden mark takes no clicks. With no hover, as on a phone, it
+   shows faintly. The wrapper has no margin or padding, so the part's margins
+   are as they were. */
+.markdown .part { position: relative; }
+.markdown .part-link {
+  position: absolute; top: 0; bottom: 0; left: -18px; width: 16px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-weight: 400; text-decoration: none; user-select: none;
+  opacity: 0; pointer-events: none;
+}
 .markdown .part-link:hover { color: var(--accent); }
-.markdown [id^="user-content-"]:hover > .part-link, .markdown .part-link:focus-visible { opacity: 1; }
+.markdown .part:hover > .part-link, .markdown .part-link:focus-visible { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .markdown .part-link { opacity: 0.45; pointer-events: auto; } }
 .markdown [id^="user-content-"] { scroll-margin-top: 12px; }
 .markdown .part-shown { animation: part-shown 2s ease-out; }
 @keyframes part-shown { from { background: var(--warn-bg); box-shadow: 0 0 0 4px var(--warn-bg); } to { background: transparent; box-shadow: 0 0 0 4px transparent; } }

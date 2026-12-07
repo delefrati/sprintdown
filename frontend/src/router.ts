@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory, type RouterHistory } from "vue-router";
+import { createRouter, createWebHashHistory, type RouteLocationNormalized, type RouterHistory } from "vue-router";
 import "./pages"; // the routes' meta.nav type
 import { navIcons } from "./navIcons";
 import BoardView from "./views/BoardView.vue";
@@ -54,7 +54,17 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       // Anything else shows the current sprint's board.
       { path: "/:rest(.*)*", component: BoardView },
     ],
-    // A new page starts at the top. Changing the backlog's filters doesn't.
-    scrollBehavior: (to, from) => (to.path === from.path ? false : { top: 0 }),
+    scrollBehavior: pageScroll,
   });
+}
+
+// pageScroll is where a page opens. A new page starts at the top. Changing the
+// List's filters doesn't, nor does a link to a part of a ticket, which the
+// ticket page scrolls to itself (see parts.ts). Back from a part to the ticket's
+// own address goes back to where the page was: saved is that place, given only
+// for the back and forward buttons.
+export function pageScroll(to: RouteLocationNormalized, from: RouteLocationNormalized,
+  saved: { left: number; top: number } | null): false | { left?: number; top: number } {
+  if (to.path !== from.path) return { top: 0 };
+  return saved && from.hash && !to.hash ? saved : false;
 }
