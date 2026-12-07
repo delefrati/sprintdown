@@ -15,7 +15,8 @@ directly. sprintdown is just a view onto them that can also change them.
 **Status:** `check` validates the tickets. `serve` shows the board, list, charts and reports,
 and moves, creates and edits tickets, with each change a commit that it pushes.
 
-The design, docs and backlog live in [sprintdown-docs](https://github.com/delefrati/sprintdown-docs), which is also the repo sprintdown is tested against.
+The design docs and the backlog live in a separate repo, `sprintdown-docs`, which isn't public.
+It's also the repo sprintdown is tested against.
 
 ## Try it
 
@@ -24,17 +25,32 @@ Download the binary for your platform from the
 `PATH` as `sprintdown`. On Linux and macOS, run `chmod +x` on it. There's nothing else to install.
 [Download a release](#download-a-release) has the details for macOS.
 
-Then open sprintdown's own backlog, more than 130 tickets over ten sprints:
+Then make a repo to try it on, with a sprint and three tickets, in a shell such as bash (Git Bash
+on Windows). Its remote is a folder next to it, so nothing leaves your machine:
 
 ```sh
-git clone https://github.com/delefrati/sprintdown-docs
-sprintdown serve --repo sprintdown-docs --no-push
+mkdir -p sprintdown-try/tickets && cd sprintdown-try
+cat > tickets/sprints.yml <<'EOF'
+- number: 1
+  start: 2026-12-07
+  end: 2026-12-18
+  state: active
+  goal: Try sprintdown
+EOF
+for n in 1 2 3; do
+  printf '%s\n' --- "id: SPD-$n" "title: Ticket $n" "status: todo" "sprint: 1" "points: $n" --- "" "Drag me to another column." > tickets/SPD-$n.md
+done
+git init -q -b main && git add . && git commit -qm "Three tickets"
+git init -q --bare -b main ../sprintdown-try.git
+git remote add origin ../sprintdown-try.git && git push -q -u origin main
+sprintdown serve
 ```
 
-Open the URL it prints. With `--no-push`, every move is committed locally and never pushed, so
-drag cards around freely.
+Open the URL it prints and drag a card. The move is a commit, pushed to the remote, and the Sync
+button at the top of the page brings it into your clone.
 
-**Your own tickets.** Make a git repo with a remote, and put one file per ticket in `tickets/`:
+**Your own tickets.** A tickets repo needs a remote, as that one has: without one, the board opens
+read-only. Each ticket is one file in `tickets/`, named for its ID:
 
 ```markdown
 ---
@@ -47,11 +63,9 @@ sprint: backlog
 Anything in markdown.
 ```
 
-Commit and push it, then run `sprintdown serve` in the repo. Without a remote, the board opens
-read-only. Every setting has a default: the columns are `todo`, `in-progress`, `review` and
-`done`, and IDs are `SPD-<number>`. Sprints go in `tickets/sprints.yml`, and other settings in
-`sprintdown.yml`. Both are in the
-[design](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#sprints-file).
+`sprint` is a number from `tickets/sprints.yml`, or `backlog`. Every setting has a default: the
+columns are `todo`, `in-progress`, `review` and `done`, and IDs are `SPD-<number>`. Other
+settings go in `sprintdown.yml`, and `sprintdown help serve` lists them as flags.
 `sprintdown check` validates the tickets.
 
 ## Build
@@ -82,8 +96,7 @@ switches one on with `modules: [<name>]` in `sprintdown.yml`. The scripts build 
 but the ones for tests, named `test-<name>`. `SPRINTDOWN_BUILD_MODULES` names the ones to build
 instead, comma-separated, or none when it's empty, such as
 `SPRINTDOWN_BUILD_MODULES=test-echo ./serve.sh`. `./test.sh` runs the tests with every module
-and with none. How to add one is in
-[modules.md](https://github.com/delefrati/sprintdown-docs/blob/main/docs/modules.md#adding-a-module).
+and with none. How to add one is in `docs/modules.md` in sprintdown-docs.
 
 If you already have Node and Go installed, build the page with `npm ci && npm run build` in
 `frontend/`, then `go build -o bin/sprintdown ./cmd/sprintdown` and `go test ./...` work too.
@@ -190,8 +203,8 @@ those settings change there or when starting `serve`.
 any name, else `sprintdown.yml` in the folder `--repo` names, else in the current folder. Every
 setting also has a flag and an environment variable, such as `--port` and `SPRINTDOWN_PORT`;
 flags win over the environment, and both over the file. `sprintdown help serve` lists the flags,
-and `sprintdown help check` those that matter to it, though it takes them all. See
-[Configuration](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#configuration).
+and `sprintdown help check` those that matter to it, though it takes them all. The design's
+Configuration section, in sprintdown-docs, has the rest.
 
 Each project is a `serve` of its own, on its own port, so two boards are two tabs. With no port
 set, it comes from a hash of the repo's path, in 20000 to 29999, and stays the same on every
@@ -443,8 +456,8 @@ are listed with what they can map to, and nothing is written until each is mappe
 Keys that match the ID pattern, such as `SPD-12`, are kept. Otherwise every ticket gets the next
 free ID, in the export's order, `depends_on` too, and the commit message lists the old keys. The
 result must pass `sprintdown check` before anything is written. The tickets then land in one
-commit, with nothing else in it, and aren't pushed. The details are in the
-[design](https://github.com/delefrati/sprintdown-docs/blob/main/docs/design.md#importing-tickets).
+commit, with nothing else in it, and aren't pushed. The details are in the design's Importing
+tickets section, in sprintdown-docs.
 
 ## Make PDFs
 
@@ -460,8 +473,8 @@ With the `pdf` module switched on, `modules: [pdf]` in `sprintdown.yml`, in the 
 It needs no `serve` and no browser, and reads the files as they are. The ticket page and the
 sprint and epic reports have a "Download PDF" button too. The fonts are in the PDF, so Greek,
 Cyrillic, Korean, Chinese and Japanese come out right. For one ticket in the browser, the page's
-"Print or save as PDF" does the same with no module. The details are in
-[modules.md](https://github.com/delefrati/sprintdown-docs/blob/main/docs/modules.md#the-pdf-export).
+"Print or save as PDF" does the same with no module. The details are in `docs/modules.md` in
+sprintdown-docs.
 
 ## Check for forbidden words
 
