@@ -348,6 +348,7 @@ func (s *Server) Handler(addr string) http.Handler {
 	mux.HandleFunc("GET /api/history", s.handleHistory)
 	mux.HandleFunc("GET /api/collaborators", s.handleCollaborators)
 	mux.HandleFunc("GET /api/files/{path...}", s.handleFile)
+	mux.HandleFunc("GET /api/repo/{path...}", s.handleRepoFile)
 	mux.HandleFunc("POST /api/tickets/{id}/move", s.handleMove)
 	mux.HandleFunc("POST /api/tickets/{id}/edit", s.handleEdit)
 	mux.HandleFunc("POST /api/tickets/{id}/place", s.handlePlace)
@@ -678,20 +679,21 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // renderBody renders a ticket's markdown body as the ticket page shows it, with
-// its links to cfg's tickets leading to their pages (see markTicketLinks).
+// its links resolved from cfg's tickets dir (see markLinks).
 func renderBody(cfg *config.Config, body string) (string, error) {
 	var html bytes.Buffer
 	pc := parser.NewContext()
-	pc.Set(ticketLinksKey, linksFor(cfg))
+	pc.Set(linkBaseKey, bodyLinks(cfg))
 	err := markdown.Convert([]byte(body), &html, parser.WithContext(pc))
 	return html.String(), err
 }
 
 // markdown renders ticket bodies. Raw HTML in a body is left out and unsafe
 // link targets such as javascript: are dropped, goldmark's defaults. Links to
-// files kept with a ticket are marked for the page (see markFiles), links to
-// another ticket's file lead to its page (see markTicketLinks), and its
-// headings and bold-only paragraphs get ids, for links to them (see markParts).
+// files kept with a ticket are marked for the page (see markFiles), other
+// relative links lead to the board's pages for tickets and files in the repo
+// (see markLinks), and its headings and bold-only paragraphs get ids, for links
+// to them (see markParts).
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer, linkTransformer, partTransformer)),
@@ -711,6 +713,22 @@ func renderFile(content []byte) (string, error) {
 var fileMarkdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(parser.WithASTTransformers(imageTransformer)),
+)
+
+// renderRepoFile renders the markdown file at rel in the repo as a body is, with
+// raw HTML and its frontmatter left out, its links and images resolved from its
+// own folder (see markLinks), and ids on its parts, for links to them.
+func renderRepoFile(cfg *config.Config, rel string, content []byte) (string, error) {
+	var html bytes.Buffer
+	pc := parser.NewContext()
+	pc.Set(linkBaseKey, fileLinks(cfg, rel))
+	err := repoMarkdown.Convert(tickets.WithoutFrontmatter(content), &html, parser.WithContext(pc))
+	return html.String(), err
+}
+
+var repoMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithASTTransformers(linkTransformer, partTransformer)),
 )
 
 func toJSON(t tickets.Ticket) ticketJSON {

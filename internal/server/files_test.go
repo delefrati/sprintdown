@@ -167,9 +167,10 @@ func TestBodyMarksLinksToFilesKeptWithATicket(t *testing.T) {
 	for _, want := range []string{
 		`<img src="" alt="the empty column" data-file="` + shot + `">`,
 		`<a href="./` + log + `" data-file="` + log + `">build.log</a>`,
-		`<img src="../docs/diagram.png" alt="diagram">`,
+		// Files elsewhere in the repo are marked as such, not as a ticket's.
+		`<img src="" alt="diagram" data-repo-file="docs/diagram.png">`,
 		`<a href="https://example.com/a.png">elsewhere</a>`,
-		`<a href="other/3f9a1c2b7d4e/x.log">other</a>`,
+		`<a href="#/repo/tickets/other/3f9a1c2b7d4e/x.log" data-repo-file="tickets/other/3f9a1c2b7d4e/x.log">other</a>`,
 	} {
 		if !strings.Contains(page.BodyHTML, want) {
 			t.Errorf("body_html lacks %s:\n%s", want, page.BodyHTML)
