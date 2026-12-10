@@ -4037,6 +4037,35 @@ describe("editing the body", () => {
     expect(wrapper.find(".body-editor textarea").exists()).toBe(false);
   });
 
+  it("scrolls a link to a part of the preview there, without leaving the edit", async () => {
+    const html = '<h2 id="user-content-plan">Plan</h2><p>See <a href="#plan">the plan</a> and ' +
+      '<a href="#/ticket/SPD-2#decision">SPD-2\'s decision</a>.</p>';
+    vi.mocked(post).mockResolvedValue(answer(200, { html }));
+    const scrolled: string[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { scrolled.push(this.id); });
+    try {
+      const { wrapper, router } = await show("/ticket/SPD-1");
+      await wrapper.find('button[aria-label="Edit body"]').trigger("click");
+      await wrapper.find('textarea[aria-label="body"]').setValue("## Plan\n\nSee [the plan](#plan) and [SPD-2's decision](SPD-2.md#decision).");
+      await wrapper.findAll(".body-tabs button")[1]!.trigger("click");
+      await flushPromises();
+      // A link to another ticket leads there as the server rendered it.
+      expect(wrapper.find('.preview a[href^="#/ticket/SPD-2"]').attributes("href")).toBe("#/ticket/SPD-2#decision");
+      await wrapper.find('.preview p a[href*="plan"]').trigger("click");
+      await flushPromises();
+      expect(scrolled).toEqual(["user-content-plan"]);
+      expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+      expect(wrapper.find(".preview").exists()).toBe(true);
+      // So does the part's own mark.
+      await wrapper.find('.preview [id="user-content-plan"] + .part-link').trigger("click");
+      await flushPromises();
+      expect(scrolled).toEqual(["user-content-plan", "user-content-plan"]);
+      expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it("shows the images kept with the ticket in the body and in the preview", async () => {
     const shot = "files/3f9a1c2b7d4e/shot.png";
     const img = `<p><img src="" alt="shot" data-file="${shot}"></p>`;

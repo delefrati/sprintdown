@@ -17,7 +17,7 @@ import (
 // partIDs are the ids of the parts in body rendered, in order, with no prefix.
 func partIDs(t *testing.T, body string) []string {
 	t.Helper()
-	html, err := renderBody(body)
+	html, err := renderBody(spdConfig(), body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestHeadingsAndBoldOnlyParagraphsGetIDs(t *testing.T) {
 	if got := partIDs(t, body); !slices.Equal(got, want) {
 		t.Errorf("ids %q, want %q", got, want)
 	}
-	html, _ := renderBody(body)
+	html, _ := renderBody(spdConfig(), body)
 	for _, want := range []string{
 		`<h1 id="user-content-plan">Plan</h1>`,
 		`<p id="user-content-ana-lee-2026-05-29"><strong>Ana Lee, 2026-05-29</strong></p>`,
@@ -121,7 +121,7 @@ func TestARepeatedNameIsNumbered(t *testing.T) {
 
 func TestABoldLineDoesntTakeAHeadingsName(t *testing.T) {
 	// GitHub gives the bold line no link, so SPD-24.md#decision is the heading.
-	html, err := renderBody("**Decision**\n\n## Decision\n\n**Decision**\n")
+	html, err := renderBody(spdConfig(), "**Decision**\n\n## Decision\n\n**Decision**\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestAPartWithNoNameGetsNoID(t *testing.T) {
 }
 
 func TestRawHTMLCantSetAnID(t *testing.T) {
-	html, err := renderBody("<h2 id=\"app\">App</h2>\n\n## main\n\n<a id=\"main\">x</a>\n")
+	html, err := renderBody(spdConfig(), "<h2 id=\"app\">App</h2>\n\n## main\n\n<a id=\"main\">x</a>\n")
 	if err != nil {
 		t.Fatal(err)
 	}

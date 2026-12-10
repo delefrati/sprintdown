@@ -296,7 +296,7 @@ func readInstructions(cfg *config.Config) string {
 	if err != nil {
 		return ""
 	}
-	html, err := renderBody(string(data))
+	html, err := renderBody(cfg, string(data))
 	if err != nil {
 		return ""
 	}
@@ -639,7 +639,7 @@ func (s *Server) handleTicket(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no ticket " + id})
 		return
 	}
-	html, err := renderBody(t.Body)
+	html, err := renderBody(st.cfg, t.Body)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -664,7 +664,8 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad preview: " + err.Error()})
 		return
 	}
-	render := renderBody
+	st, _, _ := s.current()
+	render := func(body string) (string, error) { return renderBody(st.cfg, body) }
 	if req.File {
 		render = func(body string) (string, error) { return renderFile([]byte(body)) }
 	}
@@ -676,20 +677,24 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"html": html})
 }
 
-// renderBody renders a ticket's markdown body as the ticket page shows it.
-func renderBody(body string) (string, error) {
+// renderBody renders a ticket's markdown body as the ticket page shows it, with
+// its links to cfg's tickets leading to their pages (see markTicketLinks).
+func renderBody(cfg *config.Config, body string) (string, error) {
 	var html bytes.Buffer
-	err := markdown.Convert([]byte(body), &html)
+	pc := parser.NewContext()
+	pc.Set(ticketLinksKey, linksFor(cfg))
+	err := markdown.Convert([]byte(body), &html, parser.WithContext(pc))
 	return html.String(), err
 }
 
 // markdown renders ticket bodies. Raw HTML in a body is left out and unsafe
 // link targets such as javascript: are dropped, goldmark's defaults. Links to
-// files kept with a ticket are marked for the page (see markFiles), and its
+// files kept with a ticket are marked for the page (see markFiles), links to
+// another ticket's file lead to its page (see markTicketLinks), and its
 // headings and bold-only paragraphs get ids, for links to them (see markParts).
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer, partTransformer)),
+	goldmark.WithParserOptions(parser.WithASTTransformers(fileTransformer, linkTransformer, partTransformer)),
 )
 
 // renderFile renders a markdown file kept with a ticket as a body is, with raw

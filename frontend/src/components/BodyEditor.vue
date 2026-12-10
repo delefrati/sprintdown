@@ -6,12 +6,16 @@
 // Files pasted, dropped on the body or picked with Attach go with the save, in
 // the same commit (see attach.ts); until then the preview and the list show the
 // page's own copies, and a conflict keeps them.
+// In the preview, a link to a part of the body, or a part's mark, scrolls to
+// that part of the preview, without leaving the edit or changing the address:
+// the part may not be saved yet.
 import { nextTick, ref, shallowRef, watch } from "vue";
 import { post } from "../api";
 import { useAttach } from "../attach";
 import Attachments from "./Attachments.vue";
 import MarkdownBody from "./MarkdownBody.vue";
 import { sendChange, type Notice } from "../moves";
+import { findPart, showPart } from "../parts";
 import { serverIndex } from "../store";
 import type { TicketPage } from "../types";
 
@@ -70,6 +74,16 @@ async function showPreview() {
   } catch {
     notice.value = { kind: "error", text: "Couldn't preview the body: can't reach the sprintdown server." };
   }
+}
+
+// shown is the preview's body, for its links to its parts.
+let shown: HTMLElement | null = null;
+function previewRendered(el: HTMLElement | null) {
+  shown = el;
+}
+function openPart(name: string) {
+  const part = shown && findPart(shown, name);
+  if (part) showPart(part);
 }
 
 // A file attached while the preview shows goes in it at once.
@@ -139,7 +153,8 @@ async function save() {
       </div>
       <textarea v-if="!previewing" ref="area" v-model="text" aria-label="body" rows="14" :disabled="busy"
         @paste="attach.onPaste" @dragover="attach.onDragOver" @drop="attach.onDrop"></textarea>
-      <MarkdownBody v-else class="preview" :html="preview" :local="newFiles" />
+      <MarkdownBody v-else class="preview" :html="preview" :local="newFiles" :ticket="ticket.id"
+        @open-part="openPart" @rendered="previewRendered" />
       <p v-if="problem" class="banner error">{{ problem }}</p>
       <Attachments :files="listed" :local="newFiles" title="New files" />
       <div v-if="theirs !== null" class="theirs">
