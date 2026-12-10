@@ -63,7 +63,7 @@ function click(a: Element, init: MouseEventInit = {}): boolean {
 describe("markParts", () => {
   it("puts a link to each part beside it, named for the part", () => {
     const root = body();
-    markParts(root, "SPD-24", () => {});
+    markParts(root, "/ticket/SPD-24", () => {});
     const marks = [...root.querySelectorAll<HTMLAnchorElement>(".part-link")];
     expect(marks.map((a) => a.getAttribute("href"))).toEqual([
       "#/ticket/SPD-24#decision-plain-js",
@@ -87,7 +87,7 @@ describe("markParts", () => {
   it("opens a part on a plain click, and leaves the others to the browser", () => {
     const root = body();
     const open = vi.fn();
-    markParts(root, "SPD-24", open);
+    markParts(root, "/ticket/SPD-24", open);
     const mark = root.querySelector<HTMLAnchorElement>("#user-content-ana-lee-2026-05-29 + .part-link")!;
     expect(click(mark)).toBe(true);
     expect(open).toHaveBeenCalledWith("ana-lee-2026-05-29");
@@ -101,7 +101,7 @@ describe("markParts", () => {
   it("points the body's own links to a part at its link, and opens it on a plain click", () => {
     const root = body();
     const open = vi.fn();
-    markParts(root, "SPD-24", open);
+    markParts(root, "/ticket/SPD-24", open);
     const links = [...root.querySelectorAll<HTMLAnchorElement>("p:not([id]) a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "#/ticket/SPD-24#decision-plain-js", "#/ticket/SPD-24#revisão", "#/ticket/SPD-2", "https://example.com/#top",
@@ -120,7 +120,7 @@ describe("markParts", () => {
     const root = body();
     const before = root.innerHTML;
     const open = vi.fn();
-    markParts(root, "SPD-24", open)();
+    markParts(root, "/ticket/SPD-24", open)();
     expect(root.innerHTML).toBe(before);
     expect(click(root.querySelector('a[href="#decision-plain-js"]')!)).toBe(false);
     expect(open).not.toHaveBeenCalled();

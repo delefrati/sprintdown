@@ -16,6 +16,7 @@ import Attachments from "./Attachments.vue";
 import MarkdownBody from "./MarkdownBody.vue";
 import { sendChange, type Notice } from "../moves";
 import { findPart, showPart } from "../parts";
+import { ticketPath } from "../tickets";
 import { serverIndex } from "../store";
 import type { TicketPage } from "../types";
 
@@ -153,7 +154,7 @@ async function save() {
       </div>
       <textarea v-if="!previewing" ref="area" v-model="text" aria-label="body" rows="14" :disabled="busy"
         @paste="attach.onPaste" @dragover="attach.onDragOver" @drop="attach.onDrop"></textarea>
-      <MarkdownBody v-else class="preview" :html="preview" :local="newFiles" :ticket="ticket.id"
+      <MarkdownBody v-else class="preview" :html="preview" :local="newFiles" :page="ticketPath(ticket.id)"
         @open-part="openPart" @rendered="previewRendered" />
       <p v-if="problem" class="banner error">{{ problem }}</p>
       <Attachments :files="listed" :local="newFiles" title="New files" />

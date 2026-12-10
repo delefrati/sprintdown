@@ -5367,3 +5367,152 @@ describe("the ticket's attachments", () => {
     });
   });
 });
+
+describe("files elsewhere in the repo", () => {
+  const PNG_BYTES = "\x89PNG\r\n\x1a\n0000";
+  const plan = '<h1 id="user-content-plan">Plan</h1><p>See <a href="#/repo/docs/next.md" data-repo-file="docs/next.md">the next one</a>, ' +
+    '<a href="#/ticket/SPD-2">SPD-2</a> and <a href="#steps">the steps</a>.</p>' +
+    '<p><img src="" alt="the flow" data-repo-file="docs/flow.png"></p><h2 id="user-content-steps">Steps</h2>';
+  const next = '<h1 id="user-content-next">Next</h1><p><a href="#/repo/docs/plan.md" data-repo-file="docs/plan.md">back</a></p>';
+  const body = '<p><a href="#/repo/docs/plan.md#steps" data-repo-file="docs/plan.md">the plan</a>, ' +
+    '<a href="#/repo/docs/build.log" data-repo-file="docs/build.log">the log</a>, ' +
+    '<a href="../../../etc/passwd" data-repo-file="../../etc/passwd">a secret</a> and ' +
+    '<a href="#/repo/docs/gone.md" data-repo-file="docs/gone.md">a gone one</a>.</p>' +
+    '<p><img src="" alt="the flow" data-repo-file="docs/flow.png"> <img src="" alt="outside" data-repo-file="../x.png"></p>';
+
+  let scrolled: string[];
+  let saved: string[];
+  beforeEach(() => {
+    scrolled = [];
+    saved = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { scrolled.push(this.id); });
+    let n = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:" + ++n);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      switch (path) {
+        case "/api/board": return answer(304);
+        case "/api/repo/docs/plan.md?rendered": return answer(200, { html: plan });
+        case "/api/repo/docs/next.md?rendered": return answer(200, { html: next });
+        case "/api/repo/docs/plan.md":
+        case "/api/repo/docs/next.md":
+        case "/api/repo/docs/build.log": return new Response("line 1\n", { headers: { "Content-Type": "application/octet-stream" } });
+        case "/api/repo/docs/flow.png": return new Response(PNG_BYTES, { headers: { "Content-Type": "image/png" } });
+        case "/api/tickets/SPD-1": return answer(200, ticketPage({ id: "SPD-1", body_html: body }));
+      }
+      return answer(404, { error: "no file" });
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const asked = () => vi.mocked(api).mock.calls.map(([p]) => p);
+  // prevented clicks el, and says whether the page kept the browser from
+  // following it.
+  const prevented = (el: { element: Element }) => {
+    const e = new MouseEvent("click", { bubbles: true, cancelable: true });
+    el.element.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it("shows its images, and says which links lead nowhere, asking nothing for a path out of the repo", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await flushPromises();
+    const [flow, outside] = wrapper.findAll(".markdown img");
+    expect(flow!.attributes("src")).toBe("blob:1");
+    expect(outside!.classes()).toContain("missing-file");
+    const link = (text: string) => wrapper.findAll(".markdown a").find((a) => a.text() === text)!;
+    expect(link("the plan").attributes("href")).toBe("#/repo/docs/plan.md#steps");
+    expect(link("a secret").attributes("href")).toBe("../../../etc/passwd"); // as written
+    expect(link("a secret").classes()).toContain("missing-file");
+    expect(link("a gone one").classes()).toContain("missing-file");
+    expect(link("the log").classes()).not.toContain("missing-file");
+    expect(asked().filter((p) => p.includes("etc") || p.includes("x.png"))).toEqual([]);
+    expect(prevented(link("a secret"))).toBe(true); // it leads nowhere
+  });
+
+  it("opens a markdown file over the ticket at the link's part, and follows its links in its place", async () => {
+    const { wrapper, router } = await show("/ticket/SPD-1", document.body);
+    await flushPromises();
+    await wrapper.findAll(".markdown a").find((a) => a.text() === "the plan")!.trigger("click");
+    await flushPromises();
+    const view = () => wrapper.find(".file-view");
+    expect(view().find("h2").text()).toBe("plan.md");
+    expect(scrolled).toEqual(["user-content-steps"]);
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+    // Its images show, its parts have their marks, and a link to one of them
+    // scrolls there.
+    expect(view().find(".markdown img").attributes("src")).toMatch(/^blob:/);
+    expect(view().find('[id="user-content-steps"] + .part-link').attributes("href")).toBe("#/repo/docs/plan.md#steps");
+    await view().findAll(".markdown a").find((a) => a.text() === "the steps")!.trigger("click");
+    expect(scrolled).toEqual(["user-content-steps", "user-content-steps"]);
+    expect(router.currentRoute.value.fullPath).toBe("/ticket/SPD-1");
+    // A ticket's link leads to the ticket.
+    expect(view().findAll(".markdown a").find((a) => a.text() === "SPD-2")!.attributes("href")).toBe("#/ticket/SPD-2");
+    // Its link to another markdown file opens that one in its place.
+    await view().findAll(".markdown a").find((a) => a.text() === "the next one")!.trigger("click");
+    await flushPromises();
+    expect(view().find("h2").text()).toBe("next.md");
+    expect(view().find(".markdown").html()).toContain("Next");
+    // Download saves the one it shows.
+    await view().find("button.download").trigger("click");
+    await flushPromises();
+    expect(saved).toEqual(["next.md"]);
+    // Following a link to another page closes it.
+    await router.push("/ticket/SPD-2");
+    await flushPromises();
+    expect(view().exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("downloads any other file from its link", async () => {
+    const { wrapper } = await show("/ticket/SPD-1");
+    await flushPromises();
+    await wrapper.findAll(".markdown a").find((a) => a.text() === "the log")!.trigger("click");
+    await flushPromises();
+    expect(saved).toEqual(["build.log"]);
+    expect(asked()).toContain("/api/repo/docs/build.log");
+  });
+
+  it("shows a markdown file on its own page, at the link's part", async () => {
+    const { wrapper, router } = await show("/repo/docs/plan.md#steps");
+    await flushPromises();
+    const page = wrapper.find(".file-page");
+    expect(page.find("h1").text()).toBe("plan.md");
+    expect(document.title).toBe("plan.md · sprintdown");
+    expect(scrolled).toEqual(["user-content-steps"]);
+    expect(page.find(".markdown img").attributes("src")).toMatch(/^blob:/);
+    // A part's mark puts its link in the address bar.
+    await page.find('[id="user-content-plan"] + .part-link').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/repo/docs/plan.md#plan");
+    expect(scrolled).toEqual(["user-content-steps", "user-content-plan"]);
+    expect(document.title).toBe("plan.md · sprintdown"); // still the file's
+    // A ticket's link isn't kept from leading there.
+    expect(prevented(page.findAll(".markdown a").find((a) => a.text() === "SPD-2")!)).toBe(false);
+    // Its link to another markdown file opens that one over the page.
+    await page.findAll(".markdown a").find((a) => a.text() === "the next one")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".file-view h2").text()).toBe("next.md");
+  });
+
+  it("says when the link's part isn't in the file", async () => {
+    const { wrapper } = await show("/repo/docs/plan.md#gone");
+    await flushPromises();
+    expect(wrapper.find(".missing-part").text()).toContain("#gone");
+    expect(scrolled).toEqual([]);
+  });
+
+  it("says a file is missing, and asks nothing for a path out of the repo", async () => {
+    let { wrapper } = await show("/repo/docs/gone.md");
+    await flushPromises();
+    expect(wrapper.find(".file-page").text()).toContain("Missing: docs/gone.md isn't in the repo.");
+    expect(wrapper.find(".file-page button.download").exists()).toBe(false);
+    wrapper.unmount();
+    vi.mocked(api).mockClear();
+    ({ wrapper } = await show("/repo/docs/%2E%2E/%2E%2E/secret"));
+    await flushPromises();
+    expect(wrapper.find(".file-page").text()).toContain("Missing");
+    expect(asked().filter((p) => p.startsWith("/api/repo/"))).toEqual([]);
+  });
+});

@@ -16,6 +16,15 @@
 //     file it won't render, such as a binary named notes.md, is saved instead;
 //   - a file that isn't there shows as a broken image with its alt text, or a
 //     link that says it's missing.
+//
+// Files elsewhere in the repo show the same way (see design.md, Ticket files).
+// The server marks the links and images to one with data-repo-file, the file's
+// path in the repo, and points a link at the file's page, #/repo/<path>, with
+// the part it leads to after it. The page names such a file by its path with a
+// / before it, /docs/plan.md, which a path in the tickets dir never has, and
+// fetches it from GET /api/repo/, which serves only what's committed. A path the
+// server marked that isn't one it serves, such as one out of the repo, isn't
+// asked for: it shows as missing, and its link is left as written.
 import { api, post } from "./api";
 
 export type Fetcher = (path: string, init?: { method?: string }) => Promise<Response>;
@@ -26,14 +35,42 @@ export interface BlobURLs {
   revokeObjectURL(url: string): void;
 }
 
-// fileURL is the API path that serves the file at rel in the tickets dir.
-export function fileURL(rel: string): string {
-  return "/api/files/" + rel.split("/").map(encodeURIComponent).join("/");
+// isRepoFile says whether rel names a file elsewhere in the repo, /<path>,
+// rather than one kept with a ticket, by its path in the tickets dir.
+export function isRepoFile(rel: string): boolean {
+  return rel.startsWith("/");
 }
 
-// filePage is the page's address for the file at rel, which shows it on its own.
+// fileKey is how the page names the file an image or link marked by the
+// server points to, or "" when it isn't marked.
+export function fileKey(el: HTMLElement): string {
+  if (el.dataset.file !== undefined) return el.dataset.file;
+  if (el.dataset.repoFile !== undefined) return "/" + el.dataset.repoFile;
+  return "";
+}
+
+// shownPath is rel as the page shows it: a file in the repo by its path there.
+export function shownPath(rel: string): string {
+  return isRepoFile(rel) ? rel.slice(1) : rel;
+}
+
+const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+
+// fileURL is the API path that serves the file rel names.
+export function fileURL(rel: string): string {
+  return isRepoFile(rel) ? "/api/repo/" + encodePath(rel.slice(1)) : "/api/files/" + encodePath(rel);
+}
+
+// fileRoute is the route of the page that shows the file rel names on its own:
+// /repo/<path> for one in the repo, /file/<path> for one kept with a ticket.
+export function fileRoute(rel: string): string {
+  return isRepoFile(rel) ? "/repo/" + encodePath(rel.slice(1)) : "/file/" + rel;
+}
+
+// filePage is the page's address for the file rel names, which shows it on its
+// own.
 export function filePage(rel: string): string {
-  return "#/file/" + rel;
+  return "#" + fileRoute(rel);
 }
 
 // isTicketFile says whether rel is a path the server serves a file kept with a
@@ -43,18 +80,47 @@ export function isTicketFile(rel: string): boolean {
   return /^files\/[0-9a-f]{12}\/[A-Za-z0-9._-]{1,100}$/.test(rel) && !/^\.+$/.test(fileName(rel));
 }
 
+// isRepoPath says whether p is a path in the repo the server serves a file at,
+// as it checks it: relative, with no empty, . or .. part, so nothing out of the
+// repo, and no folder's path, which ends in /.
+export function isRepoPath(p: string): boolean {
+  return p !== "" && !p.includes("\0") && p.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+// isServed says whether rel names a file the page asks the server for.
+export function isServed(rel: string): boolean {
+  return isRepoFile(rel) ? isRepoPath(rel.slice(1)) : isTicketFile(rel);
+}
+
+// linkPart is the part of a file a link leads to, after its page's address:
+// #/repo/docs/plan.md#steps leads to steps. It's "" for none.
+export function linkPart(a: HTMLAnchorElement): string {
+  const href = a.getAttribute("href") ?? "";
+  if (!href.startsWith("#/")) return "";
+  const i = href.indexOf("#", 1);
+  if (i < 0) return "";
+  try {
+    return decodeURIComponent(href.slice(i + 1));
+  } catch {
+    return href.slice(i + 1);
+  }
+}
+
 // stayOnPage keeps a click on a relative link in a rendered markdown file from
-// leaving the page: the file's folder isn't the tickets dir, so it leads nowhere.
-// Links with a scheme or a host of their own are followed.
+// leaving the page, where it would lead nowhere: one in a file kept with a
+// ticket, or one the server left as written. Links with a scheme or a host of
+// their own are followed, and so are those to the board's pages, #/..., which
+// the server made of the links in a file in the repo.
 export function stayOnPage(e: MouseEvent) {
   const a = (e.target as Element | null)?.closest?.("a[href]");
   const href = a?.getAttribute("href") ?? "";
-  if (a && !href.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) e.preventDefault();
+  if (a && !href.startsWith("//") && !href.startsWith("#/") && !/^[a-z][a-z0-9+.-]*:/i.test(href)) e.preventDefault();
 }
 
-// renderedURL is the API path that answers the markdown file at rel rendered.
+// renderedURL is the API path that answers the markdown file rel names
+// rendered.
 export function renderedURL(rel: string): string {
-  return fileURL(rel) + "/rendered";
+  return fileURL(rel) + (isRepoFile(rel) ? "?rendered" : "/rendered");
 }
 
 // isMarkdown says whether the page opens a file rendered, by its name: one ending
@@ -105,15 +171,17 @@ export function fileName(rel: string): string {
   return rel.split("/").pop()!;
 }
 
-// OpenedFile is a markdown file opened rendered from a link: its path in the
-// tickets dir, its name, its HTML, the page's own copy when it isn't saved yet,
-// and the link it opened from, which has the focus back when it closes.
+// OpenedFile is a markdown file opened rendered from a link: how the page names
+// it (see fileKey), its name, its HTML, the page's own copy when it isn't saved
+// yet, the link it opened from, which has the focus back when it closes, and
+// the part the link leads to, if any.
 export interface OpenedFile {
   rel: string;
   name: string;
   html: string;
   local?: LocalFile;
   opener: HTMLElement;
+  part?: string;
 }
 
 // fileSize is a file's size for people to read, such as 512 B, 1.5 KB or 2.3 MB.
@@ -153,13 +221,17 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
     return u;
   };
 
-  for (const img of root.querySelectorAll<HTMLImageElement>("img[data-file]")) {
-    const rel = img.dataset.file!;
+  for (const img of root.querySelectorAll<HTMLImageElement>("img[data-file], img[data-repo-file]")) {
+    const rel = fileKey(img);
     const mine = local.get(rel);
     if (mine) {
       unsaved(img);
       if (mine.image) img.src = blobURL(mine.blob);
       else brokenImage(img, rel, "it isn't an image the page shows");
+      continue;
+    }
+    if (!isServed(rel)) {
+      brokenImage(img, rel);
       continue;
     }
     fetcher(fileURL(rel))
@@ -173,14 +245,20 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
       });
   }
 
-  const links = [...root.querySelectorAll<HTMLAnchorElement>("a[data-file]")];
+  const links = [...root.querySelectorAll<HTMLAnchorElement>("a[data-file], a[data-repo-file]")];
   for (const a of links) {
-    const rel = a.dataset.file!;
+    const rel = fileKey(a);
     if (local.has(rel)) {
       unsaved(a); // not on the server yet, so it has no page
       continue;
     }
-    a.setAttribute("href", filePage(rel));
+    if (!isServed(rel)) {
+      missingLink(a, rel); // and its link as written
+      continue;
+    }
+    // A link to a file in the repo has its page's address from the server, with
+    // its part.
+    if (!isRepoFile(rel)) a.setAttribute("href", filePage(rel));
     fetcher(fileURL(rel), { method: "HEAD" })
       .then((res) => {
         if (!undone && !res.ok) missingLink(a, rel);
@@ -189,19 +267,21 @@ export function showFiles(root: HTMLElement, fetcher: Fetcher = api, urls: BlobU
   }
 
   async function onClick(e: MouseEvent) {
-    const a = (e.target as Element | null)?.closest?.("a[data-file]") as HTMLAnchorElement | null;
+    const a = (e.target as Element | null)?.closest?.("a[data-file], a[data-repo-file]") as HTMLAnchorElement | null;
     if (!a || !root.contains(a)) return;
-    const rel = a.dataset.file!;
+    const rel = fileKey(a);
     const mine = local.get(rel);
     // Opening the file's page in a new tab or window is the browser's.
     if (!mine && (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) return;
     e.preventDefault();
+    if (!mine && !isServed(rel)) return; // it says it's missing
     const name = fileName(rel);
     if (open && isMarkdown(name) && !a.classList.contains(MISSING)) {
       const html = await renderFile(rel, mine, fetcher, preview);
       if (undone) return;
       if (html !== null) {
-        open({ rel, name, html, local: mine, opener: a });
+        const part = linkPart(a);
+        open({ rel, name, html, local: mine, opener: a, ...(part ? { part } : {}) });
         return;
       }
     }
@@ -238,7 +318,7 @@ export function save(doc: Document, url: string, name: string) {
 // empty data: URL is one the CSP allows and that never loads.
 function brokenImage(img: HTMLImageElement, rel: string, why = "") {
   img.classList.add(MISSING);
-  img.title = why ? `Not shown: ${why}` : `Missing: ${rel} isn't in the repo`;
+  img.title = why ? `Not shown: ${why}` : `Missing: ${shownPath(rel)} isn't in the repo`;
   img.src = "data:,";
 }
 
@@ -246,7 +326,7 @@ function brokenImage(img: HTMLImageElement, rel: string, why = "") {
 function missingLink(a: HTMLAnchorElement, rel: string) {
   if (a.classList.contains(MISSING)) return;
   a.classList.add(MISSING);
-  a.title = `Missing: ${rel} isn't in the repo`;
+  a.title = `Missing: ${shownPath(rel)} isn't in the repo`;
   const note = a.ownerDocument.createElement("span");
   note.className = "muted";
   note.textContent = " (missing)";

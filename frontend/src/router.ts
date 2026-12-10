@@ -15,7 +15,8 @@ import SettingsView from "./views/SettingsView.vue";
 // #/board/<sprint>, #/list?<filters>, #/ticket/<ID>?tab=history, #/ticket/<ID>#<part>
 // for a part of its body (see parts.ts), #/charts/<sprint>,
 // #/reports/sprint/<sprint>, #/reports/epic/<epic>, #/new, #/settings, and
-// #/file/files/<hash>/<name> for a file kept with a ticket. A route with
+// #/file/files/<hash>/<name> for a file kept with a ticket, #/repo/<path> for a
+// file elsewhere in the repo. A route with
 // meta.nav has a link in the navigation (see pages.ts).
 export function createAppRouter(history: RouterHistory = createWebHashHistory()) {
   return createRouter({
@@ -49,6 +50,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       },
       { path: "/ticket/:id", name: "ticket", component: TicketView },
       { path: "/file/:path(.*)", name: "file", component: FilePage },
+      { path: "/repo/:path(.*)", name: "repo", component: FilePage },
       { path: "/new", name: "new", component: NewTicketView, meta: { nav: { label: "New ticket", order: 60, icon: navIcons.newTicket } } },
       { path: "/settings", name: "settings", component: SettingsView, meta: { nav: { label: "Settings", order: 65, icon: navIcons.settings } } },
       // Anything else shows the current sprint's board.

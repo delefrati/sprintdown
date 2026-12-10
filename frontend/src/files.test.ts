@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { filePage, fileSize, fileURL, isMarkdown, isTicketFile, MISSING, renderedURL, showFiles, type BlobURLs, type Fetcher, type OpenedFile } from "./files";
+import { filePage, fileSize, fileURL, isMarkdown, isServed, isTicketFile, linkPart, MISSING, renderedURL, showFiles, stayOnPage, type BlobURLs, type Fetcher, type OpenedFile } from "./files";
 
 const SHOT = "files/3f9a1c2b7d4e/empty-column.png";
 const LOG = "files/9b04e7c1aa52/build.log";
@@ -291,5 +291,64 @@ describe("a file's own page", () => {
     }
     await settle();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("a file elsewhere in the repo", () => {
+  it("is named by its path in the repo with a / before it, and asked for at /api/repo/", () => {
+    expect(fileURL("/docs/my plan.md")).toBe("/api/repo/docs/my%20plan.md");
+    expect(renderedURL("/docs/plan.md")).toBe("/api/repo/docs/plan.md?rendered");
+    expect(filePage("/docs/my plan.md")).toBe("#/repo/docs/my%20plan.md");
+    expect(renderedURL(SHOT)).toBe("/api/files/" + SHOT + "/rendered"); // a ticket's, as before
+  });
+
+  it("is asked for only at a path in the repo", () => {
+    for (const ok of ["/docs/plan.md", "/README.md", "/a/.hidden", "/docs/my plan.md"]) expect(isServed(ok), ok).toBe(true);
+    for (const no of ["/", "/../x", "/docs/../x", "/./x", "/docs/", "/docs//x", "/x\0"]) expect(isServed(no), no).toBe(false);
+  });
+
+  it("shows its images and checks its links, and asks nothing for a path out of the repo", async () => {
+    const root = body('<p><img src="" alt="flow" data-repo-file="docs/flow.png"> <img src="" alt="out" data-repo-file="../x.png"></p>' +
+      '<p><a href="#/repo/docs/plan.md#steps" data-repo-file="docs/plan.md">plan</a> <a href="#/repo/docs/gone.md" data-repo-file="docs/gone.md">gone</a> ' +
+      '<a href="../../x.md" data-repo-file="../x.md">out</a></p>');
+    const fetcher = files({ "/docs/flow.png": { data: "png", type: "image/png" }, "/docs/plan.md": { data: "# Plan", type: "application/octet-stream" } });
+    showFiles(root, fetcher, urls());
+    await settle();
+    const [flow, out] = root.querySelectorAll("img");
+    expect(flow!.src).toBe("blob:1");
+    expect(out!.classList.contains(MISSING)).toBe(true);
+    const [plan, gone, outLink] = root.querySelectorAll("a");
+    expect(plan!.getAttribute("href")).toBe("#/repo/docs/plan.md#steps"); // the server's, with its part
+    expect(plan!.classList.contains(MISSING)).toBe(false);
+    expect(gone!.classList.contains(MISSING)).toBe(true);
+    expect(outLink!.getAttribute("href")).toBe("../../x.md");
+    expect(outLink!.classList.contains(MISSING)).toBe(true);
+    expect(outLink!.title).toBe("Missing: ../x.md isn't in the repo");
+    expect(fetcher.mock.calls.map(([p]) => p).filter((p: string) => p.includes("x."))).toEqual([]);
+  });
+
+  it("opens a markdown file at its link's part", async () => {
+    const root = body('<a href="#/repo/docs/plan.md#revis%C3%A3o" data-repo-file="docs/plan.md">plan</a>');
+    const fetcher = vi.fn(async (path: string) => path === "/api/repo/docs/plan.md?rendered"
+      ? new Response(JSON.stringify({ html: "<h1>Plan</h1>" })) : new Response("", { status: 200 })) as unknown as Fetcher;
+    const opened: OpenedFile[] = [];
+    showFiles(root, fetcher, urls(), new Map(), (f) => opened.push(f));
+    await settle();
+    root.querySelector("a")!.click();
+    await settle();
+    expect(opened.map(({ rel, name, html, part }) => ({ rel, name, html, part })))
+      .toEqual([{ rel: "/docs/plan.md", name: "plan.md", html: "<h1>Plan</h1>", part: "revisão" }]);
+    expect(linkPart(root.querySelector("a")!)).toBe("revisão");
+  });
+
+  it("follows the board's links from a rendered file, and keeps others from leading nowhere", () => {
+    const root = body('<a href="#/ticket/SPD-2">ticket</a><a href="#/repo/docs/x.md">doc</a><a href="x.md">as written</a>');
+    root.addEventListener("click", stayOnPage);
+    const prevented = (a: Element) => {
+      const e = new MouseEvent("click", { bubbles: true, cancelable: true });
+      a.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect([...root.querySelectorAll("a")].map(prevented)).toEqual([false, false, true]);
   });
 });

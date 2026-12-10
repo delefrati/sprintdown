@@ -3,7 +3,9 @@
 // an id, PART_PREFIX and a name made from its text as GitHub makes a heading's,
 // so a heading called "app" can't take the place of one of the page's own ids
 // (see design.md, Ticket files). A link to a part is the ticket's address with
-// the name after a second #: #/ticket/SPD-24#decision.
+// the name after a second #: #/ticket/SPD-24#decision. A markdown file in the
+// repo has parts too, named the same way, and linked the same way from its
+// page's address: #/repo/docs/plan.md#steps.
 import { ticketPath } from "./tickets";
 
 export const PART_PREFIX = "user-content-";
@@ -27,7 +29,8 @@ export function findPart(root: ParentNode, name: string): HTMLElement | null {
   return name ? parts(root).find((el) => el.id === PART_PREFIX + name) ?? null : null;
 }
 
-// markParts gives each part in root a mark that links to it, shown on hover
+// markParts gives each part in root, the page at the route page shows, a mark
+// that links to it, shown on hover
 // and on keyboard focus. The mark is beside the part, not in it, as on GitHub:
 // the two go in a wrapper, and the mark sits in the margin before the part. So
 // it's no part of a heading's name for a screen reader, nor of its text when
@@ -42,7 +45,7 @@ export function findPart(root: ParentNode, name: string): HTMLElement | null {
 // Cmd, a middle click and a right click are the browser's, so the link opens in
 // a new tab or is copied as any link is. It returns a function that puts root
 // back as it was.
-export function markParts(root: ParentNode, id: string, open: (name: string) => void): () => void {
+export function markParts(root: ParentNode, page: string, open: (name: string) => void): () => void {
   // opens points link a at the part called name, and returns a function that
   // undoes that.
   const opens = (a: HTMLAnchorElement, name: string) => {
@@ -52,7 +55,7 @@ export function markParts(root: ParentNode, id: string, open: (name: string) => 
       e.preventDefault();
       open(name);
     };
-    a.href = "#" + partPath(id, name);
+    a.href = "#" + page + "#" + name;
     a.addEventListener("click", click);
     return () => {
       a.removeEventListener("click", click);

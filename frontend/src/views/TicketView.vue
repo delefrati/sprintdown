@@ -273,7 +273,7 @@ function tabKey(e: KeyboardEvent, i: number) {
       </div>
       <div v-show="tab === 'body'" id="ticket-panel-body" role="tabpanel" aria-labelledby="ticket-tab-body">
         <BodyEditor :ticket="t" :locked="locked">
-          <MarkdownBody :html="t.body_html" :ticket="t.id" @open-part="openPart" @rendered="bodyRendered" />
+          <MarkdownBody :html="t.body_html" :page="ticketPath(t.id)" @open-part="openPart" @rendered="bodyRendered" />
         </BodyEditor>
         <Attachments :files="t.attachments ?? []" />
       </div>
